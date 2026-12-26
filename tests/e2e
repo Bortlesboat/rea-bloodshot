@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Real GPU (or Mesa), native Bloodshot readers and encoders, independent FFmpeg decodes.
+set -Eeuo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+. "$root/scripts/environment"
+keep=0
+film=0
+case "$*" in
+    "") ;;
+    --keep) keep=1 ;;
+    --film) film=1 ;;
+    '--keep --film'|'--film --keep') keep=1; film=1 ;;
+    *) echo "Usage: ./rea e2e [--keep] [--film]" >&2; exit 2 ;;
+esac
+command -v jq >/dev/null
+"$root/rea" --help >/dev/null
+rea="$root/target/rea"
+work=$(mktemp -d "$root/target/e2e-XXXXXXXX")
+cd "$work"
+echo "Evidence: $work"
+trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2; tail -10 "$work/log" >&2' ERR
+ff() { ffmpeg -nostdin -n -v error -xerror -filter_threads 1 -threads 1 "$@"; }
+probe() {
+    ffprobe -v error -select_streams v:0 -of json \
+        -show_entries stream=time_base,start_pts,duration_ts,color_transfer,color_primaries:frame=best_effort_timestamp,duration,pkt_duration "$1"
+}
+assert() { jq -e "$2" "$1" >/dev/null; }
+digest() {
+    ff -i "$1" -map 0:v:0 -pix_fmt bgra -fps_mode passthrough -threads:v 1 -f framehash -hash sha256 - |
+        awk '!/^#/{print $NF}'
+}
+reject() {
+    local code=$1
+    shift
+    local result=0
+    "$rea" "$@" > rejected.out 2> rejected.err || result=$?
+    if [[ "$result" != "$code" ]]; then
+        cat rejected.out rejected.err >&2
+        echo "Expected exit $code for $*, got $result" >&2
+        return 1
+    fi
+}
+frames=0
+clips=0
+projects=()
+pair() {
+    local first=$1 second=$2
+    digest "$first" >reference.sum
+    digest "$second" >delivery.sum
+    test -s reference.sum
+    cmp reference.sum delivery.sum
+    probe "$first" >reference.timing
+    probe "$second" >delivery.timing
+    jq -se -f "$root/tests/timing.jq" reference.timing delivery.timing >/dev/null
+    "$rea" verify "$first" "$second" >verify.json
+    assert verify.json '.exact and .matched_frames==.frame_count and .timing_errors==0 and .duration_matches and .aspect_matches and .color_matches'
+}
+check() {
+    local id=$1 input=$2
+    shift 2
+    "$rea" remake "$input" -o "$id" "$@" >>log 2>&1
+    pair "$input" "$id/master.mov"
+    local n
+    n=$(wc -l <reference.sum)
+    frames=$((frames+n))
+    clips=$((clips+1))
+    "$rea" verify "$id" "$id/master.mov" >project.json
+    cmp project.json verify.json
+    cmp <(jq -c . "$id/verification.json") <(jq -c . verify.json)
+    "$rea" summary "$id" >"$id/summary.json"
+    assert "$id/summary.json" ".frames == $n"
+    assert "$id/bloodshot-qa.json" ".frames == $n and .findings.dropped == 0 and .findings.gpu_cap == 0"
+    test -s "$id/VIDEO.md" && test -s "$id/film.blood"
+    test "$(stat -c %a "$id")" = 700
+    projects+=("$id")
+    printf 'PASS  %-14s %5d frames  %s\n' "$id" "$n" "$(jq -r '"\(.shots) shot(s), \(.traced) traced, \(.plates) key pictures, \(.detail_bytes) correction bytes"' "$id/summary.json")"
+}
+
+# Analytically known path. Every pixel should be explained by just one rectangle.
+mask="between(X,20+3*N,67+3*N)*between(Y,20,59)"
+ff -f lavfi -i "nullsrc=s=160x96:r=24:d=1,format=gbrp,geq=r='if($mask,255,22)':g='if($mask,197,32)':b='if($mask,51,50)'" \
+    -pix_fmt rgb24 -c:v png -threads:v 1 "moving block.mov"
+check motion "moving block.mov"
+assert motion/summary.json '.traced==24 and .plates==0 and .exact_before_detail==24 and .detail_bytes==0'
+test ! -e motion/plates.mov
+grep -Fq 'rect(20 + 3 * i' motion/film.blood
+"$rea" render motion -o shapes.mov --base >>log
+pair "moving block.mov" shapes.mov
+if ((film)); then
+    "$root/rea" film motion -o compiled.mov >>log 2>&1
+    pair "moving block.mov" compiled.mov
+    cp -R motion recolor
+    sed -i s/0xffc533u32/0x52ea89u32/g recolor/film.blood
+    "$root/rea" film recolor --edit -o color.mov >edit.json 2>>log
+    assert edit.json '.matched_frames == 0 and .timing_errors == 0'
+    ff -i color.mov -vf 'crop=1:1:20:20' -frames:v 1 -pix_fmt rgb24 -f rawvideo color.rgb
+    test "$(od -An -tx1 color.rgb | tr -d ' \n')" = 52ea89
+    echo "PASS  compiled Blood geometry and color edit"
+fi
+
+ff -f lavfi -i "color=0xfacb44:s=120x80:r=20:d=0.3,format=rgb24" \
+    -f lavfi -i "color=0x0c162c:s=120x80:r=20:d=0.3,format=rgb24" \
+    -f lavfi -i "color=0xf2f4f0:s=120x80:r=20:d=0.3,format=rgb24" \
+    -filter_complex '[0][1][2]concat=n=3:v=1:a=0' -c:v png -threads:v 1 cuts.mov
+check holds cuts.mov
+assert holds/scene.json '.cuts == [0,6,12]'
+"$rea" decompose cuts.mov -o custom --cuts 0,7,10 >>log 2>&1
+assert custom/scene.json '.cuts == [0,7,10]'
+test ! -e custom/master.mov
+
+ff -f lavfi -i "testsrc2=s=192x108:r=24000/1001:d=1" -c:v libx264 -g 90 -bf 3 -threads:v 1 long.mp4
+check ntsc long.mp4
+ff -display_rotation:v:0 90 -i long.mp4 -c copy portrait.mp4
+check rotation portrait.mp4
+assert rotation/summary.json '.width==108 and .height==192'
+ff -f lavfi -i 'testsrc=s=131x79:r=17:d=0.5' -pix_fmt bgr0 -c:v ffv1 odd.mkv
+check odd odd.mkv
+ff -f lavfi -i 'testsrc2=s=128x82:r=15:d=0.4' -c:v libvpx-vp9 -deadline realtime -threads 1 vp9.webm
+check web vp9.webm
+ff -f lavfi -i 'testsrc=s=9x7:r=5' -frames:v 1 -c:v png -threads:v 1 single.mov
+check tiny single.mov
+pattern="nullsrc=s=64x48:r=25:d=0.48,geq=lum='16+mod(X*3+Y+N*5,220)':cb='90+Y':cr='150-X'"
+ff -f lavfi -i "$pattern" -vf "settb=1/1000,setpts='40*N+if(gte(N,8),400,0)'" -enc_time_base 1/1000 \
+    -fps_mode passthrough -video_track_timescale 1000 -c:v libx264 -threads 1 -bf 3 -x264-params b-adapt=0 vfr.mp4
+check vfr vfr.mp4
+assert vfr/summary.json '.duration_ns==880000000'
+ff -i vfr/master.mov -c copy -output_ts_offset 5 offset.mov
+check offset offset.mov
+ff -f lavfi -i "$pattern" -vf setsar=2 -pix_fmt yuv420p10le -c:v libx264 -threads 1 \
+    -x264-params colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc hdr.mp4
+check hdr hdr.mp4
+test "$(ffprobe -v error -show_entries stream=display_aspect_ratio -of csv=p=0 hdr/master.mov)" = 8:3
+
+ff -f lavfi -i "nullsrc=s=65x33:r=30000/1001,format=gbrap,geq=r='mod(X*4+N,256)':g='mod(Y*8+N*10,256)':b=95:a='mod(X*4,256)'" \
+    -frames:v 7 -c:v png -pix_fmt rgba -threads 1 alpha.mov
+check alpha alpha.mov
+cp -R alpha edit
+jq '.overlays=[{start:1,end:2,x:40,y:10,width:4,height:4,kind:"rect",rgb:16711680}]' alpha/scene.json >edit/scene.json
+reject 1 render edit -o refused.mov
+test ! -e refused.mov
+"$rea" render edit --edit -o edit.mov >edit.json
+assert edit.json '.matched_frames==6 and .first_pixel_mismatch==1'
+ff -i edit.mov -vf 'select=eq(n\,1)' -frames:v 1 -pix_fmt rgba -f rawvideo actual.rgba
+ff -i alpha.mov -vf 'select=eq(n\,1),format=rgba,drawbox=x=40:y=10:w=4:h=4:t=fill:color=red:replace=1' \
+    -frames:v 1 -pix_fmt rgba -f rawvideo expected.rgba
+cmp actual.rgba expected.rgba
+"$rea" frame edit 1 --edit -o edited.png
+ff -i edited.png -pix_fmt rgba -f rawvideo seek.rgba
+cmp actual.rgba seek.rgba
+echo 'PASS  isolated 4x4 overlay on alpha and exact random access'
+
+# No songs, speech or people. PCM impulses mark both sides of a 400 ms gap.
+sound="aevalsrc=if(eq(mod(n\,400)\,0)\,0.3\,0):s=48000:d=0.4"
+ff -f lavfi -i "$pattern" -f lavfi -i "$sound" -af "asetpts='PTS+if(gte(T,0.2),0.4/TB,0)'" \
+    -c:v ffv1 -c:a pcm_s16le gap.mkv
+check gap gap.mkv --sound
+assert gap/breakdown.json '.audio_included and .sound.peak > 0.07 and .true_peak_dbtp > -11 and .true_peak_dbtp < -10'
+ff -i gap/master.mov -map 0:a:0 -af atrim=start=0.25:end=0.55 -f s16le gap.pcm
+cmp gap.pcm <(head -c 28800 /dev/zero)
+ff -itsoffset 0.100 -i vfr/master.mov -f lavfi -i "$sound" -c:v copy -c:a pcm_s16le early.mov
+check early early.mov --sound
+test "$(ffprobe -v error -of csv=p=0 -show_entries stream=start_time early/master.mov|head -1)" = 0.100000
+ff -i vfr/master.mov -itsoffset 0.100 -f lavfi -i "$sound" -c:v copy -c:a pcm_s16le late.mov
+check late late.mov --sound
+test "$(ffprobe -v error -of csv=p=0 -select_streams a -show_entries stream=start_time late/master.mov)" = 0.100000
+for file in early late; do
+    ff -i "$file.mov" -map 0:a:0 -f s24le "$file.input"
+    ff -i "$file/master.mov" -map 0:a:0 -f s24le "$file.output"
+    cmp "$file.input" "$file.output"
+done
+"$rea" render early --silent -o mute.mov >>log
+test -z "$(ffprobe -v error -select_streams a -of csv=p=0 -show_entries stream=codec_name mute.mov)"
+printf '1\n00:00:00,000 --> 00:00:00,150\nA & B\n\n2\n00:00:00,200 --> 00:00:00,350\nΔx = 3\n' > titles.srt
+ff -i late.mov -i titles.srt -map 0 -map 1 -c copy -c:s mov_text text.mov
+check embedded text.mov
+assert embedded/breakdown.json '(.cues | length) == 2 and .audio_present and (.audio_included|not)'
+test ! -e embedded/audio.wav
+grep -q 'Δx = 3' embedded/captions.ass
+check sidecar cuts.mov --srt titles.srt
+grep -q 'A &amp; B' sidecar/captions.srt
+assert sidecar/breakdown.json '.cues[0].text == "A & B"'
+
+# A moved project works offline, without the reference or master. No original
+# filename, remux, playback cache, or externally compiled program is needed.
+cp -R ntsc 'project moved'
+rm 'project moved/master.mov'
+mv long.mp4 hidden
+"$rea" render 'project moved' -o regenerated.mov >>log
+pair hidden regenerated.mov
+for number in 23 0 11 1; do
+    "$rea" frame 'project moved' "$number" -o "$number.png"
+    test "$(digest "$number.png")" = "$(sed -n "$((number+1))p" reference.sum)"
+done
+echo 'PASS  independent rerender and random frame order without source or master'
+
+# Failure tests check exit codes and that no partial output is published.
+"$rea" render ntsc --base -o approximation.mov >>log
+reject 1 verify hidden approximation.mov
+assert rejected.out '.matched_frames < .frame_count and .timing_errors == 0'
+ff -i vfr/master.mov -c copy -bsf:v "setts=pts='PTS+eq(N,5)':dts='DTS+eq(N,5)'" -video_track_timescale 1000 tick.mov
+reject 1 verify vfr tick.mov
+assert rejected.out '.matched_frames==12 and .timing_errors==1 and .first_time_mismatch==5'
+ff -i vfr/master.mov -c copy -bsf:v 'setts=duration=41' -video_track_timescale 1000 tail.mov
+reject 1 verify vfr tail.mov
+assert rejected.out '.duration_matches|not'
+ff -i cuts.mov -frames:v 17 -c copy shorter.mov
+reject 1 verify holds shorter.mov
+assert rejected.out '.candidate_frames==17 and .first_pixel_mismatch==17'
+cp -R ntsc damaged
+file=$(find damaged/detail -name '*.zst' -print -quit)
+printf 'corrupt' >"$file"
+reject 1 render damaged -o corrupt.mov
+test ! -e corrupt.mov
+jq '.clock.pts[2] += 1' ntsc/scene.json >damaged/scene.json
+reject 1 summary damaged
+printf 'retained' >keep.mov
+ln -s keep.mov symlink.mov
+reject 1 render motion -o keep.mov
+reject 1 render motion -o symlink.mov
+test "$(cat keep.mov)" = retained
+reject 1 remake holds/master.mov -o holds
+reject 1 decompose cuts.mov -o bad --cuts 0,3,3
+reject 2 decompose cuts.mov -o bad --cuts 0,3 --threshold 0.05
+reject 2 frame motion 24 -o bad.png
+reject 2 render motion -o bad.mp4
+reject 1 remake keep.mov -o bad
+test ! -e bad && test ! -e bad.png && test ! -e bad.mp4
+test -z "$(find . -name '.rea-*' -print -quit)"
+echo 'PASS  corrupt detail, malformed inputs, timing, frame count and overwrite protection'
+if [[ "${REA_VALIDATE_VIDEOMD:-0}" = 1 ]]; then
+    uvx videomd==1.2.0 check "${projects[@]}" >>log 2>&1
+    echo "PASS  VIDEO.md validation on $clips projects"
+fi
+echo "PASS  $frames frames across $clips masters verified by independent decodes"
+if ((!keep)); then cd "$root"; rm -rf -- "$work"; fi

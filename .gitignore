@@ -1,0 +1,10 @@
+/target/
+/.blood/
+/out/
+*.mov
+*.mp4
+*.mkv
+*.webm
+*.wav
+*.pcm
+*.zst

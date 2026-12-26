@@ -1,0 +1,105 @@
+namespace rea
+
+test "detail dense roundtrip includes alpha and wrapping deltas" {
+    let pixels: Vec<u8> = [0, 10, 250, 0, 1, 2, 3, 255]
+    let target: Vec<u8> = [1, 11, 249, 0, 1, 2, 3, 0]
+    let d = detail(pixels, target)?
+    assert d.changed_pixels == 2
+    assert d.max_error == 255
+    assert d.mae == 32.25
+    restore(mut pixels, d.payload)?
+    assert pixels == target
+}
+
+test "detail identity is empty including zero pixels" {
+    for n in [0u64, 64] {
+        let pixels = Vec.zeroed_u8(n)
+        let d = detail(pixels, pixels)?
+        assert d.payload.is_empty()
+        assert d.changed_pixels == 0 && d.max_error == 0 && d.mae == 0.0
+        restore(mut pixels, d.payload)?
+        assert pixels == Vec.zeroed_u8(n)
+    }
+}
+
+test "detail sparse spans include the first and last pixels" {
+    let pixels = Vec.zeroed_u8(4096)
+    let target = pixels.clone()
+    target[3] = 240
+    target[4] = 8
+    target[7] = 4
+    target[4095] = 4
+    let d = detail(pixels, target)?
+    assert d.payload.len() < 64
+    assert d.changed_pixels == 3
+    assert d.max_error == 240
+    assert d.mae == 0.0625
+    let raw = std.compress.zstd.decompress(d.payload, 4100)?
+    assert std.bytes.load_u32_le(raw, 0) == 4097
+    restore(mut pixels, d.payload)?
+    assert pixels == target
+}
+
+test "detail rejects unaligned and mismatched frames" {
+    let pixels = Vec.zeroed_u8(7)
+    assert (try detail(pixels, pixels)).is_err()
+    assert (try detail(b"1234", b"12345678")).is_err()
+    assert (try restore(mut pixels, b"")).is_err()
+}
+
+test "detail rejects damaged streams, excessive expansion and wrong frame size" {
+    let pixels = Vec.zeroed_u8(64)
+    let target = pixels.clone()
+    target[7] = 9
+    let d = detail(pixels, target)?
+    let bad = d.payload.clone()
+    let last = bad.len() - 1
+    bad[last] = bad[last] ^ 1
+    assert (try restore(mut pixels, bad)).is_err()
+    assert (try restore(mut pixels, d.payload[..last])).is_err()
+    assert (try restore(mut pixels, std.compress.zstd.compress(Vec.zeroed_u8(4096)))).is_err()
+    let larger = Vec.zeroed_u8(68)
+    assert (try restore(mut larger, d.payload)).is_err()
+    assert pixels == Vec.zeroed_u8(64)
+}
+
+test "detail validates all spans before modifying the prediction" {
+    let pixels = Vec.zeroed_u8(64)
+    for (offset, size) in [(0u32, 4u32), (5, 4), (8, 0), (8, 3), (8, 8), (64, 4), (8, std.u32.MAX - 3)] {
+        let raw: Vec<u8> = []
+        raw.push_u32_le(65)
+        raw.push_u32_le(0)
+        raw.push_u32_le(4)
+        raw.push_u32_le(1)
+        raw.push_u32_le(offset)
+        raw.push_u32_le(size)
+        raw.push_u32_le(1)
+        assert (try restore(mut pixels, std.compress.zstd.compress(raw))).is_err()
+        assert pixels == Vec.zeroed_u8(64)
+    }
+}
+
+test "detail rejects nonempty no-op and truncated span header" {
+    let pixels = Vec.zeroed_u8(64)
+    let raw = Vec.zeroed_u8(68)
+    raw[0] = 64
+    assert (try restore(mut pixels, std.compress.zstd.compress(raw))).is_err()
+    raw[0] = 65
+    assert (try restore(mut pixels, std.compress.zstd.compress(raw[..8]))).is_err()
+}
+
+test "detail scattered changes roundtrip" (seed: u64) {
+    let n = 4 * (1 + seed % 257)
+    let pixels = Vec.zeroed_u8(n)
+    let target = Vec.zeroed_u8(n)
+    let state = seed
+    for i in 0..n {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1)
+        pixels[i] = (state >> 56).to_u8()
+        target[i] = if state % 11 <= seed % 11 { (state >> 32).to_u8() } else { pixels[i] }
+    }
+    let d = detail(pixels, target)?
+    assert d.payload.is_empty() == (pixels == target)
+    restore(mut pixels, d.payload)?
+    assert pixels == target
+}

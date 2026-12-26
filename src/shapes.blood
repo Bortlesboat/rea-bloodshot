@@ -1,0 +1,231 @@
+namespace rea
+
+/// Half-open pixel bounds, with the origin at the top left.
+/// Confidence is the intersection over union of the visible fill and the source color.
+@derive(std.Json)
+pub struct Shape {
+    pub kind: str,
+    pub x: u64,
+    pub y: u64,
+    pub width: u64,
+    pub height: u64,
+    pub rgb: u32,
+    pub confidence: f64,
+}
+
+/// Layers in paint order. Coverage counts exact RGB matches, including the background.
+@derive(std.Json)
+pub struct Drawing {
+    pub background: u32,
+    pub shapes: Vec<Shape>,
+    pub coverage: f64,
+}
+
+@derive(Copy)
+priv struct TraceRun { y: u64, left: u64, right: u64, rgb: u32 }
+
+@derive(Copy)
+priv struct TraceColor { border: u64 = 0, longest: u64 = 0 }
+
+priv fn traceRgb(pixels: [u8], i: u64) -> u32 {
+    pixels[i].to_u32() | (pixels[i + 1].to_u32() << 8) | (pixels[i + 2].to_u32() << 16)
+}
+
+// Use the most common border color as the canvas. Stop on busy scanlines
+// or excessive storage before attempting any geometric fits.
+priv fn traceRuns(pixels: [u8], width: u64, height: u64, mut runs: Vec<TraceRun>,
+                  mut palette: Map<u32, TraceColor>) -> Option<u32> {
+    let background: u32 = 0
+    let best: u64 = 0
+    for y in 0..height {
+        let start = runs.len()
+        let left: u64 = 0
+        while left < width {
+            if runs.len() - start >= 128 || runs.len() >= 131072 { return .None }
+            let rgb = traceRgb(pixels, (y * width + left) * 4)
+            let right = left + 1
+            while right < width && traceRgb(pixels, (y * width + right) * 4) == rgb {
+                right += 1
+            }
+            runs.push(TraceRun { y, left, right, rgb })
+            let ink = palette.lookup(rgb) ?? TraceColor {}
+            ink.longest = std.num.max(ink.longest, right - left)
+            if y == 0 || y + 1 == height { ink.border += right - left }
+            if left == 0 { ink.border += 1 }
+            if right == width { ink.border += 1 }
+            if ink.border > best {
+                background = rgb
+                best = ink.border
+            }
+            palette.insert(rgb, ink)
+            if palette.len() > 1024 { return .None }
+            left = right
+        }
+    }
+    .Some(background)
+}
+
+@derive(Copy)
+priv struct TraceBox { x: u64, y: u64, right: u64, bottom: u64, rgb: u32 }
+
+priv fn traceBoxes(runs: [TraceRun], background: u32, palette: Map<u32, TraceColor>,
+                   separate: bool) -> Option<Vec<TraceBox>> {
+    let boxes: Vec<TraceBox> = []
+    for run in runs {
+        if run.rgb == background { continue }
+        // Edge blends still count against coverage, but needn't become separate layers.
+        if palette.len() > 32 && (palette.lookup(run.rgb) ?? TraceColor {}).longest < 3 { continue }
+        let b = TraceBox { x: run.left, y: run.y, right: run.right, bottom: run.y + 1, rgb: run.rgb }
+        let i: u64 = 0
+        while i < boxes.len() {
+            let a = boxes[i]
+            let apart = a.bottom < b.y || a.right <= b.x || b.right <= a.x
+            if a.rgb != b.rgb || separate && apart {
+                i += 1
+                continue
+            }
+            b.x = std.num.min(a.x, b.x)
+            b.y = std.num.min(a.y, b.y)
+            b.right = std.num.max(a.right, b.right)
+            let _ = boxes.swap_remove(i) ?? a
+            i = 0
+        }
+        if boxes.len() >= 32 { return .None }
+        boxes.push(b)
+    }
+    .Some(move boxes)
+}
+
+// Pixel centers in doubled coordinates give symmetric spans for both odd and even diameters.
+priv fn traceInset(b: TraceBox, y: u64) -> u64 {
+    let d = b.right - b.x
+    let row = y - b.y
+    let dy = d - 1 - 2 * std.num.min(row, d - 1 - row)
+    (d - (d * d - dy * dy).isqrt()) / 2
+}
+
+priv fn traceOverlap(run: TraceRun, b: TraceBox, inset: u64) -> u64 {
+    let lo = std.num.max(run.left, b.x + inset)
+    let hi = std.num.min(run.right, b.right - inset)
+    hi.saturating_sub(lo)
+}
+
+@derive(Copy)
+priv struct TraceFit { bounds: TraceBox, circle: bool, confidence: f64 }
+
+// Intersection over union on pixels still visible after peeling the upper layers.
+priv fn traceFit(runs: [TraceRun], b: TraceBox) -> TraceFit {
+    let square = b.right - b.x == b.bottom - b.y
+    let ink: u64 = 0
+    let area: u64 = 0
+    let disk: u64 = 0
+    let hits: u64 = 0
+    for run in runs {
+        if run.y < b.y || run.y >= b.bottom || run.right <= b.x || run.left >= b.right { continue }
+        let n = traceOverlap(run, b, 0)
+        area += n
+        if run.rgb == b.rgb { ink += n }
+        if square {
+            let inside = traceOverlap(run, b, traceInset(b, run.y))
+            disk += inside
+            if run.rgb == b.rgb { hits += inside }
+        }
+    }
+    let rect = ink.to_f64() / std.num.max(area, 1).to_f64()
+    let circle = hits.to_f64() / std.num.max(disk + ink - hits, 1).to_f64()
+    TraceFit { bounds: b, circle: circle > rect, confidence: std.num.max(rect, circle) }
+}
+
+// If one extremity is hidden, try both anchors of the surviving diameter.
+priv fn traceCandidate(runs: [TraceRun], b: TraceBox, width: u64, height: u64) -> TraceFit {
+    let best = traceFit(runs, b)
+    let w = b.right - b.x
+    let h = b.bottom - b.y
+    if best.confidence == 1.0 || w == h || w > 2 * h || h > 2 * w { return best }
+    let d = std.num.max(w, h)
+    if b.x + d <= width && b.y + d <= height {
+        let fit = traceFit(runs, TraceBox { right: b.x + d, bottom: b.y + d, ..b })
+        if fit.circle && fit.confidence > best.confidence { best = fit }
+    }
+    if b.right >= d && b.bottom >= d {
+        let fit = traceFit(runs, TraceBox { x: b.right - d, y: b.bottom - d, ..b })
+        if fit.circle && fit.confidence > best.confidence { best = fit }
+    }
+    best
+}
+
+// Remove covered intervals. Each source pixel is charged at most once, to its topmost layer.
+priv fn tracePeel(mut runs: Vec<TraceRun>, b: TraceBox, circle: bool) -> u64 {
+    let rest: Vec<TraceRun> = Vec.with_capacity(runs.len())
+    let errors: u64 = 0
+    for run in runs {
+        if run.y < b.y || run.y >= b.bottom {
+            rest.push(run)
+            continue
+        }
+        let inset = if circle { traceInset(b, run.y) } else { 0 }
+        let n = traceOverlap(run, b, inset)
+        if n == 0 {
+            rest.push(run)
+            continue
+        }
+        if run.rgb != b.rgb { errors += n }
+        if run.left < b.x + inset { rest.push(TraceRun { right: b.x + inset, ..run }) }
+        if run.right > b.right - inset { rest.push(TraceRun { left: b.right - inset, ..run }) }
+    }
+    runs = move rest
+    errors
+}
+
+/// Trace tightly packed BGRA8 video. Alpha is ignored because the drawing is opaque.
+/// Return None for unsupported frames or if fewer than 98% of RGB pixels match.
+pub fn trace(pixels: [u8], width: u64, height: u64) -> Option<Drawing> {
+    if width == 0 || height == 0 || width > 65535 || height > 65535 || pixels.len() != width * height * 4 {
+        return .None
+    }
+    let runs: Vec<TraceRun> = []
+    let palette: Map<u32, TraceColor> = Map.new()
+    let .Some(background) = traceRuns(pixels, width, height, mut runs, mut palette) else { return .None }
+    if palette.len() == 1 { return .Some(Drawing { background, shapes: [], coverage: 1.0 }) }
+    // Try one layer per color first: a foreground stripe may split a single disk.
+    let separate = false
+    let .Some(boxes) = traceBoxes(runs, background, palette, separate) else { return .None }
+    if boxes.is_empty() { return .None }
+    let shapes: Vec<Shape> = []
+    let errors: u64 = 0
+    while !boxes.is_empty() {
+        let index: u64 = 0
+        let best = traceCandidate(runs, boxes[0], width, height)
+        for i in 1..boxes.len() {
+            if best.confidence == 1.0 { break }
+            let next = traceCandidate(runs, boxes[i], width, height)
+            if next.confidence > best.confidence {
+                best = next
+                index = i
+            }
+        }
+        if !separate && best.confidence < 1.0 {
+            separate = true
+            let .Some(parts) = traceBoxes(runs, background, palette, separate) else { return .None }
+            if parts.len() + shapes.len() > 32 { return .None }
+            boxes = move parts
+            continue
+        }
+        if best.confidence < 0.85 { return .None }
+        let b = best.bounds
+        let _ = boxes.swap_remove(index) ?? b
+        errors += tracePeel(mut runs, b, best.circle)
+        shapes.push(Shape {
+            kind: if best.circle { "circle" } else { "rect" },
+            x: b.x, y: b.y, width: b.right - b.x, height: b.bottom - b.y,
+            rgb: b.rgb, confidence: best.confidence,
+        })
+    }
+    for run in runs {
+        if run.rgb != background { errors += run.right - run.left }
+    }
+    let area = width * height
+    if errors * 100 > area * 2 || shapes.len() > 8 && shapes.len() * 4 > area { return .None }
+    shapes.reverse()
+    .Some(Drawing { background, shapes: move shapes, coverage: (area - errors).to_f64() / area.to_f64() })
+}

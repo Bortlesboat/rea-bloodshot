@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+. "$root/scripts/environment"
+target="$root/target"
+ws="$target/workspace"
+mkdir -p "$target" "$BLOOD_CACHE_DIR"
+caller="$PWD"
+mode="$1"
+shift
+if command -v flock >/dev/null; then
+    exec 9>"$target/build.lock"
+    flock 9
+fi
+if [[ "$mode" == setup && -z "${REA_NATIVE:-}" && ! -d "$native" ]]; then
+    "$root/scripts/native-linux"
+    . "$root/scripts/environment"
+fi
+if [[ ! -d "$engine/.git" ]]; then
+    [[ -z "${BLOODSHOT_ROOT:-}" ]] || { echo "BLOODSHOT_ROOT must name a Bloodshot checkout" >&2; exit 1; }
+    git init -q "$engine"
+    git -C "$engine" remote add origin https://github.com/anomalyco/bloodshot.git
+fi
+if [[ "$(git -C "$engine" rev-parse --verify HEAD 2>/dev/null || :)" != "$revision" ]]; then
+    [[ -z "${BLOODSHOT_ROOT:-}" ]] || { echo "Bloodshot revision must be $revision" >&2; exit 1; }
+    git -C "$engine" fetch --no-tags --depth 1 origin "$revision"
+    git -C "$engine" checkout -q --detach "$revision"
+fi
+if [[ ! -x "$BLOOD_BIN" || ! -d "$engine/pkg/ui" ]]; then
+    (cd "$engine" && ./scripts/bloodshot setup)
+fi
+if [[ "$mode" == engine ]]; then cd "$engine"; exec ./scripts/bloodshot "$@"; fi
+for cmd in ffprobe ffmpeg; do
+    command -v "$cmd" >/dev/null || { echo "Missing $cmd. See the build guide." >&2; exit 1; }
+done
+# Compile our package as a peer of Bloodshot. Never patch its source or manifest.
+if [[ ! -f "$ws/.engine" || "$(cat "$ws/.engine")" != "$revision" ]]; then
+    mkdir -p "$ws"
+    rm -rf "$ws/src" "$ws/pkg"
+    cp -R "$engine/src" "$engine/pkg" "$ws/"
+    sed 's/"tools",/"rea",/' "$engine/workspace.blood" > "$ws/workspace.blood"
+    printf '%s\n' "$revision" >"$ws/.engine"
+fi
+mkdir -p "$ws/rea"
+for f in "$ws"/rea/*.blood; do
+    [[ -e "$root/src/${f##*/}" ]] || rm -f "$f"
+done
+for f in "$root"/src/*.blood; do
+    cmp -s "$f" "$ws/rea/${f##*/}" || cp "$f" "$ws/rea/"
+done
+cd "$ws"
+case "$mode" in
+    build|setup|dev)
+        flags=()
+        bin=rea
+        if [[ "$mode" == dev ]]; then flags+=(--dev); bin=rea-dev; fi
+        "$BLOOD_BIN" build rea.main -o "$target/.$bin-$$" "${flags[@]}" "$@"
+        mv -f "$target/.$bin-$$" "$target/$bin"
+        ;;
+    film)
+        cd "$caller"
+        if [[ $# -eq 0 || ! -f "$1/film.blood" ]]; then
+            echo "Expected ./rea film PROJECT -o OUTPUT.mov [--edit | --base]" >&2
+            exit 2
+        fi
+        project="$(cd -- "$1" && pwd -P)"
+        shift
+        cd "$ws"
+        bin="$target/.film-$$"
+        trap 'cp -- "$root/src/direction.blood" "$ws/rea/direction.blood"; rm -f -- "$bin"' EXIT
+        cp -- "$project/film.blood" "$ws/rea/direction.blood"
+        "$BLOOD_BIN" build rea.main -o "$bin" >&2
+        cp -- "$root/src/direction.blood" "$ws/rea/direction.blood"
+        trap 'rm -f -- "$bin"' EXIT
+        cd "$caller"
+        exec 9>&-
+        "$bin" render "$project" "$@"
+        ;;
+    test|lint|check) exec "$BLOOD_BIN" "$mode" rea "$@" ;;
+esac

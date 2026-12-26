@@ -1,0 +1,134 @@
+namespace rea
+
+/// The small vocabulary used by exported Blood programs. Bounds are in source
+/// pixels. A drawing replaces the geometry but retains any camera keyframes.
+pub fn Project.paint(mut p: Project, i: u64, bg: u32, move shapes: Vec<Shape>) {
+    p.poses[i].drawing = .Some(Drawing { background: bg, shapes: move shapes, coverage: 1.0 })
+    p.poses[i].plate = .None
+}
+
+pub fn rect(x: u64, y: u64, width: u64, height: u64, rgb: u32) -> Shape {
+    Shape { x, y, width, height, rgb, kind: "rect", confidence: 1.0 }
+}
+
+pub fn disk(x: u64, y: u64, width: u64, height: u64, rgb: u32) -> Shape {
+    Shape { x, y, width, height, rgb, kind: "circle", confidence: 1.0 }
+}
+
+pub fn Project.place(mut p: Project, first: u64, end: u64, key: u64, x: f64, y: f64, zoom: f64, angle: f64) {
+    for i in first..end {
+        p.poses[i].plate = .Some(key)
+        p.poses[i].drawing = .None
+        p.poses[i].motion.x += x
+        p.poses[i].motion.y += y
+        p.poses[i].motion.zoom *= zoom
+        p.poses[i].motion.angle += angle
+    }
+}
+
+priv fn linear(a: u64, b: u64, c: u64) -> bool { a + c == 2 * b }
+
+priv fn same_layers(a: Drawing, b: Drawing) -> bool {
+    if a.background != b.background || a.shapes.len() != b.shapes.len() { return false }
+    for i in 0..a.shapes.len() {
+        if a.shapes[i].kind != b.shapes[i].kind || a.shapes[i].rgb != b.shapes[i].rgb { return false }
+    }
+    true
+}
+
+priv fn extends_line(a: Drawing, b: Drawing, c: Drawing) -> bool {
+    if !same_layers(b, c) { return false }
+    for i in 0..a.shapes.len() {
+        let x = a.shapes[i]
+        let y = b.shapes[i]
+        let z = c.shapes[i]
+        if !linear(x.x, y.x, z.x) || !linear(x.y, y.y, z.y) ||
+            !linear(x.width, y.width, z.width) || !linear(x.height, y.height, z.height) { return false }
+    }
+    true
+}
+
+priv fn paint_end(p: Project, first: u64, stop: u64, drawing: Drawing) -> u64 {
+    let end = first + 1
+    if end < stop && p.poses[end].drawing is .Some(d) && same_layers(drawing, d) {
+        end += 1
+        while end < stop {
+            if p.poses[end].drawing is .Some(c) && p.poses[end - 1].drawing is .Some(b) &&
+                p.poses[end - 2].drawing is .Some(a) && extends_line(a, b, c) {
+                end += 1
+            } else { break }
+        }
+    }
+    end
+}
+
+priv fn literal(rgb: u32) -> str {
+    let text = "0x"
+    text.push_hex_u64(rgb.to_u64(), 6)
+    text.push("u32")
+    text
+}
+
+priv fn coordinate(first: u64, a: u64, b: u64) -> str {
+    if a == b { return "$a" }
+    let dt = if first == 0 { "i" } else { "(i - $first)" }
+    if a > b { return "$a - ${a - b} * $dt" }
+    "$a + ${b - a} * $dt"
+}
+
+priv fn emit_paint(mut out: str, first: u64, end: u64, d: Drawing, next: Drawing) {
+    out.push("    for i in ${first}u64..${end}u64 {\n")
+    out.push("        p.paint(i, ${literal(d.background)}, [")
+    for j in 0..d.shapes.len() {
+        let a = d.shapes[j]
+        let b = next.shapes[j]
+        let f = if a.kind == "rect" { "rect" } else { "disk" }
+        let x = coordinate(first, a.x, b.x)
+        let y = coordinate(first, a.y, b.y)
+        let w = coordinate(first, a.width, b.width)
+        let h = coordinate(first, a.height, b.height)
+        out.push("\n            $f($x, $y, $w, $h, ${literal(a.rgb)}),")
+    }
+    if !d.shapes.is_empty() { out.push("\n        ") }
+    out.push("])\n    }\n")
+}
+
+/// Emit numbers and a fixed vocabulary only. Filenames, captions, descriptive
+/// text and other untrusted strings never enter program source.
+pub fn authored(p: Project) -> str {
+    let out = "namespace rea\n\n"
+    out.push("/// Compile with ./rea film PROJECT -o edited.mov --edit\n")
+    out.push("/// Positions and extents are in pixels. RGB literals are 0xRRGGBB.\n")
+    out.push("/// place(first, end, plate, dx, dy, zoom, rotation) offsets the tracked motion.\n")
+    out.push("pub fn direct_scene(mut p: Project) {\n")
+    let statements = 0u64
+    for shot in 0..p.cuts.len() {
+        let i = p.cuts[shot]
+        let stop = p.cuts.get_cloned(shot + 1) ?? p.poses.len()
+        out.push("    // Shot ${shot + 1}, frames $i through ${stop - 1}\n")
+        while i < stop {
+            // Large irregular runs stay data-driven to keep compilation bounded.
+            if statements >= 512 {
+                out.push("    // From frame $i onward, use the measured poses in scene.json.\n}\n")
+                return out
+            }
+            if p.poses[i].drawing is .Some(d) {
+                let end = paint_end(p, i, stop, d)
+                if end > i + 1 && p.poses[i + 1].drawing is .Some(next) {
+                    emit_paint(mut out, i, end, d, next)
+                } else { emit_paint(mut out, i, end, d, d) }
+                statements += d.shapes.len() + 1
+                i = end
+            } else {
+                let key = p.poses[i].plate ?? 0
+                let end = i + 1
+                while end < stop && p.poses[end].plate == .Some(key) { end += 1 }
+                out.push("    p.place($i, $end, $key, 0.0, 0.0, 1.0, 0.0)\n")
+                statements += 1
+                i = end
+            }
+        }
+    }
+    out.push("}\n")
+    out
+}

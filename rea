@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Keep the caller's working directory for all media and project paths.
+set -euo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+. "$root/scripts/environment"
+case "${1:-}" in
+    setup|build|test|check|lint|dev|engine|film)
+        exec "$root/scripts/build" "$@" ;;
+    e2e)
+        shift
+        exec "$root/tests/e2e" "$@" ;;
+esac
+if [[ ! -x "$root/target/rea" ]] ||
+   [[ -n "$(find "$root/src" "$root/scripts" -newer "$root/target/rea" -print -quit)" ]]; then
+    "$root/scripts/build" build >&2
+fi
+exec "$root/target/rea" "$@"

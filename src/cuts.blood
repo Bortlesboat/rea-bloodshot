@@ -1,0 +1,159 @@
+namespace rea
+
+/// Sampled frame evidence. All scalar measurements are normalized to 0..1.
+/// The RGB thumbnail retains spatial information for comparing across a flash.
+@derive(std.Json)
+pub struct Observation {
+    pub change: f64,
+    pub luma: f64,
+    pub edge: f64,
+    pub color: str,
+    pub static_fraction: f64,
+    pub thumbnail: Vec<u8> = [],
+}
+
+@derive(Copy)
+priv struct CutCell {
+    priv red: u64 = 0,
+    priv green: u64 = 0,
+    priv blue: u64 = 0,
+    priv count: u64 = 0,
+}
+
+priv fn CutCell.rgb(cell: CutCell) -> [u8; 3] {
+    let half = cell.count / 2
+    [
+        ((cell.red + half) / cell.count).to_u8(),
+        ((cell.green + half) / cell.count).to_u8(),
+        ((cell.blue + half) / cell.count).to_u8(),
+    ]
+}
+
+// Half peak channel difference, half mean. Equal-luma colors remain distinct.
+priv fn cut_distance(a: [u8], i: u64, b: [u8], j: u64) -> u64 {
+    let x = (a[i].to_i64() - b[j].to_i64()).unsigned_abs()
+    let y = (a[i + 1].to_i64() - b[j + 1].to_i64()).unsigned_abs()
+    let z = (a[i + 2].to_i64() - b[j + 2].to_i64()).unsigned_abs()
+    x + y + z + 3 * std.num.max(x, std.num.max(y, z))
+}
+
+/// Sample at most 48 x 32 locations in tightly packed BGRA8, ignoring alpha.
+/// No usable predecessor means zero change and a fully static frame.
+pub fn observe(pixels: [u8], width: u64, height: u64, previous: [u8]) -> Observation {
+    if height == 0 || width == 0 || width > pixels.len() / 4 / height {
+        return Observation { change: 0.0, luma: 0.0, edge: 0.0, color: "#000000", static_fraction: 1.0 }
+    }
+    let compare = previous.len() >= width * height * 4
+    let cols = std.num.min(width, 48)
+    let rows = std.num.min(height, 32)
+    let cells: [CutCell; 16] = [CutCell {}; 16]
+    let delta: u64 = 0
+    let still: u64 = 0
+    let edges: u64 = 0
+    let pairs: u64 = 0
+    // Deterministic offsets within strata avoid locking onto periodic textures.
+    for row in 0..rows {
+        let y = (32 * row + row * 13 % 32) * height / (32 * rows)
+        for col in 0..cols {
+            let x = (32 * col + (17 * row + 11 * col) % 32) * width / (32 * cols)
+            let i = (y * width + x) * 4
+            let k = (row * 4 / rows) * 4 + col * 4 / cols
+            cells[k].red += pixels[i + 2].to_u64()
+            cells[k].green += pixels[i + 1].to_u64()
+            cells[k].blue += pixels[i].to_u64()
+            cells[k].count += 1
+            let d = if compare { cut_distance(pixels, i, previous, i) } else { 0 }
+            delta += d
+            if d <= 6 * 5 { still += 1 }
+            if x + 1 < width {
+                edges += cut_distance(pixels, i, pixels, i + 4)
+                pairs += 1
+            }
+            if y + 1 < height {
+                edges += cut_distance(pixels, i, pixels, i + 4 * width)
+                pairs += 1
+            }
+        }
+    }
+    let total = CutCell {}
+    let thumbnail: Vec<u8> = Vec.with_capacity(48)
+    for cell in cells {
+        if cell.count == 0 { continue }
+        total.red += cell.red
+        total.green += cell.green
+        total.blue += cell.blue
+        total.count += cell.count
+        for channel in cell.rgb() { thumbnail.push(channel) }
+    }
+    let n = total.count.to_f64()
+    let light = 2126 * total.red + 7152 * total.green + 722 * total.blue
+    Observation {
+        change: delta.to_f64() / (1530.0 * n),
+        luma: light.to_f64() / (2550000.0 * n),
+        edge: edges.to_f64() / (1530.0 * std.num.max(pairs, 1).to_f64()),
+        color: "#${std.enc.hex_str(total.rgb())}",
+        static_fraction: still.to_f64() / n,
+        thumbnail: move thumbnail,
+    }
+}
+
+// Reject both sides only when two comparable jumps return to the same scene.
+priv fn cut_flash(before: Observation, peak: Observation, after: Observation) -> bool {
+    let smaller = std.num.min(peak.change, after.change)
+    if smaller < 0.65 * std.num.max(peak.change, after.change) { return false }
+    let size = before.thumbnail.len()
+    if size == 0 || size != after.thumbnail.len() || size % 3 != 0 { return false }
+    let distance: u64 = 0
+    for k in 0..(size / 3) {
+        distance += cut_distance(before.thumbnail, k * 3, after.thumbnail, k * 3)
+    }
+    let tolerance = std.num.min(0.075, smaller * 0.3)
+    distance.to_f64() <= tolerance * 510.0 * size.to_f64() &&
+        (before.edge - after.edge).abs() <= tolerance
+}
+
+// Exclude much bigger edits, then trim the largest remaining neighbor.
+// Ignore duplicate holds for modest changes so slowed footage retains its
+// motion baseline even when each source frame is shown twice.
+priv fn cut_motion(frames: Vec<Observation>, i: u64) -> f64 {
+    let start = i - std.num.min(i - 1, 5)
+    let end = std.num.min(i + 6, frames.len())
+    let sum = 0.0
+    let largest = 0.0
+    let count: u64 = 0
+    let candidate = frames[i].change
+    // Rapid changes of solid backgrounds have no texture to track as motion.
+    if candidate >= 0.45 && frames[i - 1].edge < 0.01 && frames[i].edge < 0.01 {
+        return 0.0
+    }
+    for j in start..end {
+        if j == i { continue }
+        let d = frames[j].change
+        if d > 1.8 * candidate || (candidate <= 0.25 && d < 0.005) { continue }
+        sum += d
+        count += 1
+        largest = std.num.max(largest, d)
+    }
+    if count < 2 { return 0.0 }
+    (sum - largest) / (count - 1).to_f64()
+}
+
+/// Shot starts, including frame zero for nonempty input. The recommended
+/// threshold is 0.12, a minimum mean RGB change before motion adaptation.
+pub fn cuts(observations: Vec<Observation>, threshold: f64) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    if observations.is_empty() { return starts }
+    starts.push(0)
+    let i: u64 = 1
+    while i < observations.len() {
+        let d = observations[i].change
+        if d > 0.0 && d >= 0.65 * threshold && i + 1 < observations.len() &&
+            cut_flash(observations[i - 1], observations[i], observations[i + 1]) {
+            i += 2
+            continue
+        }
+        if d > 0.0 && d >= threshold && d >= 1.8 * cut_motion(observations, i) { starts.push(i) }
+        i += 1
+    }
+    starts
+}

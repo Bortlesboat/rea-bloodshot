@@ -1,0 +1,48 @@
+namespace rea
+
+@derive(std.Json)
+pub struct Signal {
+    pub peak: f64,
+    pub rms: f64,
+    pub clipped: u64,
+    pub active_fraction: f64,
+    pub events: Vec<u64>,
+}
+
+/// Mono 16 kHz s16le. Ignore a trailing partial sample. Both PCM rails count as clipped.
+/// Activity is the share of samples in 10 ms windows with RMS at least -40 dBFS.
+pub fn analyze_signal(samples: [u8]) -> Signal {
+    let count = samples.len() / 2
+    let peak = 0.0
+    let energy = 0.0
+    let clipped: u64 = 0
+    let active: u64 = 0
+    let events: Vec<u64> = []
+    let envelope = 0.0
+    let ready: u64 = 0
+    let start: u64 = 0
+    while start < count {
+        let end = std.num.min(start + 160, count)
+        let window_energy = 0.0
+        for i in start..end {
+            let pcm = std.bytes.load_i16_le(samples, i * 2)
+            if pcm == -32768 || pcm == 32767 { clipped += 1 }
+            let level = pcm.to_f64().abs() / 32768.0
+            if level > peak { peak = level }
+            window_energy += level * level
+
+            // Mark a threefold attack over a decaying peak, merging hits within 20 ms.
+            if i >= ready && level >= 0.03 && level > 3.0 * envelope {
+                events.push(i * 62500)
+                ready = i + 320
+            }
+            envelope *= 0.996
+            if level > envelope { envelope = level }
+        }
+        energy += window_energy
+        if window_energy >= 0.0001 * (end - start).to_f64() { active += end - start }
+        start = end
+    }
+    let n = std.num.max(count, 1).to_f64()
+    Signal { peak, rms: (energy / n).sqrt(), clipped, active_fraction: active.to_f64() / n, events }
+}

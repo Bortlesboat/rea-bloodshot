@@ -1,0 +1,111 @@
+namespace rea
+
+test "appearance uses true RGB and ignores alpha" {
+    let a = appearance([12, 171, 255, 0], 1, 1)
+    assert a.palette.len() == 1
+    assert a.palette[0] == "#ffab0c"
+    assert a.texture == 0.0
+    assert a.flat_fraction == 1.0
+    assert a.saturation > 0.95 && a.saturation < 0.96
+    assert a.lighting.contains("low contrast")
+}
+
+priv fn gray_pixel(mut frame: Vec<u8>, value: u8) {
+    frame.push(value)
+    frame.push(value)
+    frame.push(value)
+    frame.push(255)
+}
+
+test "appearance rejects truncated frames and overflowing dimensions" {
+    let pixels: Vec<u8> = [0, 0, 0, 255]
+    assert appearance(pixels, 0, 1).palette.is_empty()
+    assert appearance(pixels, 1, 0).palette.is_empty()
+    assert appearance(pixels, 1, 2).palette.is_empty()
+    assert appearance(pixels, std.u64.MAX, std.u64.MAX).palette.is_empty()
+}
+
+test "appearance ranks observed swatches by coverage" {
+    let pixels: Vec<u8> = []
+    for i in 0..6 {
+        for j in 0..=i { gray_pixel(mut pixels, (i * 51).to_u8()) }
+    }
+    let a = appearance(pixels, 7, 3)
+    assert a.palette.len() == 5
+    assert a.palette[0] == "#ffffff"
+    assert a.palette[1] == "#cccccc"
+    assert a.palette[4] == "#333333"
+    assert a.near_black == 1.0 / 21.0
+    assert a.near_white == 6.0 / 21.0
+    assert a.saturation == 0.0
+    assert std.json.decode<Appearance>(std.json.encode(a))?.palette[0] == "#ffffff"
+}
+
+test "appearance measures flat fields" {
+    let pixels: Vec<u8> = Vec.filled(32 * 17 * 4, 248)
+    let a = appearance(pixels, 32, 17)
+    assert a.palette.len() == 1
+    assert a.palette[0] == "#f8f8f8"
+    assert a.near_white == 1.0 && a.near_black == 0.0
+    assert a.texture == 0.0 && a.flat_fraction == 1.0
+    assert a.lighting.contains("weak luma gradient")
+    assert a.evidence.contains("smooth")
+}
+
+test "appearance reads the brighter side of a wide ramp" {
+    let pixels: Vec<u8> = []
+    for y in 0..9 {
+        for x in 0..256 { gray_pixel(mut pixels, x.to_u8()) }
+    }
+    let a = appearance(pixels, 256, 9)
+    assert a.lighting.contains("right brighter")
+    assert a.lighting.contains("high contrast")
+    assert a.texture < 0.005 && a.flat_fraction == 1.0
+    assert a.near_black > 0.03 && a.near_black < 0.07
+}
+
+test "appearance reads a portrait ramp with odd width" {
+    let pixels: Vec<u8> = []
+    for y in 0..256 {
+        for x in 0..13 { gray_pixel(mut pixels, (255 - y).to_u8()) }
+    }
+    let a = appearance(pixels, 13, 256)
+    assert a.lighting.contains("top brighter")
+    assert a.near_white > 0.03 && a.near_white < 0.07
+}
+
+test "appearance sampling avoids aliasing a pixel checkerboard" {
+    let pixels: Vec<u8> = []
+    for y in 0..192 {
+        for x in 0..192 { gray_pixel(mut pixels, ((x + y) % 2 * 255).to_u8()) }
+    }
+    let a = appearance(pixels, 192, 192)
+    assert a.palette.len() == 2
+    assert a.near_black > 0.47 && a.near_black < 0.53
+    assert a.flat_fraction < 0.01
+    assert a.texture > 0.99 && a.texture <= 1.0
+    assert a.evidence.contains("pixel-scale")
+}
+
+test "appearance flags regular steps without attributing their cause" {
+    let pixels: Vec<u8> = []
+    for y in 0..64 {
+        for x in 0..64 { gray_pixel(mut pixels, ((x / 8 + y / 8) % 2 * 32).to_u8()) }
+    }
+    let a = appearance(pixels, 64, 64)
+    assert a.evidence.contains("8 px grid")
+    assert a.evidence.contains("artwork")
+}
+
+test "appearance keeps a majority shade inside a bin" {
+    let a = appearance([3, 2, 1, 255, 3, 2, 1, 0, 7, 8, 9, 255], 1, 3)
+    assert a.palette.len() == 1
+    assert a.palette[0] == "#010203"
+    assert a.near_black == 1.0
+}
+
+test "appearance measures both ends of a single row" {
+    let a = appearance([0, 0, 0, 255, 255, 255, 255, 255], 2, 1)
+    assert a.texture == 1.0 && a.flat_fraction == 0.0
+    assert a.lighting.contains("right brighter")
+}

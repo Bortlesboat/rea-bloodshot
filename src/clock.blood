@@ -1,0 +1,195 @@
+namespace rea
+
+/// Absolute presentation timestamps in the stream's original time base.
+/// Duration is the span from the first presentation to the end of the last.
+@derive(std.Json)
+pub struct Clock {
+    pub width: u64,
+    pub height: u64,
+    pub codec: str,
+    pub format: str,
+    pub num: u64,
+    pub den: u64,
+    pub pts: Vec<i64>,
+    pub duration: i64,
+    pub variable: bool,
+    pub aspect_x: u32 = 1
+    pub aspect_y: u32 = 1
+    pub primaries: u16 = 2
+    pub transfer: u16 = 2
+}
+
+pub struct ClockError { pub detail: str }
+
+@derive(std.Json)
+priv struct ClockProbe {
+    streams: Vec<ClockStream>,
+    frames: Vec<ClockFrame>,
+}
+
+@derive(std.Json)
+priv struct ClockStream {
+    width: u64,
+    height: u64,
+    codec_name: str,
+    pix_fmt: str,
+    time_base: str,
+    avg_frame_rate: str = "0/0",
+    r_frame_rate: str = "0/0",
+    duration_ts: Option<i64>,
+    start_pts: Option<i64>,
+    sample_aspect_ratio: str = "1:1"
+    color_primaries: str = ""
+    color_transfer: str = ""
+    side_data_list: Vec<Rotation> = []
+}
+
+@derive(std.Json)
+priv struct Rotation {
+    rotation: i64 = 0
+}
+
+@derive(Copy, std.Json)
+priv struct ClockFrame {
+    best_effort_timestamp: Option<i64>,
+    pts: Option<i64>,
+    duration: Option<i64>,
+    pkt_duration: Option<i64>,
+}
+
+// FFmpeg stores each component of an AVRational as a signed 32-bit integer.
+priv fn clock_ratio(text: str, rate: bool) -> (u64, u64) fails { ClockError } {
+    if rate && (text == "0/0" || text == "0/1") { return (0, 1) }
+    if text.len() <= 21 && !text.contains("+") {
+        let parts = text.split("/")
+        if parts.len() == 2 {
+            let n = std.num.parse_u64(parts[0]) ?? 0
+            let d = std.num.parse_u64(parts[1]) ?? 0
+            if n > 0 && d > 0 && n <= 2147483647 && d <= 2147483647 {
+                return (n, d)
+            }
+        }
+    }
+    fail ClockError { detail: "invalid ffprobe rational '$text'" }
+}
+
+// Round a single offset, never a frame interval accumulated across the clip.
+priv fn clock_ns(ticks: i64, num: u64, den: u64) -> u64 fails { std.Overflow, std.DivByZero } {
+    let product = ticks.to_u64().mul_wide(num * 1000000000)
+    let (ns, rem) = std.u64.div_rem_wide(product, den)?
+    if rem * 2 >= den { return ns.checked_add(1)? }
+    ns
+}
+
+/// Nearest nanosecond relative to frame zero. The frame count denotes the end.
+pub fn Clock.ns(clock: Clock, frame: u64) -> u64 requires frame <= clock.pts.len() {
+    let ticks = if frame == clock.pts.len() { clock.duration } else { clock.pts[frame] - clock.pts[0] }
+    clock_ns(ticks, clock.num, clock.den) ?? std.u64.MAX
+}
+
+priv fn clock_duration(stream: ClockStream, pts: Vec<i64>, frame: ClockFrame, num: u64, den: u64)
+    -> i64 fails { ClockError, std.Overflow } {
+    let avg = clock_ratio(stream.avg_frame_rate, true)?
+    let nominal = clock_ratio(stream.r_frame_rate, true)?
+    let last = pts.len() - 1
+    let span = pts[last].checked_sub(pts[0])?
+    let tail = match frame.duration {
+        .Some(d) if d > 0 => d,
+        _ => frame.pkt_duration ?? 0,
+    }
+    // A B-frame's packet duration can describe a different display interval.
+    // Use the visible stream end when it is later than the last presentation.
+    let length = stream.duration_ts ?? 0
+    if length > 0 {
+        let offset = (stream.start_pts ?? pts[0]).checked_sub(pts[0])?
+        let duration = offset.checked_add(length)?
+        if duration > span { return duration }
+    }
+    if tail > 0 { return span.checked_add(tail)? }
+    // Missing end metadata: repeat the last observed interval. A single
+    // frame has no observed interval, so only then fall back to a rate.
+    if last > 0 { return span.checked_add(pts[last] - pts[last - 1])? }
+    let (n, d) = if avg.0 > 0 { avg } else { nominal }
+    if n > 0 {
+        let ticks = (den * d + num * n / 2) / (num * n)
+        if ticks > 0 { return ticks.to_i64() }
+    }
+    fail ClockError { detail: "cannot infer single-frame duration" }
+}
+
+// ISO/IEC 23091-2 coded values used by MOV nclx. 2 means unspecified.
+priv fn color_primaries(name: str) -> u16 {
+    match name {
+        "bt709" => 1, "bt470m" => 4, "bt470bg" => 5, "smpte170m" => 6, "smpte240m" => 7,
+        "film" => 8, "bt2020" => 9, "smpte428" => 10, "smpte431" => 11, "smpte432" => 12,
+        "ebu3213" => 22, _ => 2
+    }
+}
+
+priv fn color_transfer(name: str) -> u16 {
+    match name {
+        "bt709" => 1, "bt470m" => 4, "bt470bg" => 5, "smpte170m" => 6, "smpte240m" => 7,
+        "linear" => 8, "log100" => 9, "log316" => 10, "iec61966-2-4" => 11, "bt1361e" => 12,
+        "iec61966-2-1" => 13, "bt2020-10" => 14, "bt2020-12" => 15, "smpte2084" => 16,
+        "smpte428" => 17, "arib-std-b67" => 18, _ => 2
+    }
+}
+
+/// Read a single ffprobe video stream in presentation order. Variable cadence
+/// means unequal intervals between observed timestamps, regardless of rate tags.
+pub fn parse_clock(raw: str) -> Clock fails { ClockError } {
+    let probe = std.json.decode<ClockProbe>(raw) catch {
+        e => fail ClockError { detail: "invalid ffprobe JSON: ${e.format()}" }
+    }
+    if probe.streams.len() != 1 || probe.frames.is_empty() {
+        fail ClockError { detail: "expected one video stream with at least one frame" }
+    }
+    let stream = probe.streams[0]
+    if stream.width == 0 || stream.height == 0 || stream.width > 2147483647 || stream.height > 2147483647
+        || stream.codec_name.trim().is_empty() || stream.pix_fmt.trim().is_empty() {
+        fail ClockError { detail: "invalid video dimensions, codec or pixel format" }
+    }
+    if (stream.duration_ts ?? 0) < 0 { fail ClockError { detail: "negative stream duration" } }
+    let (num, den) = clock_ratio(stream.time_base, false)?
+    let pts = Vec.with_capacity<i64>(probe.frames.len())
+    for frame in probe.frames {
+        let t = match (frame.best_effort_timestamp, frame.pts) {
+            (.Some(t), _) | (_, .Some(t)) => t,
+            _ => fail ClockError { detail: "missing timestamp at frame ${pts.len()}" },
+        }
+        if !pts.is_empty() && t <= pts[pts.len() - 1] {
+            fail ClockError { detail: "timestamps must increase at frame ${pts.len()}" }
+        }
+        if (frame.duration ?? 0) < 0 || (frame.pkt_duration ?? 0) < 0 {
+            fail ClockError { detail: "negative duration at frame ${pts.len()}" }
+        }
+        pts.push(t)
+    }
+    let last = probe.frames[pts.len() - 1]
+    let duration = clock_duration(stream, pts, last, num, den) catch {
+        std.Overflow { .. } => fail ClockError { detail: "duration exceeds i64 ticks" },
+        _ => ?
+    }
+    let _ = clock_ns(duration, num, den) catch {
+        _ => fail ClockError { detail: "duration exceeds u64 nanoseconds" }
+    }
+    let variable = for i in 2..pts.len() {
+        if pts[i] - pts[i - 1] != pts[1] - pts[0] { break true }
+    } else { false }
+    let ratio = stream.sample_aspect_ratio
+    let (ax, ay) = if ratio == "0:1" || ratio == "0:0" || ratio == "N/A" {
+        (1u64, 1u64)
+    } else { clock_ratio(ratio.replace(":", "/"), false)? }
+    let turned = for side in stream.side_data_list {
+        if side.rotation % 180 == 90 || side.rotation % 180 == -90 { break true }
+    } else { false }
+    Clock {
+        width: if turned { stream.height } else { stream.width },
+        height: if turned { stream.width } else { stream.height },
+        aspect_x: if turned { ay.to_u32() } else { ax.to_u32() },
+        aspect_y: if turned { ax.to_u32() } else { ay.to_u32() },
+        primaries: color_primaries(stream.color_primaries), transfer: color_transfer(stream.color_transfer),
+        codec: stream.codec_name.clone(),
+        format: stream.pix_fmt.clone(), num, den, pts, duration, variable,
+    }
+}

@@ -1,0 +1,125 @@
+namespace rea
+
+@derive(std.Json)
+pub struct Verdict {
+    pub exact: bool
+    pub dimensions_match: bool
+    pub aspect_matches: bool
+    pub color_matches: bool
+    pub frame_count: u64
+    pub candidate_frames: u64
+    pub matched_frames: u64
+    pub timing_errors: u64
+    pub first_pixel_mismatch: Option<u64>
+    pub first_time_mismatch: Option<u64>
+    pub duration_matches: bool
+    pub pixel_format: str = "bgra8"
+}
+
+pub struct Fingerprints {
+    pub width: u64
+    pub height: u64
+    pub hashes: Vec<str>
+}
+
+/// Decode independently of the analysis and rendering code. Passthrough keeps
+/// duplicates and the last sample, including on variable-rate streams.
+pub fn fingerprints(path: str) -> Fingerprints needs { std.sys.Process } fails { bloodshot.Error } {
+    let out = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
+        "-protocol_whitelist", "file", "-i", path.clone(), "-map", "0:v:0", "-an", "-sn", "-dn",
+        "-fps_mode", "passthrough", "-pix_fmt", "bgra", "-threads:v", "1",
+        "-f", "framehash", "-hash", "sha256", "-"], 536870912)?
+    let raw = std.text.from_utf8(out) catch { e => fail bloodshot.err(.Verify, "invalid checksum output") }
+    let hashes: Vec<str> = []
+    let width = 0u64
+    let height = 0u64
+    for line in raw.lines() {
+        if line.starts_with("#dimensions 0:") {
+            let dims = line[14..].trim().split("x")
+            if dims.len() == 2 {
+                width = std.num.parse_u64(dims[0]) ?? 0
+                height = std.num.parse_u64(dims[1]) ?? 0
+            }
+        }
+        if line.is_empty() || line.starts_with("#") { continue }
+        let fields = line.split(",")
+        if fields.len() < 6 || fields[5].trim().len() != 64 {
+            fail bloodshot.err(.Verify, "invalid FFmpeg digest at frame ${hashes.len()}")
+        }
+        hashes.push(fields[5].trim())
+    }
+    if width == 0 || height == 0 || hashes.is_empty() {
+        fail bloodshot.err(.Verify, "no decoded dimensions or frames")
+    }
+    Fingerprints { width, height, hashes }
+}
+
+pub fn reference(b: Breakdown) -> Fingerprints {
+    let hashes = Vec.with_capacity<str>(b.frames.len())
+    for f in b.frames { hashes.push(f.source_sha256.clone()) }
+    Fingerprints { width: b.width, height: b.height, hashes }
+}
+
+priv fn same_instant(a: Clock, x: i64, b: Clock, y: i64) -> bool {
+    let left = x.to_u64().mul_wide(a.num * b.den)
+    let right = y.to_u64().mul_wide(b.num * a.den)
+    left.hi == right.hi && left.lo == right.lo
+}
+
+pub fn compare(a: Clock, source: Fingerprints, b: Clock, output: Fingerprints) -> Verdict
+    fails { bloodshot.Error } {
+    checked_clock(a)?
+    checked_clock(b)?
+    let n = source.hashes.len()
+    let m = output.hashes.len()
+    if n != a.pts.len() || m != b.pts.len() {
+        fail bloodshot.err(.Verify, "decoder and presentation index disagree on frame count")
+    }
+    let dimensions = source.width == output.width && source.height == output.height
+    let aspect = a.aspect_x.to_u64() * b.aspect_y.to_u64() == b.aspect_x.to_u64() * a.aspect_y.to_u64()
+    let color = a.primaries == b.primaries && a.transfer == b.transfer
+    let duration = same_instant(a, a.duration, b, b.duration)
+    let first_pixel: Option<u64> = .None
+    let first_time: Option<u64> = .None
+    let matched = 0u64
+    let timing = 0u64
+    for i in 0..std.num.max(n, m) {
+        if i < n && i < m && dimensions && source.hashes[i] == output.hashes[i] {
+            matched += 1
+        } else if first_pixel.is_none() { first_pixel = .Some(i) }
+        if i >= n || i >= m || !same_instant(a, a.pts[i] - a.pts[0], b, b.pts[i] - b.pts[0]) {
+            timing += 1
+            if first_time.is_none() { first_time = .Some(i) }
+        }
+    }
+    Verdict {
+        exact: dimensions && aspect && color && n == m && matched == n && timing == 0 && duration,
+        dimensions_match: dimensions, aspect_matches: aspect, color_matches: color, frame_count: n, candidate_frames: m, matched_frames: matched,
+        timing_errors: timing, first_pixel_mismatch: first_pixel, first_time_mismatch: first_time,
+        duration_matches: duration
+    }
+}
+
+pub fn verify_files(source: str, candidate: str) -> Verdict
+    needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    let path = local_file(candidate)?
+    let clock = probe(path)?
+    let images = fingerprints(path)?
+    let meta = std.sys.Fs.stat(source) catch { e => fail bloodshot.err(.Io, "cannot inspect reference") }
+    let is_project = meta.kind is .Dir
+    if is_project {
+        let p = load_project(source)?
+        let b = load_breakdown(source)?
+        check_pair(p, b)?
+        compare(p.clock, reference(b), clock, images)?
+    } else {
+        let original = local_file(source)?
+        compare(probe(original)?, fingerprints(original)?, clock, images)?
+    }
+}
+
+pub fn insist(v: Verdict) fails { bloodshot.Error } {
+    if !v.exact {
+        fail bloodshot.err(.Verify, "export failed independent verification: ${std.json.encode(v)}")
+    }
+}

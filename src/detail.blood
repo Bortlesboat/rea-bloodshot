@@ -1,0 +1,146 @@
+namespace rea
+
+/// Errors are measured over all BGRA bytes, including alpha.
+pub struct Detail {
+    pub payload: Vec<u8>,
+    pub changed_pixels: u64,
+    pub max_error: u64,
+    pub mae: f64,
+}
+
+pub struct DetailError { pub detail: str }
+
+priv fn detail_size(n: u64) fails { DetailError } {
+    if n % 4 != 0 || n > std.u32.MAX.to_u64() {
+        fail DetailError { detail: "invalid BGRA8 frame size" }
+    }
+}
+
+// Skip equal bytes in bulk, rounding back to the first changed pixel.
+priv fn detail_span(a: [u8], b: [u8], at: u64) -> (u64, u64) {
+    let start = at + std.bytes.common_prefix_len(a[at..], b[at..]) / 4 * 4
+    let end = start
+    while end < a.len() && a.load_u32_le(end) != b.load_u32_le(end) {
+        end += 4
+    }
+    (start, end)
+}
+
+priv fn push_residual(mut out: Vec<u8>, a: [u8], b: [u8]) {
+    let _ = out.write_zeroed_u8(a.len()) { mut dst =>
+        for i in 0..dst.len() {
+            dst[i] = b[i].wrapping_sub(a[i])
+        }
+        dst.len()
+    }
+}
+
+/// One Zstd stream. The LE u32 frame byte count has bit 0 set for sparse
+/// spans (LE u32 byte offset, byte count, deltas). Dense deltas omit spans.
+pub fn detail(prediction: [u8], target: [u8]) -> Detail fails { DetailError } {
+    let n = prediction.len()
+    if n != target.len() { fail DetailError { detail: "BGRA8 frame sizes differ" } }
+    detail_size(n)?
+    let changed: u64 = 0
+    let peak: u64 = 0
+    let total: u64 = 0
+    let sparse_size: u64 = 0
+    let at: u64 = 0
+    while at < n {
+        let (start, end) = detail_span(prediction, target, at)
+        if start == n { break }
+        changed += (end - start) / 4
+        sparse_size += 8 + (end - start)
+        for i in start..end {
+            let a = prediction[i]
+            let b = target[i]
+            let error = if a > b { a - b } else { b - a }
+            total += error.to_u64()
+            peak = std.num.max(peak, error.to_u64())
+        }
+        at = end
+    }
+    if changed == 0 {
+        return Detail { payload: [], changed_pixels: 0, max_error: 0, mae: 0.0 }
+    }
+    let raw: Vec<u8> = Vec.with_capacity(4 + std.num.min(n, sparse_size))
+    if sparse_size < n {
+        raw.push_u32_le(n.to_u32() | 1)
+        at = 0
+        while at < n {
+            let (start, end) = detail_span(prediction, target, at)
+            if start == n { break }
+            raw.push_u32_le(start.to_u32())
+            raw.push_u32_le((end - start).to_u32())
+            push_residual(mut raw, prediction[start..end], target[start..end])
+            at = end
+        }
+    } else {
+        raw.push_u32_le(n.to_u32())
+        push_residual(mut raw, prediction, target)
+    }
+    Detail {
+        payload: std.compress.zstd.compress(raw),
+        changed_pixels: changed,
+        max_error: peak,
+        mae: total.to_f64() / n.to_f64(),
+    }
+}
+
+priv fn add_residual(mut pixels: [u8], delta: [u8]) {
+    for i in 0..delta.len() {
+        pixels[i] = pixels[i].wrapping_add(delta[i])
+    }
+}
+
+priv fn invalid_detail() -> DetailError {
+    DetailError { detail: "invalid frame correction" }
+}
+
+priv fn detail_spans(mut pixels: [u8], body: [u8], apply: bool) fails { DetailError } {
+    let reader = std.bytes.Reader.new(body)
+    let end: u64 = 0
+    while reader.remaining() > 0 {
+        let .Some(offset) = reader.u32_le() else { fail invalid_detail() }
+        let .Some(count) = reader.u32_le() else { fail invalid_detail() }
+        let start = offset.to_u64()
+        let size = count.to_u64()
+        if start < end || start % 4 != 0 || size == 0 || size % 4 != 0 {
+            fail invalid_detail()
+        }
+        end = start + size
+        if end > pixels.len() { fail invalid_detail() }
+        let .Some(delta) = reader.take(size) else { fail invalid_detail() }
+        if apply {
+            add_residual(mut pixels[start..end], delta)
+        } else if delta.load_u32_le(0) == 0 {
+            fail invalid_detail()
+        }
+    }
+}
+
+/// Validate the entire correction before writing any pixels.
+pub fn restore(mut pixels: [u8], payload: [u8]) fails { DetailError } {
+    let n = pixels.len()
+    detail_size(n)?
+    if payload.is_empty() { return }
+    // Allow Zstd framing and a block header per 128 KiB of input.
+    let limit = n + 32 + 3 * (n / std.compress.zstd.BLOCK_MAX)
+    if n == 0 || payload.len() > limit { fail invalid_detail() }
+    let decoded = std.compress.zstd.decompress(payload, n + 4) catch {
+        _ => fail invalid_detail()
+    }
+    let raw = decoded.view_of()
+    if raw.len() <= 4 { fail invalid_detail() }
+    let header = raw.load_u32_le(0).to_u64()
+    let body = raw[4..]
+    if header == n && body.len() == n {
+        if !(body.any { byte => byte != 0 }) { fail invalid_detail() }
+        add_residual(mut pixels, body)
+    } else if header == n + 1 && body.len() < n {
+        detail_spans(mut pixels, body, false)?
+        detail_spans(mut pixels, body, true)?
+    } else {
+        fail invalid_detail()
+    }
+}

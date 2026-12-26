@@ -1,0 +1,225 @@
+namespace rea
+
+@derive(std.Json)
+pub struct Frame {
+    pub time_ns: u64
+    pub source_sha256: str
+    pub base_sha256: str
+    pub changed_pixels: u64
+    pub max_error: u64
+    pub mae: f64
+    pub sampled_ssim: f64
+    pub detail_bytes: u64
+    pub luma: f64
+    pub edge: f64
+    pub change: f64
+    pub static_fraction: f64
+    pub color: str
+}
+
+@derive(std.Json)
+pub struct Breakdown {
+    pub version: u64 = 1
+    pub source: str
+    pub source_sha256: str
+    pub clock_sha256: str
+    pub width: u64
+    pub height: u64
+    pub duration_ns: u64
+    pub variable: bool
+    pub shots: Vec<Shot>
+    pub frames: Vec<Frame>
+    pub looks: Vec<Appearance>
+    pub cues: Vec<Cue> = []
+    pub sound: Option<Signal> = .None
+    pub audio_sha256: str = ""
+    pub audio_start_us: i64 = 0
+    pub integrated_lufs: Option<f64> = .None
+    pub true_peak_dbtp: Option<f64> = .None
+    pub audio_present: bool = false
+    pub audio_included: bool = false
+    pub verified_layout: bool = false
+    pub threshold: f64
+}
+
+pub fn time_digest(clock: Clock) -> str { digest(std.json.encode(clock)) }
+
+priv fn rgb_sample(pixels: [u8], w: u64, h: u64, step: u64) -> Vec<u8> {
+    let rgb = Vec.with_capacity<u8>(3 * ((w + step - 1) / step) * ((h + step - 1) / step))
+    let y: u64 = 0
+    while y < h {
+        let x: u64 = 0
+        while x < w {
+            let i = (y * w + x) * 4
+            rgb.push(pixels[i + 2])
+            rgb.push(pixels[i + 1])
+            rgb.push(pixels[i])
+            x += step
+        }
+        y += step
+    }
+    rgb
+}
+
+/// This diagnostic measures the structural approximation before correction.
+/// A full pixel digest, never SSIM, is the acceptance criterion for exact mode.
+pub fn similarity(a: [u8], b: [u8], width: u64, height: u64) -> f64 {
+    let step = (std.num.max(width, height) + 159) / 160
+    let x = rgb_sample(a, width, height, step)
+    let y = rgb_sample(b, width, height, step)
+    bloodshot.compute_ssim_rgb(x, y, ((width + step - 1) / step).to_u32(), ((height + step - 1) / step).to_u32())
+}
+
+priv fn evaluate(dir: str, index: u64, p: Project, base: [u8], source: [u8], hash: str, obs: Observation) -> Frame
+    needs { std.sys.Fs } fails { bloodshot.Error } {
+    let diff = detail(base, source) catch { e => fail bloodshot.err(.Verify, e.detail) }
+    let same = diff.changed_pixels == 0
+    if !same { write_new("$dir/detail/$index.zst", diff.payload.view_of())? }
+    Frame {
+        time_ns: p.clock.ns(index), source_sha256: hash.clone(),
+        base_sha256: if same { hash.clone() } else { digest(base) },
+        changed_pixels: diff.changed_pixels, max_error: diff.max_error, mae: diff.mae,
+        sampled_ssim: if same { 1.0 } else { similarity(base, source, p.clock.width, p.clock.height) },
+        detail_bytes: diff.payload.len(), luma: obs.luma, edge: obs.edge, change: obs.change,
+        static_fraction: obs.static_fraction, color: obs.color.clone()
+    }
+}
+
+priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u64, end: u64) -> Shot {
+    let traced = 0u64
+    let held = 0u64
+    let changed = 0u64
+    let bytes = 0u64
+    let locked = 0u64
+    let far = Motion {}
+    for i in start..end {
+        if p.poses[i].drawing.is_some() { traced += 1 }
+        if i > start && frames[i].source_sha256 == frames[i - 1].source_sha256 { held += 1 }
+        changed += frames[i].changed_pixels
+        bytes += frames[i].detail_bytes
+        let m = p.poses[i].motion
+        if m.inliers > 0 {
+            locked += 1
+            if m.x.abs() + m.y.abs() + (m.zoom - 1.0).abs() * 100.0 >
+                far.x.abs() + far.y.abs() + (far.zoom - 1.0).abs() * 100.0 { far = m }
+        }
+    }
+    let count = end - start
+    let method = if traced == count { "Bloodshot shapes" }
+        else if traced > 0 { "Shapes and tracked plates" }
+        else if held + 1 == count { "Still plate" }
+        else if locked > 0 { "Tracked plate" } else { "Plate and frame detail" }
+    let motion = if count == 1 { "One frame" }
+        else if held + 1 == count { "Static across $count frames" }
+        else if locked > 0 {
+            let x = bloodshot.measure.fmt_f(far.x, 1)
+            let y = bloodshot.measure.fmt_f(far.y, 1)
+            let zoom = bloodshot.measure.fmt_f(far.zoom, 3)
+            "Tracked $locked frames. Largest measured transform ($x, $y) px at ${zoom}× scale. $held holds"
+        } else {
+            "${count - held - 1} changes and $held holds across $count frames"
+        }
+    let plan = if traced == count {
+        "Adjust fill colors and shape bounds in the drawing poses."
+    } else {
+        "Use the key pictures in plates.mov and adjust the per-frame transform in scene.json."
+    }
+    if changed > 0 {
+        plan.push(" Retain the detail files for pixel-exact playback. Check the uncorrected render before editing.")
+    } else {
+        plan.push(" The measured base render already matches every pixel.")
+    }
+    Shot {
+        start, end, start_ns: p.clock.ns(start), end_ns: p.clock.ns(end), method, motion, plan,
+        frames_traced: traced, changed_pixels: changed, detail_bytes: bytes,
+        evidence: "$traced of $count frames traced. ${look.evidence}",
+        lighting: look.lighting.clone(), color: std.text.join(look.palette, ", ")
+    }
+}
+
+/// Record a base render and only the data required to recover the remaining pixels.
+pub fn measure_scene(dir: str, film: bloodshot.Scene<Rig>, mut src: bloodshot.VideoSource, hashes: Vec<str>, samples: Vec<Observation>,
+    mut report: Breakdown) needs { std.sys.Fs, bloodshot.Host, ui.WindowHost, bloodshot.TextHost } fails { bloodshot.Error } {
+    let qa = bloodshot.verify_picture(film, ui.OutlineText {}, bloodshot.VerifyConfig.default())?
+    bloodshot.write_text_file("$dir/bloodshot-qa.json", qa.to_json())?
+    report.verified_layout = qa.clean()
+    if qa.dropped_shapes > 0 || qa.gpu_cap_exceeded > 0 || qa.frames_checked != hashes.len() {
+        fail bloodshot.err(.Verify, "Bloodshot did not evaluate every authored shape and frame")
+    }
+    let reader = bloodshot.SceneReader.open(film, film.spec)?
+    defer reader.close()
+    let w = report.width
+    let h = report.height
+    let work = std.bytes.Bytes.zeroed(film.spec.frame_bytes())
+    let base = Vec.filled(w * h * 4, 0u8)
+    let pixels = std.bytes.Bytes.zeroed(w * h * 4)
+    for j in 0..film.rig.project.cuts.len() {
+        let number = j + 1
+        let start = film.rig.project.cuts[j]
+        let end = film.rig.project.cuts.get_cloned(number) ?? hashes.len()
+        for i in start..end {
+            let raw = pixels.slice_mut(0, pixels.len())
+            read_frame(mut src, i, mut raw)?
+            if i == start {
+                report.looks.push(appearance(raw, w, h))
+                bloodshot.save_rgba_png("$dir/frames/$number-first.png", w.to_u32(), h.to_u32(), rgba(raw))?
+            }
+            if i + 1 == end {
+                bloodshot.save_rgba_png("$dir/frames/$number-last.png", w.to_u32(), h.to_u32(), rgba(raw))?
+            }
+            render_pose(mut reader, film, i, mut work, mut base)?
+            report.frames.push(evaluate(dir, i, film.rig.project, base.view_of(), raw, hashes[i], samples[i])?)
+        }
+        report.shots.push(shot_summary(film.rig.project, report.frames, report.looks[j], start, end))
+    }
+}
+
+pub fn load_project(dir: str) -> Project needs { std.sys.Fs } fails { bloodshot.Error } {
+    let raw = bloodshot.read_text_file(local_file("$dir/scene.json")?)?
+    let p = std.json.decode<Project>(raw) catch { e => fail bloodshot.err(.Io, "scene.json: ${e.format()}") }
+    p.validate()?
+    move p
+}
+
+pub fn load_breakdown(dir: str) -> Breakdown needs { std.sys.Fs } fails { bloodshot.Error } {
+    let raw = bloodshot.read_text_file(local_file("$dir/breakdown.json")?)?
+    let b = std.json.decode<Breakdown>(raw) catch { e => fail bloodshot.err(.Io, "breakdown.json: ${e.format()}") }
+    if b.version != 1 || b.frames.is_empty() || b.shots.is_empty() {
+        fail bloodshot.err(.Verify, "invalid breakdown")
+    }
+    move b
+}
+
+pub fn check_pair(p: Project, b: Breakdown) fails { bloodshot.Error } {
+    if p.poses.len() != b.frames.len() || p.clock.width != b.width || p.clock.height != b.height ||
+        time_digest(p.clock) != b.clock_sha256 {
+        fail bloodshot.err(.Verify, "the project clock or dimensions changed")
+    }
+}
+
+@derive(Copy)
+pub enum Mode { Exact, Edit, Base }
+
+/// Editing is selective. Keep an unchanged base frame lossless, and never apply
+/// an old correction on top of a different drawing.
+pub fn finish_pixels(dir: str, i: u64, frame: Frame, mode: Mode, mut pixels: Vec<u8>)
+    needs { std.sys.Fs } fails { bloodshot.Error } {
+    if mode is .Base { return }
+    let base_hash = digest(pixels.view_of())
+    if base_hash != frame.base_sha256 {
+        if mode is .Edit { return }
+        fail bloodshot.err(.Verify, "base pixels changed at frame $i. For intentional changes use --edit")
+    }
+    if frame.detail_bytes > 0 {
+        let path = "$dir/detail/$i.zst"
+        let meta = std.sys.Fs.lstat(path) catch { e => fail bloodshot.err(.Verify, "missing detail at frame $i") }
+        if !(meta.kind is .File) || meta.len != frame.detail_bytes || meta.len > pixels.len() * 2 + 1024 {
+            fail bloodshot.err(.Verify, "invalid detail size or file at frame $i")
+        }
+        let delta = std.sys.Fs.read(path) catch { e => fail bloodshot.err(.Io, "cannot read detail at frame $i") }
+        let dst = pixels.items.slice_mut(0, pixels.len())
+        restore(mut dst, delta.view_of()) catch { e => fail bloodshot.err(.Verify, "frame $i: ${e.detail}") }
+    }
+    let actual = if frame.detail_bytes == 0 { base_hash } else { digest(pixels.view_of()) }
+    if actual != frame.source_sha256 { fail bloodshot.err(.Verify, "restored pixels differ at frame $i") }
+}

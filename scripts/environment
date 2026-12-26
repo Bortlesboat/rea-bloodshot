@@ -1,0 +1,26 @@
+# shellcheck shell=bash
+# Called from the launcher and compiler wrapper. No global toolchain changes.
+engine="${BLOODSHOT_ROOT:-$root/target/bloodshot}"
+revision="$(cat "$root/scripts/BLOODSHOT_REV")"
+tc="$engine/.toolchain/blood-0.0.23-f3fc22cb0/bin"
+export BLOOD_BIN="${BLOOD_BIN:-$tc/blood}"
+export BLOOD_STD_STORE="${BLOOD_STD_STORE:-$tc/std-store}"
+export BLOOD_CACHE_DIR="${BLOOD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/rea-bloodshot}"
+export FONTCONFIG_FILE="${FONTCONFIG_FILE:-$engine/scripts/fonts-linux.conf}"
+export LP_NUM_THREADS="${LP_NUM_THREADS:-4}"
+export WGPU_HOME="${WGPU_HOME:-$HOME/.local/opt/wgpu-29}"
+native="${REA_NATIVE:-$root/target/native}"
+if [[ -d "$native/host/usr" ]]; then
+    host="$native/host/usr"
+    export WGPU_HOME="$native/gpu/wgpu-29.0.1.1"
+    export PATH="$native/ffmpeg/bin:$host/bin:$native/gpu/ubuntu/usr/bin:$PATH"
+    export BLOOD_CC="$root/scripts/clang-linux" CC="$root/scripts/clang-linux"
+    export CPATH="$host/include:$host/include/x86_64-linux-gnu:$host/include/fribidi:$host/include/freetype2:$host/include/harfbuzz:$native/ffmpeg/include${CPATH:+:$CPATH}"
+    export LIBRARY_PATH="$host/lib/x86_64-linux-gnu:$native/ffmpeg/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    export LD_LIBRARY_PATH="$host/lib/x86_64-linux-gnu:$host/lib/llvm-20/lib:$native/ffmpeg/lib:$native/gpu/ubuntu/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+if [[ -d "$WGPU_HOME/lib" ]]; then
+    export CPATH="$WGPU_HOME/include${CPATH:+:$CPATH}"
+    export LIBRARY_PATH="$WGPU_HOME/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    export LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi

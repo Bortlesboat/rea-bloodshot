@@ -1,0 +1,183 @@
+namespace rea
+
+@derive(std.Json)
+pub struct Appearance {
+    pub lighting: str,
+    pub palette: Vec<str>,
+    pub texture: f64,
+    pub flat_fraction: f64,
+    pub near_black: f64,
+    pub near_white: f64,
+    pub saturation: f64,
+    pub evidence: str,
+}
+
+// One jittered sample per cell avoids locking onto repeated pixel patterns.
+priv fn sample_axis(i: u64, count: u64, size: u64, seed: u64) -> u64 {
+    let step = size / count
+    let extra = size % count
+    let start = i * step + i * extra / count
+    let end = (i + 1) * step + (i + 1) * extra / count
+    start + seed % (end - start)
+}
+
+@derive(Copy)
+priv struct ColorBin {
+    count: u64 = 0,
+    votes: u64 = 0,
+    rgb: u64 = 0,
+}
+
+// Pair off unlike colors so a strict majority within a bin always survives.
+priv fn record_color(mut bin: ColorBin, rgb: u64) {
+    bin.count += 1
+    if bin.votes == 0 { bin.rgb = rgb }
+    if bin.rgb == rgb { bin.votes += 1 } else { bin.votes -= 1 }
+}
+
+// Rank 4-bit-per-channel bins by coverage, returning an observed RGB from each.
+priv fn dominant_colors(mut bins: Vec<ColorBin>) -> Vec<str> {
+    let colors: Vec<str> = []
+    while colors.len() < 5 {
+        let best: u64 = 0
+        for i in 1..bins.len() {
+            if bins[i].count > bins[best].count { best = i }
+        }
+        if bins[best].count == 0 { break }
+        colors.push("#${std.text.fmt_hex_u64(bins[best].rgb, 6)}")
+        bins[best].count = 0
+    }
+    colors
+}
+
+priv fn describe_light(dx: f64, dy: f64, deviation: f64) -> str {
+    let direction = if dx.abs() > dy.abs() {
+        if dx > 0.0 { "right" } else { "left" }
+    } else if dy > 0.0 { "bottom" } else { "top" }
+    let gap = (std.num.max(dx.abs(), dy.abs()) + 0.5).to_u64()
+    let gradient = if gap < 5 { "weak luma gradient" } else { "$direction brighter" }
+    let contrast = if deviation < 24.0 { "low" } else if deviation < 55.0 { "moderate" } else { "high" }
+    "$gradient (half-frame gap $gap/255), $contrast contrast (SD ${(deviation + 0.5).to_u64()}/255)"
+}
+
+@derive(Copy)
+priv struct EdgeStats {
+    grid: u64 = 0,
+    grid_jumps: u64 = 0,
+    other: u64 = 0,
+    other_jumps: u64 = 0,
+}
+
+// Sum absolute channel differences and count jumps on and off the 8 px grid.
+priv fn color_step(pixels: [u8], p: u64, stride: u64, axis: u64, size: u64, mut edges: EdgeStats) -> u64 {
+    if size == 1 { return 0 }
+    let neighbor = if axis == 0 { p + stride } else { p - stride }
+    let sum: u64 = 0
+    for c in 0..3 {
+        let a = pixels[p + c]
+        let b = pixels[neighbor + c]
+        sum += (std.num.max(a, b) - std.num.min(a, b)).to_u64()
+    }
+    if axis == 0 { return sum }
+    if axis % 8 == 0 {
+        edges.grid += 1
+        if sum > 24 { edges.grid_jumps += 1 }
+    } else {
+        edges.other += 1
+        if sum > 24 { edges.other_jumps += 1 }
+    }
+    sum
+}
+
+priv fn describe_detail(edges: EdgeStats, texture: f64, flat: f64, samples: u64) -> str {
+    if samples < 16 { return "Too few samples to assess detail or compression." }
+    if edges.grid >= 32 && edges.other > 0 {
+        let on = edges.grid_jumps.to_f64() / edges.grid.to_f64()
+        let off = edges.other_jumps.to_f64() / edges.other.to_f64()
+        if on > 2.0 * off + 0.1 {
+            return "Steps cluster on an 8 px grid. Compression and regular artwork can both cause this."
+        }
+    }
+    if flat > 0.8 {
+        return "Mostly smooth patches. Procedural fills, blur or compression could look similar."
+    }
+    if texture > 0.12 {
+        return "Strong pixel-scale variation. Fine detail, noise and artifacts may overlap."
+    }
+    "Mixed local detail. Compression and procedural shading are hard to separate from one frame."
+}
+
+/// Packed BGRA8, ignoring alpha. Texture is the mean stronger adjacent RGB step,
+/// flatness counts steps <= 3/255, and saturation is mean HSV saturation.
+pub fn appearance(pixels: [u8], width: u64, height: u64) -> Appearance {
+    if width == 0 || height == 0 || width > pixels.len() / 4 / height {
+        return Appearance {
+            lighting: "unavailable", palette: [], texture: 0.0, flat_fraction: 0.0,
+            near_black: 0.0, near_white: 0.0, saturation: 0.0,
+            evidence: "Missing or incomplete BGRA8 frame.",
+        }
+    }
+    let cols = std.num.min(width, 96)
+    let rows = std.num.min(height, 96)
+    let samples = rows * cols
+    let n = samples.to_f64()
+    let bins = Vec.filled(4096, ColorBin {})
+    let edges = EdgeStats {}
+    let seed: u64 = 1
+    let light = 0.0
+    let squared = 0.0
+    let dx = 0.0
+    let dy = 0.0
+    let steps: u64 = 0
+    let flat: u64 = 0
+    let black: u64 = 0
+    let white: u64 = 0
+    let saturation = 0.0
+    for j in 0..rows {
+        for i in 0..cols {
+            seed = seed * 48271 % 2147483647
+            let x = sample_axis(i, cols, width, seed)
+            seed = seed * 48271 % 2147483647
+            let y = sample_axis(j, rows, height, seed)
+            let p = 4 * (y * width + x)
+            let b = pixels[p].to_u64()
+            let g = pixels[p + 1].to_u64()
+            let r = pixels[p + 2].to_u64()
+            let key = r / 16 * 256 + g / 16 * 16 + b / 16
+            record_color(mut bins[key], r * 65536 + g * 256 + b)
+
+            let hi = std.num.max(r, std.num.max(g, b))
+            let lo = std.num.min(r, std.num.min(g, b))
+            if hi <= 12 { black += 1 }
+            if lo >= 243 { white += 1 }
+            if hi > 0 { saturation += (hi - lo).to_f64() / hi.to_f64() }
+
+            let luma = (213 * r + 715 * g + 72 * b).to_f64() / 1000.0
+            light += luma
+            squared += luma * luma
+            if i < cols / 2 { dx -= luma } else if i >= cols - cols / 2 { dx += luma }
+            if j < rows / 2 { dy -= luma } else if j >= rows - rows / 2 { dy += luma }
+
+            let horizontal = color_step(pixels, p, 4, x, width, mut edges)
+            let vertical = color_step(pixels, p, width * 4, y, height, mut edges)
+            let step = std.num.max(horizontal, vertical)
+            steps += step
+            if step <= 9 { flat += 1 }
+        }
+    }
+    if cols > 1 { dx /= (cols / 2 * rows).to_f64() }
+    if rows > 1 { dy /= (rows / 2 * cols).to_f64() }
+    let mean = light / n
+    let deviation = std.num.max(0.0, squared / n - mean * mean).sqrt()
+    let texture = steps.to_f64() / (765.0 * n)
+    let flat_fraction = flat.to_f64() / n
+    Appearance {
+        lighting: describe_light(dx, dy, deviation),
+        palette: dominant_colors(mut bins),
+        texture, flat_fraction,
+        near_black: black.to_f64() / n,
+        near_white: white.to_f64() / n,
+        saturation: saturation / n,
+        evidence: describe_detail(edges, texture, flat_fraction, samples),
+    }
+}

@@ -1,0 +1,123 @@
+namespace rea
+
+@derive(std.Json)
+priv struct Stream {
+    codec_type: str = ""
+    codec_name: str = ""
+    start_time: str = "0"
+}
+
+@derive(std.Json)
+priv struct Tracks { streams: Vec<Stream> }
+
+priv fn streams(src: str) -> Tracks needs { std.sys.Process } fails { bloodshot.Error } {
+    let bytes = tool("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-show_entries",
+        "stream=codec_type,codec_name,start_time", "-of", "json", "-i", src.clone()], 1048576)?
+    std.json.decode_bytes<Tracks>(bytes) catch { e => fail bloodshot.err(.Io, "cannot inspect media tracks") }
+}
+
+priv fn start_us(stream: Stream) -> i64 {
+    let seconds = std.num.parse_f64(stream.start_time) ?? 0.0
+    if seconds.abs() < 1000000000.0 { (seconds * 1000000.0).round().to_i64() } else { 0 }
+}
+
+priv fn embedded_text(path: str) -> str needs { std.sys.Process } fails { bloodshot.Error } {
+    let bytes = tool("ffmpeg", ["-nostdin", "-v", "error", "-protocol_whitelist", "file",
+        "-i", path.clone(), "-map", "0:s:0", "-f", "srt", "-"], 16777216)?
+    std.text.from_utf8(bytes) catch { e => fail bloodshot.err(.Io, "subtitle stream is not UTF-8") }
+}
+
+// Hard timestamp discontinuities become silence or trims in the PCM timeline.
+// Ignore sub-millisecond packet rounding common in Matroska.
+priv const SYNC: str = "aresample=async=1:min_hard_comp=0.0015"
+
+priv fn audio_bytes(path: str) -> str needs { std.sys.Process } fails { bloodshot.Error } {
+    let raw = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+        "-i", path.clone(), "-map", "0:a:0", "-c:a", "pcm_s24le", "-f", "hash", "-hash", "sha256", "-"], 65536)?
+    let line = std.text.from_utf8(raw) catch { e => fail bloodshot.err(.Audio, "cannot read sound digest") }
+    let fields = line.trim().split("=")
+    if fields.len() != 2 || fields[1].len() != 64 { fail bloodshot.err(.Audio, "missing sound digest") }
+    fields[1].clone()
+}
+
+/// Audio extraction is opt-in. The independent analysis downmix is never
+/// substituted for the source channels in a delivery.
+pub fn inspect_tracks(path: str, dir: str, include: bool, subtitle: str, mut report: Breakdown)
+    needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    let tracks = streams(path)?
+    let video_start: Option<i64> = .None
+    let sound_start: Option<i64> = .None
+    let format = ""
+    for s in tracks.streams {
+        if s.codec_type == "video" && video_start.is_none() { video_start = .Some(start_us(s)) }
+        if s.codec_type == "audio" && sound_start.is_none() { sound_start = .Some(start_us(s)) }
+        if s.codec_type == "subtitle" && format.is_empty() { format = s.codec_name.clone() }
+    }
+    report.audio_present = sound_start.is_some()
+    report.audio_start_us = (sound_start ?? 0) - (video_start ?? 0)
+    if report.audio_present {
+        let samples = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+            "-i", path.clone(), "-map", "0:a:0", "-vn", "-sn", "-af", SYNC, "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], 536870912)?
+        report.sound = .Some(analyze_signal(samples))
+        if include {
+            let _ = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-n", "-protocol_whitelist", "file",
+                "-i", path.clone(), "-map", "0:a:0", "-map_metadata", "-1", "-af", SYNC, "-c:a", "pcm_s24le", "$dir/audio.wav"], 1048576)?
+            report.audio_sha256 = audio_bytes("$dir/audio.wav")?
+            report.audio_included = true
+            let meta = std.sys.Fs.stat("$dir/audio.wav") catch { e => fail bloodshot.err(.Audio, "cannot inspect WAV") }
+            if meta.len < 134217728 {
+                if (try bloodshot.read_wav("$dir/audio.wav")) is .Ok(buf) {
+                    let meter = bloodshot.analyze_audio(buf, bloodshot.AudioGateConfig.default())
+                    if meter.integrated_lufs.abs() < 1000.0 { report.integrated_lufs = .Some(meter.integrated_lufs.to_f64()) }
+                    if meter.true_peak_dbtp.abs() < 1000.0 { report.true_peak_dbtp = .Some(meter.true_peak_dbtp.to_f64()) }
+                }
+            }
+        }
+    }
+    let text = if !subtitle.is_empty() {
+        bloodshot.read_text_file(local_file(subtitle)?)?
+    } else if format == "subrip" || format == "mov_text" || format == "ass" || format == "ssa" || format == "webvtt" {
+        embedded_text(path)?
+    } else { "" }
+    if !text.trim().is_empty() {
+        report.cues = parse_captions(text) catch { e => fail bloodshot.err(.Io, "caption: ${e.detail}") }
+        bloodshot.write_text_file("$dir/captions.srt", srt(report.cues))?
+        bloodshot.write_text_file("$dir/captions.ass", ass(report.cues, report.width, report.height))?
+    }
+}
+
+pub fn mux(dir: str, movie: str, folder: str, report: Breakdown, scale: u64) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    let sound = local_file("$dir/audio.wav")?
+    if audio_bytes(sound)? != report.audio_sha256 { fail bloodshot.err(.Audio, "sound has changed since import") }
+    let dest = "$folder/master.mov"
+    if report.audio_start_us < -1000000000000000 || report.audio_start_us > 1000000000000000 {
+        fail bloodshot.err(.Audio, "invalid sound offset")
+    }
+    // Start the earlier track at zero. A negative edit would drop its leading samples.
+    let lead = std.num.max(0i64, -report.audio_start_us)
+    let delay = std.num.max(0i64, report.audio_start_us)
+    let a = scale
+    let b = 1000000u64
+    while b > 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    let common = scale / a * 1000000
+    let timescale = if common <= 2147483647 { common } else { scale }
+    let _ = tool("ffmpeg", ["-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file",
+        "-itsoffset", "${lead}us", "-i", movie.clone(), "-itsoffset", "${delay}us", "-protocol_whitelist", "file",
+        "-i", sound, "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "-1", "-c", "copy",
+        "-video_track_timescale", "$scale", "-movie_timescale", "$timescale", "-avoid_negative_ts", "disabled",
+        dest.clone()], 1048576)?
+    if audio_bytes(dest)? != report.audio_sha256 { fail bloodshot.err(.Audio, "export changed the decoded sound") }
+    let written = streams(dest)?
+    if written.streams.len() != 2 { fail bloodshot.err(.Audio, "expected two exported tracks") }
+    let offset = start_us(written.streams[1]) - start_us(written.streams[0])
+    let tolerance = 2 + 500000i64 / scale.to_i64() + 500000i64 / timescale.to_i64()
+    if (offset - report.audio_start_us).abs() > tolerance + 24 {
+        fail bloodshot.err(.Audio, "export changed the audio offset from ${report.audio_start_us}us to ${offset}us")
+    }
+    dest
+}

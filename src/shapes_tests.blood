@@ -1,0 +1,161 @@
+namespace rea
+
+priv fn traceFrame(width: u64, height: u64, color: (u64, u64) -> u32) -> Vec<u8> {
+    let pixels = std.bytes.Bytes.with_capacity(width * height * 4)
+    for y in 0..height {
+        for x in 0..width {
+            pixels.push_u32_le(0xff000000 | color(x, y))
+        }
+    }
+    std.bytes.Bytes.into_vec(move pixels)
+}
+
+// Independent pixel-center rasterizer for checking paint order and reported coverage.
+priv fn traceMatches(d: Drawing, pixels: [u8], width: u64, height: u64) -> u64 {
+    let matches: u64 = 0
+    for y in 0..height {
+        for x in 0..width {
+            let rgb = d.background
+            for s in d.shapes {
+                if x < s.x || x >= s.x + s.width || y < s.y || y >= s.y + s.height { continue }
+                let r = s.width.to_f64() / 2.0
+                let dx = (x - s.x).to_f64() + 0.5 - r
+                let dy = (y - s.y).to_f64() + 0.5 - r
+                if s.kind == "rect" || dx * dx + dy * dy <= r * r { rgb = s.rgb }
+            }
+            let i = (y * width + x) * 4
+            if pixels[i].to_u32() == (rgb & 255) && pixels[i + 1].to_u32() == ((rgb >> 8) & 255)
+                && pixels[i + 2].to_u32() == rgb >> 16 { matches += 1 }
+        }
+    }
+    matches
+}
+
+test "trace a solid BGRA hold" {
+    let pixels: Vec<u8> = [0x56, 0x34, 0x12, 255]
+    let .Some(d) = trace(pixels, 1, 1) else { assert false; return }
+    assert d.background == 0x123456
+    assert d.shapes.is_empty()
+    assert d.coverage == 1.0
+}
+
+test "trace rejects invalid sizes before multiplication" {
+    let pixels: Vec<u8> = [0, 0, 0, 255]
+    assert trace(pixels, 1, 0).is_none()
+    assert trace(pixels, std.u64.MAX, 2).is_none()
+    assert trace(pixels, 1, 2).is_none()
+}
+
+test "trace preserves detached rectangles and a one-pixel edge" {
+    let frame = traceFrame(32, 24) { x, y =>
+        if x < 7 && y < 5 || x >= 27 && y >= 18 { 0x102030 }
+        else if x == 11 && y >= 2 && y < 22 { 0xff00cc }
+        else { 0xabcdef }
+    }
+    let .Some(d) = trace(frame, 32, 24) else { assert false; return }
+    assert d.background == 0xabcdef
+    assert d.shapes.len() == 3
+    assert traceMatches(d, frame, 32, 24) == 768
+    assert d.coverage == 1.0
+    for s in d.shapes {
+        assert s.kind == "rect"
+        assert s.confidence == 1.0
+    }
+    let roundtrip = std.json.decode<Drawing>(std.json.encode(d))?
+    assert traceMatches(roundtrip, frame, 32, 24) == 768
+}
+
+test "trace restores an occluded rectangle under a disk" (seed: u64) {
+    let size = 10 + seed % 13
+    let frame = traceFrame(48, 40) { x, y =>
+        let dx = x.to_f64() + 0.5 - 17.0 - size.to_f64() / 2.0
+        let dy = y.to_f64() + 0.5 - 9.0 - size.to_f64() / 2.0
+        if 4.0 * (dx * dx + dy * dy) <= (size * size).to_f64() { 0x1234aa }
+        else if x >= 2 && x < 27 && y >= 3 && y < 36 { 0xee5511 }
+        else { 0x202020 }
+    }
+    let .Some(d) = trace(frame, 48, 40) else { assert false; return }
+    assert d.shapes.len() == 2
+    assert d.shapes[0].kind == "rect"
+    assert d.shapes[0].width == 25
+    assert d.shapes[1].kind == "circle"
+    assert d.shapes[1].x == 17
+    assert d.shapes[1].y == 9
+    assert d.shapes[1].width == size
+    assert d.shapes[1].height == size
+    assert d.coverage == 1.0
+    assert traceMatches(d, frame, 48, 40) == 1920
+}
+
+test "trace peels three overlapping layers in paint order" {
+    let frame = traceFrame(48, 40) { x, y =>
+        let dx = x.to_f64() - 22.0
+        let dy = y.to_f64() - 20.0
+        if x >= 26 && x < 43 && y >= 5 && y < 27 { 0xddeeff }
+        else if dx * dx + dy * dy <= 132.25 { 0x7744cc }
+        else if x >= 3 && x < 28 && y >= 2 && y < 34 { 0x22cc11 }
+        else { 0 }
+    }
+    let .Some(d) = trace(frame, 48, 40) else { assert false; return }
+    assert d.shapes.len() == 3
+    assert d.shapes[0].rgb == 0x22cc11
+    assert d.shapes[1].kind == "circle"
+    assert d.shapes[2].rgb == 0xddeeff
+    assert traceMatches(d, frame, 48, 40) == 1920
+}
+
+test "trace rejects a busy palette and a two-color texture" {
+    let noise = traceFrame(5, 5) { x, y => ((x + 5 * y) * 784331 % 16777216).to_u32() }
+    assert trace(noise, 5, 5).is_none()
+    let gradient = traceFrame(320, 8) { x, y => (x * 53 + y * 137).to_u32() }
+    assert trace(gradient, 320, 8).is_none()
+    let tiles = traceFrame(32, 32) { x, y => ((x / 2 + y / 2) % 2).to_u32() }
+    assert trace(tiles, 32, 32).is_none()
+}
+
+test "trace measures edge errors against the composited drawing" {
+    let frame = traceFrame(80, 64) { x, y =>
+        if y >= 10 && y < 50 && x == 14 { 0x101000 + y.to_u32() }
+        else if y >= 10 && y < 50 && x >= 15 && x < 62 { 0x7788ff }
+        else { 0 }
+    }
+    let .Some(d) = trace(frame, 80, 64) else { assert false; return }
+    assert d.shapes.len() == 1
+    let matches = traceMatches(d, frame, 80, 64)
+    assert matches == 5080
+    assert d.coverage == matches.to_f64() / 5120.0
+}
+
+test "trace rejects a sparse irregular silhouette even on a large hold" {
+    let frame = traceFrame(120, 100) { x, y =>
+        if x >= 10 && y >= 10 && x + y < 36 { 0xffffff } else { 0 }
+    }
+    assert trace(frame, 120, 100).is_none()
+}
+
+test "trace recovers an obscured circle split by a stripe" {
+    let frame = traceFrame(48, 40) { x, y =>
+        let dx = x.to_f64() - 22.0
+        let dy = y.to_f64() - 20.0
+        if x >= 20 && x < 25 { 0x112233 }
+        else if dx * dx + dy * dy <= 132.25 { 0x44cc11 }
+        else { 0x101010 }
+    }
+    let .Some(d) = trace(frame, 48, 40) else { assert false; return }
+    assert d.shapes.len() == 2
+    assert d.shapes[0].kind == "circle"
+    assert traceMatches(d, frame, 48, 40) == 1920
+}
+
+test "trace accounts for a different disk boundary convention" {
+    let frame = traceFrame(64, 64) { x, y =>
+        let dx = x.to_f64() - 30.0
+        let dy = y.to_f64() - 31.0
+        if dx * dx + dy * dy <= 100.0 { 0xcc0011 } else { 0x121212 }
+    }
+    let .Some(d) = trace(frame, 64, 64) else { assert false; return }
+    assert d.shapes.len() == 1
+    assert d.shapes[0].kind == "circle"
+    assert d.shapes[0].confidence >= 0.85 && d.shapes[0].confidence < 1.0
+    assert d.coverage == traceMatches(d, frame, 64, 64).to_f64() / 4096.0
+}

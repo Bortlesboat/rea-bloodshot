@@ -1,0 +1,4 @@
+namespace rea
+
+/// Data-only runs never compile or evaluate the project's authored source.
+pub fn direct_scene(mut p: Project) { }

@@ -1,0 +1,130 @@
+namespace rea
+
+/// Files are always local. Paths passed to media processes are resolved first.
+pub fn local_file(path: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
+    let real = std.sys.Fs.resolve(path) catch {
+        e => fail bloodshot.err(.Io, "cannot open '$path'")
+    }
+    let st = std.sys.Fs.stat(real) catch {
+        e => fail bloodshot.err(.Io, "cannot inspect '$path'")
+    }
+    if !(st.kind is .File) || st.len == 0 { fail bloodshot.err(.Io, "expected a nonempty file at '$path'") }
+    real
+}
+
+pub fn digest(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+pub fn file_digest(path: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        let hasher = std.crypto.Sha256.new()
+        let chunk = std.bytes.Bytes.with_capacity(262144)
+        while std.sys.Fs.read_some(fd, mut chunk)? > 0 {
+            hasher.update(chunk.view_of())
+            chunk.clear()
+        }
+        std.enc.hex_32(hasher.finish())
+    } catch {
+        std.sys.IoError { .. } => fail bloodshot.err(.Io, "cannot hash '$path'")
+    }
+}
+
+pub fn tool(program: str, move args: Vec<str>, limit: u64) -> Vec<u8>
+    needs { std.sys.Process } fails { bloodshot.Error } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    let result = std.sys.run_bytes(cmd, limit) catch {
+        e => fail bloodshot.err(.Io, "cannot run $program")
+    }
+    if result.truncated { fail bloodshot.err(.Io, "$program output exceeded $limit bytes") }
+    if !(result.status is .Code { code: 0u8 }) || result.spawn.is_some() {
+        let why = std.text.from_utf8(result.stderr) ?? "no readable diagnostic"
+        fail bloodshot.err(.Io, "$program failed: ${why.trim()}")
+    }
+    move result.stdout
+}
+
+pub fn probe(path: str) -> Clock needs { std.sys.Process } fails { bloodshot.Error } {
+    let fields = "stream=width,height,time_base,avg_frame_rate,r_frame_rate,duration_ts,start_pts,codec_name,pix_fmt,sample_aspect_ratio,color_primaries,color_transfer:stream_side_data=rotation:frame=best_effort_timestamp,pts,duration,pkt_duration"
+    let bytes = tool("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
+        "-show_entries", fields, "-of", "json", "-i", path.clone()], 536870912)?
+    let json = std.text.from_utf8(bytes) catch {
+        e => fail bloodshot.err(.Io, "ffprobe output is not UTF-8")
+    }
+    parse_clock(json) catch { e => fail bloodshot.err(.Timeline, e.detail) }
+}
+
+/// Bloodshot's Linux VideoSource indexes MOV by presentation timestamp. Normalize
+/// every demuxer to one lossless display-oriented take. This 30 Hz working clock
+/// is strictly ordinal. Delivery always uses the untouched source time base.
+pub fn conform(path: str, target: str) needs { std.sys.Process } fails { bloodshot.Error } {
+    let _ = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-n", "-filter_threads", "1",
+        "-protocol_whitelist", "file", "-i", path.clone(), "-map", "0:v:0", "-map_metadata", "-1",
+        "-an", "-sn", "-dn", "-vf", "format=bgra,settb=1/30,setpts=N", "-fps_mode", "passthrough",
+        "-enc_time_base:v", "1/30", "-c:v", "qtrle", "-pix_fmt", "argb", "-video_track_timescale",
+        "30000", "-f", "mov", target.clone()], 1048576)?
+}
+
+pub fn read_frame(mut src: bloodshot.VideoSource, i: u64, mut dst: [u8])
+    needs { bloodshot.Host } fails { bloodshot.Error } {
+    let ordinal = src.frame_bgra(bloodshot.frame_to_ns(i, bloodshot.Fps(30u32)), mut dst)?
+    if ordinal != i { fail bloodshot.err(.Verify, "requested frame $i and decoded $ordinal") }
+}
+
+pub fn rgba(bgra: [u8]) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(bgra.len())
+    for i in 0..(bgra.len() / 4) {
+        let offset = i * 4
+        pixels.push(bgra[offset + 2])
+        pixels.push(bgra[offset + 1])
+        pixels.push(bgra[offset])
+        pixels.push(bgra[offset + 3])
+    }
+    pixels
+}
+
+pub fn png(bgra: [u8], width: u64, height: u64) -> Vec<u8> {
+    let pixels = rgba(bgra)
+    bloodshot.measure.encode_png_rgba(width.to_u32(), height.to_u32(), pixels.view_of())
+}
+
+pub fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { bloodshot.Error } {
+    try {
+        let fd = std.sys.Fs.open(path, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+    } catch {
+        std.sys.IoError { .. } => fail bloodshot.err(.Io, "cannot create '$path' (existing files are protected)")
+    }
+}
+
+pub fn scratch(parent: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
+    let (pid, nonce) = std.sys.Fs.temp_seed("rea")
+    let dir = std.path.join(parent, ".rea-$pid-$nonce")
+    std.sys.Fs.create_dir(dir) catch { e => fail bloodshot.err(.Io, "cannot create work directory '$dir'") }
+    dir
+}
+
+pub fn checked_clock(clock: Clock) fails { bloodshot.Error } {
+    if clock.width == 0 || clock.height == 0 || clock.width > 7680 || clock.height > 7680 ||
+        clock.width * clock.height > 35389440 {
+        fail bloodshot.err(.Timeline, "canvas exceeds the Bloodshot limit (7680 per axis and 35,389,440 pixels)")
+    }
+    if clock.aspect_x == 0 || clock.aspect_y == 0 || clock.aspect_x > 2147483647u32 || clock.aspect_y > 2147483647u32 {
+        fail bloodshot.err(.Timeline, "invalid sample aspect ratio")
+    }
+    if clock.num == 0 || clock.den == 0 || clock.num > 2147483647 || clock.den > 2147483647 ||
+        clock.duration <= 0 || clock.pts.is_empty() || clock.pts.len() > 16777216 {
+        fail bloodshot.err(.Timeline, "invalid or unsupported frame clock")
+    }
+    for i in 0..clock.pts.len() {
+        let t = clock.pts[i].checked_sub(clock.pts[0]) ?? -1
+        if t < 0 || t >= clock.duration || (i > 0 && clock.pts[i] <= clock.pts[i - 1]) {
+            fail bloodshot.err(.Timeline, "invalid presentation timestamp at frame $i")
+        }
+    }
+    if clock.ns(clock.pts.len()) == std.u64.MAX {
+        fail bloodshot.err(.Timeline, "presentation span exceeds the clock")
+    }
+}

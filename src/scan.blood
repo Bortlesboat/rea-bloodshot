@@ -1,0 +1,175 @@
+namespace rea
+
+pub struct Scan {
+    pub project: Project
+    pub samples: Vec<Observation>
+    pub hashes: Vec<str>
+}
+
+/// Key pictures bound the time span over which the tracker must stay locked.
+/// A held frame needs no new key, even for a long shot.
+priv fn select_keys(mut p: Project, hashes: Vec<str>) {
+    let cut: u64 = 0
+    for i in 0..p.poses.len() {
+        let starts = cut < p.cuts.len() && p.cuts[cut] == i
+        if starts { cut += 1 }
+        if p.poses[i].drawing.is_some() { continue }
+        let first = starts || i == 0 || p.poses[i - 1].drawing.is_some()
+        if first {
+            p.plates.push(i)
+        } else {
+            let anchor = p.plates[p.plates.len() - 1]
+            if p.clock.ns(i) - p.clock.ns(anchor) >= 2000000000 && hashes[i] != hashes[anchor] {
+                p.plates.push(i)
+            }
+        }
+        p.poses[i].plate = .Some(p.plates.len() - 1)
+    }
+}
+
+pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, threshold: f64, manual: Vec<u64>) -> Scan
+    needs { bloodshot.Host } fails { bloodshot.Error } {
+    let n = clock.pts.len()
+    if n != video.info.frame_count {
+        fail bloodshot.err(.Verify, "conform changed the frame count from $n to ${video.info.frame_count}")
+    }
+    clock.width = video.info.width.to_u64()
+    clock.height = video.info.height.to_u64()
+    checked_clock(clock)?
+    let samples = Vec.with_capacity<Observation>(n)
+    let poses = Vec.with_capacity<Pose>(n)
+    let hashes = Vec.with_capacity<str>(n)
+    let pixels = std.bytes.Bytes.zeroed(video.info.frame_bytes())
+    let prior = std.bytes.Bytes.zeroed(video.info.frame_bytes())
+    for i in 0..n {
+        let dst = pixels.slice_mut(0, pixels.len())
+        read_frame(mut video, i, mut dst)?
+        let px = pixels.view_of()
+        let end = if i > 0 { prior.len() } else { 0u64 }
+        samples.push(observe(px, clock.width, clock.height, prior.view_of()[0..end]))
+        let hash = digest(px)
+        if i > 0 && hash == hashes[i - 1] {
+            poses.push(poses[i - 1].clone())
+        } else {
+            poses.push(Pose { drawing: trace(px, clock.width, clock.height) })
+        }
+        hashes.push(move hash)
+        let swap = move prior
+        prior = move pixels
+        pixels = move swap
+    }
+    let starts = if manual.is_empty() { cuts(samples, threshold) } else { manual.clone() }
+    if starts.is_empty() || starts[0] != 0 { fail bloodshot.err(.Timeline, "manual cuts must begin at zero") }
+    for k in 0..starts.len() {
+        if starts[k] >= n || (k > 0 && starts[k] <= starts[k - 1]) {
+            fail bloodshot.err(.Timeline, "manual cuts must increase and refer to real frames")
+        }
+    }
+    let project = Project { clock: move clock, cuts: move starts, poses: move poses }
+    select_keys(mut project, hashes)
+    Scan { project: move project, samples: move samples, hashes: move hashes }
+}
+
+/// Track at a bounded analysis resolution. The pixel center of each sampling
+/// block maps back to the same center on the display canvas.
+priv fn gray_image(bgra: [u8], w: u64, h: u64) -> bloodshot.GrayImage {
+    let step = (std.num.max(w, h) + 383) / 384
+    let width = (w + step - 1) / step
+    let height = (h + step - 1) / step
+    let pixels = Vec.with_capacity<u8>(width * height)
+    for row in 0..height {
+        let y = std.num.min(row * step + step / 2, h - 1)
+        for col in 0..width {
+            let x = std.num.min(col * step + step / 2, w - 1)
+            let i = 4 * (y * w + x)
+            let value = 19 * bgra[i].to_u64() + 183 * bgra[i + 1].to_u64() + 54 * bgra[i + 2].to_u64()
+            pixels.push(((value + 128) / 256).to_u8())
+        }
+    }
+    bloodshot.GrayImage { width, height, pixels: move pixels }
+}
+
+priv fn motion_at(s: bloodshot.AnchorSample, w: u64, h: u64, gw: u64, gh: u64) -> Motion {
+    if s.state is .Tracked { transform: t, center, rms_px: _ } {
+        let x = (center.x / gw.to_f64() - 0.5) * w.to_f64()
+        let y = (center.y / gh.to_f64() - 0.5) * h.to_f64()
+        let zoom = std.f64.sqrt(t.a * t.a + t.c * t.c)
+        let angle = std.f64.atan2(t.c, t.a) * 57.29577951308232
+        if zoom >= 0.25 && zoom <= 4.0 {
+            return Motion { x, y, zoom, angle, confidence: s.confidence, inliers: s.inliers }
+        }
+    }
+    Motion {}
+}
+
+priv fn track_run(mut p: Project, mut video: bloodshot.VideoSource, key: u64, mut raw: std.bytes.Bytes)
+    needs { bloodshot.Host } fails { bloodshot.Error } {
+    let first = p.plates[key]
+    if first + 1 >= p.poses.len() || p.poses[first + 1].plate != .Some(key) { return }
+    let w = p.clock.width
+    let h = p.clock.height
+    let g = gray_image(raw.view_of(), w, h)
+    let gw = g.width
+    let gh = g.height
+    if gw < 16 || gh < 16 { return }
+    let roi = bloodshot.TrackRegion { x: 0, y: 0, w: gw, h: gh }
+    let tracker = bloodshot.AnchorTracker.new(move g, roi, .Similarity) catch { e => return }
+    if tracker.sample().state is .Lost { reason: _ } { return }
+    for i in (first + 1)..p.poses.len() {
+        if p.poses[i].plate != .Some(key) { break }
+        let dst = raw.slice_mut(0, raw.len())
+        read_frame(mut video, i, mut dst)?
+        let next = gray_image(raw.view_of(), w, h)
+        let sample = tracker.advance(next.pixels.view_of()) catch { e => return }
+        if sample.state is .Lost { reason: _ } { break }
+        p.poses[i].motion = motion_at(sample, w, h, gw, gh)
+    }
+}
+
+priv fn key_pictures(mut p: Project, mut src: bloodshot.VideoSource, mut encoder: bloodshot.Encoder, spec: bloodshot.CanvasSpec)
+    needs { std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
+    let raw = std.bytes.Bytes.zeroed(src.info.frame_bytes())
+    let padded = Vec.filled(spec.frame_bytes(), 255u8)
+    let row = p.clock.width * 4
+    for j in 0..p.plates.len() {
+        let dst = raw.slice_mut(0, raw.len())
+        read_frame(mut src, p.plates[j], mut dst)?
+        if spec.frame_bytes() == raw.len() {
+            encoder.write_frame(raw.view_of())?
+        } else {
+            for y in 0..p.clock.height {
+                padded.items.copy_from_slice(y * spec.width_px.to_u64() * 4, raw.view_of(), y * row, row)
+            }
+            encoder.write_frame(padded.view_of())?
+        }
+        track_run(mut p, mut src, j, mut raw)?
+    }
+}
+
+/// The reel stores only selected anchors. It is absent for fully traced clips.
+pub fn bake_plates(mut p: Project, mut src: bloodshot.VideoSource, path: str)
+    needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
+    if p.plates.is_empty() { return }
+    let spec = canvas(p.clock.width, p.clock.height)?
+    let opts = bloodshot.RenderOptions { format: .MovLosslessRgb, backend: .Ffmpeg }
+    let encoder = bloodshot.Encoder.open(path, spec, [], opts)?
+    try {
+        key_pictures(mut p, mut src, mut encoder, spec)?
+    } catch {
+        e => { encoder.abort(); fail e }
+    }
+    encoder.close()?
+}
+
+pub fn open_plates(dir: str, p: Project) -> bloodshot.VideoSource
+    needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let src = bloodshot.VideoSource.open(local_file("$dir/plates.mov")?)?
+    let spec = canvas(p.clock.width, p.clock.height) catch {
+        e => { src.close(); fail e }
+    }
+    if src.info.frame_count != p.plates.len() || src.info.width != spec.width_px || src.info.height != spec.height_px {
+        src.close()
+        fail bloodshot.err(.Verify, "plate reel shape or count differs from scene")
+    }
+    move src
+}

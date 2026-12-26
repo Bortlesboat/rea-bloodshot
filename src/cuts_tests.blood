@@ -1,0 +1,121 @@
+namespace rea
+
+test "cuts preserve BGRA ordering and ignore alpha" {
+    let red = observe([0, 0, 255, 0], 1, 1, [0, 0, 255, 255])
+    assert red.color == "#ff0000"
+    assert red.change == 0.0
+    assert red.luma == 0.2126
+    assert red.static_fraction == 1.0
+    assert red.edge == 0.0
+}
+
+priv fn cut_grays(levels: [u8]) -> Vec<Observation> {
+    let frames: Vec<Observation> = []
+    let last = levels[0]
+    for value in levels {
+        frames.push(observe([value, value, value, 255], 1, 1, [last, last, last, 255]))
+        last = value
+    }
+    frames
+}
+
+test "cuts handle no frames, one frame and unusable buffers" {
+    assert cuts([], 0.12).is_empty()
+    let first = observe([255, 255, 255, 255], 1, 1, [])
+    assert first.color == "#ffffff"
+    assert first.luma == 1.0
+    assert first.change == 0.0
+    assert first.static_fraction == 1.0
+    assert cuts([first], 0.12) == [0]
+    assert observe([], std.u64.MAX, 2, []).change == 0.0
+    assert observe([], 3, 0, []).edge == 0.0
+    assert observe([0, 0, 0, 255], 1, 1, [255]).change == 0.0
+}
+
+test "cuts measure vertical and horizontal edges and round mean color" {
+    let pixels: Vec<u8> = [0, 0, 0, 255, 255, 255, 255, 255]
+    let previous: Vec<u8> = [0, 0, 0, 255, 0, 0, 0, 255]
+    let frame = observe(pixels, 2, 1, previous)
+    assert frame.change == 0.5
+    assert frame.luma == 0.5
+    assert frame.static_fraction == 0.5
+    assert frame.color == "#808080"
+    assert frame.edge == 1.0
+    assert observe(pixels, 1, 2, previous).edge == 1.0
+    let restored = std.json.decode<Observation>(std.json.encode(frame))?
+    assert restored.thumbnail == frame.thumbnail
+    assert restored.change == frame.change
+}
+
+test "cuts detect flat color steps with nearly equal luma" {
+    let red: Vec<u8> = [0, 0, 255, 255]
+    let green: Vec<u8> = [0, 76, 0, 255]
+    let a = observe(red, 1, 1, [])
+    let b = observe(green, 1, 1, red)
+    assert (a.luma - b.luma).abs() < 0.001
+    assert b.change > 0.7
+    let blue: Vec<u8> = [255, 0, 0, 255]
+    let c = observe(blue, 1, 1, green)
+    let d = observe(red, 1, 1, blue)
+    assert cuts([a, b, c, d], 0.12) == [0, 1, 2, 3]
+}
+
+test "cuts preserve adjacent edits, two-frame holds and final boundary" {
+    assert cuts(cut_grays([0, 100, 255]), 0.12) == [0, 1, 2]
+    assert cuts(cut_grays([0, 0, 255, 255, 0, 0, 50]), 0.12) == [0, 2, 4, 6]
+    assert cuts(cut_grays([0, 50]), 0.25) == [0]
+    assert cuts(cut_grays([0, 50]), 0.12) == [0, 1]
+    assert cuts(cut_grays([0, 0, 0]), 0.0) == [0]
+}
+
+test "cuts reject one-frame flashes including a noisy return" {
+    assert cuts(cut_grays([0, 255, 0]), 0.12) == [0]
+    assert cuts(cut_grays([30, 30, 255, 34, 34, 0, 34, 34, 200]), 0.12) == [0, 8]
+}
+
+test "cuts compare layout across a flash when mean colors match" {
+    let left: Vec<u8> = [255, 255, 255, 255, 0, 0, 0, 255]
+    let right: Vec<u8> = [0, 0, 0, 255, 255, 255, 255, 255]
+    let white: Vec<u8> = [255, 255, 255, 255, 255, 255, 255, 255]
+    let a = observe(left, 2, 1, [])
+    let b = observe(white, 2, 1, left)
+    let c = observe(right, 2, 1, white)
+    assert a.color == c.color
+    assert cuts([a, b, c], 0.12) == [0, 1, 2]
+}
+
+test "cuts adapt to sustained motion and retain an abrupt edit" {
+    let frames = cut_grays([0, 15, 30, 45, 60, 75, 200, 185, 170, 155, 140, 125])
+    assert cuts(frames, 0.03) == [0, 6]
+    assert cuts(cut_grays([0, 35, 70, 105, 140, 175, 210, 245]), 0.12) == [0]
+}
+
+test "cuts ignore repeated holds in slow motion" {
+    let frames = cut_grays([0, 0, 35, 35, 70, 70, 105, 105, 140, 140, 175, 175, 210, 210])
+    assert cuts(frames, 0.12) == [0]
+}
+
+test "cuts sample both phases of fine vertical stripes" {
+    let stripes: Vec<u8> = []
+    for i in 0..96 {
+        let value: u8 = if i % 2 == 0 { 0 } else { 255 }
+        stripes.push(value)
+        stripes.push(value)
+        stripes.push(value)
+        stripes.push(255)
+    }
+    let frame = observe(stripes, 96, 1, stripes)
+    assert frame.luma > 0.4 && frame.luma < 0.6
+    assert frame.change == 0.0
+    assert frame.edge == 1.0
+}
+
+test "cuts cover the full grid on odd dimensions" {
+    let white: [u8; 25220] = [255; 25220]
+    let black: [u8; 25220] = [0; 25220]
+    let frame = observe(white, 97, 65, black)
+    assert frame.change == 1.0
+    assert frame.luma == 1.0
+    assert frame.static_fraction == 0.0
+    assert frame.thumbnail.len() == 48
+}

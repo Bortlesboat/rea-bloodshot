@@ -1,0 +1,80 @@
+namespace rea
+
+// Return the offset of the atom size, immediately before the four-byte type.
+priv fn movie_atom_at(bytes: [u8], tag: str) -> u64 {
+    let at = bytes.find(0, bytes.len(), tag)
+    assert at < bytes.len()
+    at - 4
+}
+
+test "movie has one independent PNG per chunk and exact duration runs" {
+    let m = Movie.new(3, 5, 30000)?
+    let start = m.start()
+    assert start.len() == 20
+    assert std.bytes.cmp(start[4..12], "ftypqt  ") == .Equal
+    let sizes: Vec<u64> = [100, 200, 120, 90]
+    let ticks: Vec<u64> = [1001, 1001, 2002, 777]
+    for i in 0..sizes.len() {
+        let header = m.packet(sizes[i], ticks[i])?
+        assert header.len() == 8
+        assert std.bytes.load_u32_be(header, 0).to_u64() == sizes[i] + 8
+        assert std.bytes.cmp(header[4..], "mdat") == .Equal
+    }
+    let b = m.finish()?
+    assert movie_atom_at(b, "moov") == 0
+    assert std.bytes.load_u32_be(b, 0).to_u64() == b.len()
+    let png = movie_atom_at(b, "png ")
+    assert std.bytes.load_u16_be(b, png + 32) == 3
+    assert std.bytes.load_u16_be(b, png + 34) == 5
+    assert std.bytes.load_u16_be(b, png + 82) == 32
+    let mdhd = movie_atom_at(b, "mdhd")
+    assert std.bytes.load_u32_be(b, mdhd + 28) == 30000
+    assert std.bytes.load_u64_be(b, mdhd + 32) == 4781
+
+    let stts = movie_atom_at(b, "stts")
+    let runs: Vec<u32> = [3, 2, 1001, 1, 2002, 1, 777]
+    for i in 0..runs.len() {
+        assert std.bytes.load_u32_be(b, stts + 12 + i * 4) == runs[i]
+    }
+    let stsz = movie_atom_at(b, "stsz")
+    let co64 = movie_atom_at(b, "co64")
+    let offsets: Vec<u64> = [28, 136, 344, 472]
+    for i in 0..sizes.len() {
+        assert std.bytes.load_u32_be(b, stsz + 20 + i * 4).to_u64() == sizes[i]
+        assert std.bytes.load_u64_be(b, co64 + 16 + i * 8) == offsets[i]
+    }
+}
+
+test "movie keeps wide offsets and total duration without allocating payloads" {
+    let m = Movie.new(1, 1, 90000)?
+    let wide = m.packet(0xffffffff, 2000000000)?
+    assert wide.len() == 16
+    assert std.bytes.load_u32_be(wide, 0) == 1
+    assert std.bytes.load_u64_be(wide, 8) == 0x10000000f
+    let _ = m.packet(70, 2000000000)?
+    let _ = m.packet(70, 500000000)?
+    let b = m.finish()?
+    assert std.bytes.load_u64_be(b, movie_atom_at(b, "co64") + 24) == 0x10000002b
+    assert std.bytes.load_u64_be(b, movie_atom_at(b, "mvhd") + 32) == 4500000000
+    assert std.bytes.load_u64_be(b, movie_atom_at(b, "tkhd") + 36) == 4500000000
+    assert std.bytes.load_u64_be(b, movie_atom_at(b, "mdhd") + 32) == 4500000000
+}
+
+test "movie rejects invalid fields before changing sample metadata" {
+    assert (try Movie.new(0, 1, 1)).is_err()
+    assert (try Movie.new(1, 0, 1)).is_err()
+    assert (try Movie.new(65536, 1, 1)).is_err()
+    assert (try Movie.new(1, 65536, 1)).is_err()
+    assert (try Movie.new(1, 1, 0)).is_err()
+    assert (try Movie.new(1, 1, 0x80000000)).is_err()
+    let m = Movie.new(1, 1, 1)?
+    assert (try m.packet(0, 1)).is_err()
+    assert (try m.packet(1, 0)).is_err()
+    assert (try m.packet(0x100000000, 1)).is_err()
+    assert (try m.packet(1, 0x100000000)).is_err()
+    assert (try m.finish()).is_err()
+    let _ = m.packet(100, 5)?
+    let b = m.finish()?
+    assert std.bytes.load_u64_be(b, movie_atom_at(b, "co64") + 16) == 28
+    assert std.bytes.load_u64_be(b, movie_atom_at(b, "mdhd") + 32) == 5
+}

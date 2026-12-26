@@ -1,0 +1,61 @@
+namespace rea
+
+priv fn video_sample(start: u64, end: u64, from_ns: u64, to_ns: u64) -> Shot {
+    Shot {
+        start: start, end: end, start_ns: from_ns, end_ns: to_ns,
+        method: "Hold | patch", evidence: "Only the edge changes.",
+        motion: "Slow\nslide", lighting: "even light", color: "blue",
+        plan: "Move the edge.", frames_traced: end - start, changed_pixels: 7, detail_bytes: 20,
+    }
+}
+
+test "VIDEO.md maps two shots and preserves fractional boundaries" {
+    provide { std.sys.MemFs } {
+        let sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let filename = "夏: #1 \"[blue]\".mp4"
+        let shots: Vec<Shot> = [video_sample(0, 1, 0, 33_366_667), video_sample(1, 31, 33_366_667, 1_000_000_001)]
+        std.sys.Fs.make_dir_all("out/frames")?
+        for i in 1..=2 {
+            std.sys.write_text("out/frames/$i-first.png", "first")?
+            std.sys.write_text("out/frames/$i-last.png", "last")?
+        }
+        write_videomd("out", filename, sha, shots)?
+        let card = std.sys.Fs.read_text("out/VIDEO.md")?
+        assert card.contains("file: ${std.json.encode(filename)}")
+        assert card.contains("sha256: \"$sha\"")
+        assert card.contains("duration: 1.000000001")
+        assert card.contains("```videomd-map\nvideo/timeline.md | ")
+        assert card.contains("video/shots/*.md | ")
+        assert !card.contains("made_mix")
+        let timeline = std.sys.Fs.read_text("out/video/timeline.md")?
+        assert timeline.contains("#01 0.000000000-0.033366667 | seen Slow slide | remake Hold / patch\n")
+        assert timeline.contains("#02 0.033366667-1.000000001")
+        assert !timeline.contains("made~")
+        let detail = std.sys.Fs.read_text("out/video/shots/02.md")?
+        assert detail.contains("shot: 2\ntime: [0.033366667, 1.000000001]")
+        assert detail.contains("first: frames/2-first.png")
+        assert detail.contains("last: frames/2-last.png")
+        assert detail.contains("Frames [1, 31)")
+        assert detail.contains(shots[1].evidence)
+        assert detail.contains(shots[1].plan)
+        assert !detail.contains("inferred:")
+        assert std.sys.Fs.read_text("out/frames/2-last.png")? == "last"
+    }
+}
+
+test "VIDEO.md keeps filenames in one scalar and quotes numeric hashes" {
+    provide { std.sys.MemFs } {
+        let sha = "0000000000000000000000000000000000000000000000000000000000000000"
+        let filename = "🌊: #1\n---\nshots: 8"
+        filename.push_scalar(0x2028)
+        filename.push(".mp4")
+        std.sys.Fs.make_dir_all("case/frames")?
+        std.sys.write_text("case/frames/1-first.png", "first")?
+        std.sys.write_text("case/frames/1-last.png", "last")?
+        write_videomd("case", filename, sha, [video_sample(0, 1, 0, 1)])?
+        let card = std.sys.Fs.read_text("case/VIDEO.md")?
+        assert card.contains("file: \"🌊: #1\\n---\\nshots: 8\\u2028.mp4\"")
+        assert card.contains("sha256: \"$sha\"")
+        assert card.contains("duration: 0.000000001\nshots: 1")
+    }
+}

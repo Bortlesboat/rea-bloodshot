@@ -1,0 +1,157 @@
+namespace rea
+
+pub struct Render {
+    pub dir: str
+    pub out: str
+    pub mode: Mode = .Exact
+    pub still: Option<u64> = .None
+    pub silent: bool = false
+}
+
+priv fn exposure(c: Clock, index: u64) -> u64 fails { bloodshot.Error } {
+    let ticks = if index + 1 < c.pts.len() {
+        c.pts[index + 1] - c.pts[index]
+    } else {
+        c.duration - (c.pts[index] - c.pts[0])
+    }
+    if ticks < 1 || ticks.to_u64() > std.u32.MAX.to_u64() / c.num {
+        fail bloodshot.err(.Encode, "MOV cannot represent the duration of frame $index")
+    }
+    ticks.to_u64() * c.num
+}
+
+// Read the authored overlay against both mattes using the same resident GPU
+// reader. Their difference gives background transmission even on opaque hosts.
+// Composite it over the restored straight-alpha pixels, leaving uncovered
+// channels (including hidden RGB in fully transparent pixels) bit-for-bit intact.
+pub fn over(mut pixels: Vec<u8>, black: [u8], white: [u8]) {
+    for pixel in 0..(pixels.len() / 4) {
+        let p = pixel * 4
+        let light = white[p].to_u64() + white[p + 1].to_u64() + white[p + 2].to_u64()
+        let dark = black[p].to_u64() + black[p + 1].to_u64() + black[p + 2].to_u64()
+        let k = (light - std.num.min(light, dark) + 1) / 3
+        if k == 255 { continue }
+        let back = pixels[p + 3].to_u64() * k
+        let opacity = (255 - k) * 255 + back
+        for j in 0..3u64 {
+            let sum = black[p + j].to_u64() * 65025 + pixels[p + j].to_u64() * back
+            pixels[p + j] = std.num.min(255u64, (sum + opacity / 2) / opacity).to_u8()
+        }
+        pixels[p + 3] = ((opacity + 127) / 255).to_u8()
+    }
+}
+
+priv fn compose(job: Render, mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>,
+    i: u64, frame: Frame, mut work: std.bytes.Bytes, mut pixels: Vec<u8>)
+    needs { std.sys.Fs, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    render_pose(mut reader, film, i, mut work, mut pixels)?
+    finish_pixels(job.dir, i, frame, job.mode, mut pixels)?
+    let active = for o in film.rig.project.overlays {
+        if i >= o.start && i < o.end && o.opacity > 0.0 { break true }
+    } else { false }
+    if !active { return }
+    let black = Vec.filled(pixels.len(), 0u8)
+    let white = Vec.filled(pixels.len(), 0u8)
+    film.rig.matte = .Some(0u32)
+    render_pose(mut reader, film, i, mut work, mut black)?
+    film.rig.matte = .Some(0xffffffu32)
+    render_pose(mut reader, film, i, mut work, mut white)?
+    film.rig.matte = .None
+    over(mut pixels, black, white)
+    if job.mode is .Exact && digest(pixels) != frame.source_sha256 {
+        fail bloodshot.err(.Verify, "overlay changed frame $i. Use --edit to export intentional changes")
+    }
+}
+
+priv fn write_movie(job: Render, mut film: bloodshot.Scene<Rig>, b: Breakdown, path: str)
+    needs { std.sys.Fs, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    let reader = bloodshot.SceneReader.open(film, film.spec)?
+    defer reader.close()
+    let work = std.bytes.Bytes.zeroed(film.spec.frame_bytes())
+    let pixels = Vec.filled(b.width * b.height * 4, 0u8)
+    if job.still is .Some(i) {
+        if i >= b.frames.len() { fail bloodshot.err(.Cli, "frame $i is out of range") }
+        compose(job, mut reader, mut film, i, b.frames[i], mut work, mut pixels)?
+        write_new(path, png(pixels.view_of(), b.width, b.height))?
+        return
+    }
+    try {
+        let movie = Movie.new(b.width, b.height, film.rig.project.clock.den)?
+        movie.display(film.rig.project.clock)
+        let fd = std.sys.Fs.open(path, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, movie.start())?
+        let previous = ""
+        let packet: Vec<u8> = []
+        for i in 0..b.frames.len() {
+            compose(job, mut reader, mut film, i, b.frames[i], mut work, mut pixels)?
+            let hash = if job.mode is .Exact { b.frames[i].source_sha256.clone() } else { digest(pixels) }
+            if hash != previous {
+                packet = png(pixels, b.width, b.height)
+                previous = move hash
+            }
+            let header = movie.packet(packet.len(), exposure(film.rig.project.clock, i)?)?
+            std.sys.Fs.write_all(fd, header)?
+            std.sys.Fs.write_all(fd, packet)?
+        }
+        std.sys.Fs.write_all(fd, movie.finish()?)?
+    } catch {
+        MovieError { detail } => fail bloodshot.err(.Encode, detail)
+        std.sys.IoError { .. } => fail bloodshot.err(.Io, "could not write movie '$path'")
+        bloodshot.Error { kind, detail } => fail bloodshot.err(kind, detail)
+    }
+}
+
+pub fn output_parent(path: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
+    let folder = std.path.parent(path) ?? "."
+    let parent = if folder.is_empty() { "." } else { folder }
+    std.sys.Fs.make_dir_all(parent) catch { e => fail bloodshot.err(.Io, "cannot create parent directory '$parent'") }
+    if (try std.sys.Fs.lstat(path)).is_ok() { fail bloodshot.err(.Io, "refusing to overwrite '$path'") }
+    std.sys.Fs.resolve(parent) catch { e => fail bloodshot.err(.Io, "cannot locate output parent") }
+}
+
+/// Atomically publish a complete sibling with exclusive-create semantics.
+pub fn publish(src: str, dst: str) needs { std.os.Libc } fails { bloodshot.Error } {
+    std.os.link(src, dst) catch {
+        e => fail bloodshot.err(.Io, "could not publish '$dst'. Use a new path on a filesystem supporting hard links")
+    }
+}
+
+pub fn render(job: Render) -> Option<Verdict>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    if job.still.is_some() && !job.out.ends_with(".png") { fail bloodshot.err(.Cli, "a still needs a .png destination") }
+    if job.still.is_none() && !job.out.ends_with(".mov") { fail bloodshot.err(.Cli, "the lossless master needs a .mov destination") }
+    let parent = output_parent(job.out)?
+    let tmp = scratch(parent)?
+    defer { std.sys.Fs.remove_tree(tmp) ?? () }
+    let project = load_project(job.dir)?
+    direct_scene(mut project)
+    project.validate()?
+    let b = load_breakdown(job.dir)?
+    check_pair(project, b)?
+    let track = "$tmp/image.mov"
+    let clock = project.clock.clone()
+    if project.plates.is_empty() {
+        let film = scene(move project, .None)?
+        write_movie(job, mut film, b, track)?
+    } else {
+        let src = open_plates(job.dir, project)?
+        defer src.close()
+        let film = scene(move project, .Some(src.plate()))?
+        write_movie(job, mut film, b, track)?
+    }
+    let ready = if job.still.is_none() && b.audio_included && !job.silent {
+        mux(job.dir, track, tmp, b, clock.den)?
+    } else { track }
+    let verdict: Option<Verdict> = .None
+    if job.still.is_none() {
+        let v = compare(clock, reference(b), probe(ready)?, fingerprints(ready)?)?
+        if job.mode is .Exact { insist(v)? }
+        if !v.duration_matches || v.timing_errors != 0 || !v.dimensions_match || !v.aspect_matches || !v.color_matches || v.candidate_frames != v.frame_count {
+            fail bloodshot.err(.Verify, "delivery geometry or timing changed")
+        }
+        verdict = .Some(move v)
+    }
+    publish(ready, job.out)?
+    move verdict
+}

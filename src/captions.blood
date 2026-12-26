@@ -1,0 +1,177 @@
+namespace rea
+
+@derive(std.Json)
+pub struct Cue {
+    pub start_ns: u64,
+    pub end_ns: u64,
+    pub text: str,
+}
+
+pub struct CaptionError { pub detail: str }
+
+priv fn caption_number(s: str) -> u64 fails { CaptionError } {
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) {
+            fail CaptionError { detail: "Expected unsigned digits in '$s'" }
+        }
+    }
+    std.num.parse_u64(s) ?? fail CaptionError { detail: "Invalid caption number '$s'" }
+}
+
+priv fn caption_ns(s: str) -> u64 fails { CaptionError } {
+    let parts = s.replace(".", ",").split(",")
+    let clock = parts[0].split(":")
+    if parts.len() != 2 || parts[1].is_empty() || parts[1].len() > 9 ||
+        clock.len() != 3 || clock[1].len() != 2 || clock[2].len() != 2 {
+        fail CaptionError { detail: "Invalid SRT timestamp '$s'" }
+    }
+    let h = caption_number(clock[0])?
+    let m = caption_number(clock[1])?
+    let sec = caption_number(clock[2])?
+    let fraction = caption_number(parts[1])?
+    for _ in parts[1].len()..9 { fraction *= 10 }
+    if m >= 60 || sec >= 60 || h > std.u64.MAX / 3600000000000 {
+        fail CaptionError { detail: "Out of range timestamp '$s'" }
+    }
+    let seconds = h * 3600 + m * 60 + sec
+    if seconds > (std.u64.MAX - fraction) / 1000000000 {
+        fail CaptionError { detail: "Timestamp overflows nanoseconds '$s'" }
+    }
+    seconds * 1000000000 + fraction
+}
+
+priv fn caption_lines(s: str) -> Vec<str> {
+    s.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+}
+
+// Strip known formatting before decoding entities so literal <i> survives.
+priv fn caption_plain(s: str) -> str {
+    if !s.contains("<") && !s.contains("&") { return s.trim() }
+    let parts = s.split("<")
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let close = part.find(">") ?? part.len()
+        let tag = std.text.ascii_lower_str(part[0..close].trim())
+        let style = match tag {
+            "b" | "/b" | "i" | "/i" | "u" | "/u" | "s" | "/s" | "font" | "/font" | "span" | "/span" => true,
+            _ => tag.starts_with("font ") || tag.starts_with("span "),
+        }
+        let br = tag == "br" || tag == "br/" || tag == "br /"
+        if close < part.len() && (style || br) {
+            if br { out.push("\n") }
+            out.push(part[close + 1..part.len()])
+        } else {
+            out.push("<")
+            out.push(part)
+        }
+    }
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ")
+        .replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'")
+        .replace("&#123;", "{").replace("&#125;", "}").replace("&#92;", "\\")
+        .replace("&amp;", "&").trim()
+}
+
+/// Accept numbered and unnumbered SRT in input order, including overlapping cues.
+pub fn parse_captions(text: str) -> Vec<Cue> fails { CaptionError } {
+    if text.contains("\u{0}") { fail CaptionError { detail: "NUL in caption data" } }
+    let lines = caption_lines(text.strip_prefix("\u{feff}") ?? text.clone())
+    let cues: Vec<Cue> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        if lines[i].trim().is_empty() {
+            i += 1
+            continue
+        }
+        if !lines[i].contains("-->") {
+            caption_number(lines[i].trim())?
+            i += 1
+        }
+        if i == lines.len() { fail CaptionError { detail: "Missing timing after line $i" } }
+        let times = lines[i].split("-->")
+        i += 1
+        if times.len() != 2 { fail CaptionError { detail: "Expected SRT timing on line $i" } }
+        let start_ns = caption_ns(times[0].trim())?
+        let end_ns = caption_ns(times[1].trim())?
+        if end_ns <= start_ns { fail CaptionError { detail: "Nonpositive duration on line $i" } }
+        let body = ""
+        while i < lines.len() && !lines[i].trim().is_empty() {
+            let arrow = lines[i].find("-->") ?? lines[i].len()
+            if arrow < lines[i].len() && (try caption_ns(lines[i][0..arrow].trim())).is_ok() {
+                fail CaptionError { detail: "Missing cue separator after line $i" }
+            }
+            if !body.is_empty() { body.push("\n") }
+            body.push(lines[i])
+            i += 1
+        }
+        let plain = caption_plain(body)
+        if plain.is_empty() { fail CaptionError { detail: "Missing caption text near line $i" } }
+        cues.push(Cue { start_ns, end_ns, text: move plain })
+    }
+    if cues.is_empty() { fail CaptionError { detail: "No captions found" } }
+    cues
+}
+
+priv fn caption_time(ticks: u64, is_ass: bool) -> str {
+    let rate: u64 = if is_ass { 100 } else { 1000 }
+    let seconds = ticks / rate
+    let zero = std.text.Char('0')
+    let out = ""
+    std.text.push_u64_pad_start(mut out, seconds / 3600, if is_ass { 1 } else { 2 }, zero)
+    out.push(":")
+    std.text.push_u64_pad_start(mut out, seconds / 60 % 60, 2, zero)
+    out.push(":")
+    std.text.push_u64_pad_start(mut out, seconds % 60, 2, zero)
+    out.push(if is_ass { "." } else { "," })
+    std.text.push_u64_pad_start(mut out, ticks % rate, if is_ass { 2 } else { 3 }, zero)
+    out
+}
+
+priv fn caption_escape(s: str, is_ass: bool) -> str {
+    let lines = caption_lines(s.replace("\u{0}", "").trim())
+    if is_ass {
+        // A word joiner keeps literal backslashes separate from N, n and h.
+        return std.text.join(lines, "\n").replace("\\", "\\\u{2060}")
+            .replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
+    }
+    let body = std.text.join([line.clone() for line in lines if !line.trim().is_empty()], "\n")
+    body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("{", "&#123;").replace("}", "&#125;").replace("\\", "&#92;")
+}
+
+// Round outwards so a sub-tick cue stays visible. Ignore empty/deleted edits.
+priv fn caption_events(mut out: str, cues: Vec<Cue>, is_ass: bool) {
+    let unit: u64 = if is_ass { 10000000 } else { 1000000 }
+    let index: u64 = 0
+    for cue in cues {
+        if cue.end_ns <= cue.start_ns { continue }
+        let body = caption_escape(cue.text, is_ass)
+        if body.is_empty() { continue }
+        let last = std.num.min((cue.end_ns - 1) / unit + 1, std.u64.MAX / unit)
+        let start = caption_time(std.num.min(cue.start_ns / unit, last - 1), is_ass)
+        let end = caption_time(last, is_ass)
+        if is_ass {
+            out.push("Dialogue: 0,$start,$end,Default,,0,0,0,,$body\n")
+        } else {
+            index += 1
+            out.push("$index\n$start --> $end\n$body\n\n")
+        }
+    }
+}
+
+pub fn srt(cues: Vec<Cue>) -> str {
+    let out = ""
+    caption_events(mut out, cues, false)
+    out
+}
+
+pub fn ass(cues: Vec<Cue>, width: u64, height: u64) -> str {
+    let size = std.num.max(height / 18, 1)
+    let margin = height / 20
+    let out = "[Script Info]\nScriptType: v4.00+\nPlayResX: $width\nPlayResY: $height\nScaledBorderAndShadow: yes\n\n"
+    out.push("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+    out.push("Style: Default,Arial,$size,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,$margin,$margin,$margin,1\n\n")
+    out.push("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    caption_events(mut out, cues, true)
+    out
+}

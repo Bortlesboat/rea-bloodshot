@@ -1,0 +1,55 @@
+namespace rea
+
+test "signal handles empty input, silence and an incomplete sample" {
+    let bytes = std.bytes.Bytes.new()
+    assert analyze_signal(bytes).rms == 0.0
+    for _ in 0..401 { bytes.push_u16_le(0) }
+    bytes.push_byte(255)
+    let s = analyze_signal(bytes)
+    assert s.peak == 0.0 && s.rms == 0.0 && s.clipped == 0
+    assert s.active_fraction == 0.0 && s.events.is_empty()
+}
+
+test "signal reads signed little endian clicks and counts both clipping rails" {
+    let bytes: Vec<u8> = [0, 128, 255, 127, 0, 0, 0, 0]
+    let s = analyze_signal(bytes)
+    assert s.peak == 1.0 && s.clipped == 2
+    assert s.rms > 0.70709 && s.rms < 0.70710
+    assert s.events.len() == 1 && s.events[0] == 0
+}
+
+test "signal timestamps clicks at sample resolution and weights the short last window" {
+    let bytes = std.bytes.Bytes.new()
+    for _ in 0..17 { bytes.push_u16_le(0) }
+    bytes.push_u16_le(16384)
+    for _ in 0..319 { bytes.push_u16_le(0) }
+    bytes.push_u16_le(32766)
+    let s = analyze_signal(bytes)
+    assert s.clipped == 0 && s.peak == 32766.0 / 32768.0
+    assert s.active_fraction == 178.0 / 338.0
+    assert s.events.len() == 2
+    assert s.events[0] == 1062500 && s.events[1] == 21062500
+}
+
+test "signal detects one onset per sustained noise burst" {
+    let bytes = std.bytes.Bytes.new()
+    let seed: u64 = 11
+    for _ in 0..2 {
+        for _ in 0..800 { bytes.push_u16_le(0) }
+        for _ in 0..1600 {
+            seed = (seed * 25173 + 13849) % 65536
+            bytes.push_u16_le(seed.to_u16())
+        }
+    }
+    let s = analyze_signal(bytes)
+    assert s.active_fraction == 2.0 / 3.0
+    assert s.events.len() == 2
+    assert s.events[0] == 50000000 && s.events[1] == 200000000
+}
+
+test "signal measures a quiet negative click below the activity and onset gates" {
+    let bytes: Vec<u8> = [0, 0, 0, 255, 0, 0, 0, 0]
+    let s: Signal = std.json.decode(std.json.encode(analyze_signal(bytes)))?
+    assert s.peak == 1.0 / 128.0 && s.rms == 1.0 / 256.0
+    assert s.active_fraction == 0.0 && s.events.is_empty()
+}

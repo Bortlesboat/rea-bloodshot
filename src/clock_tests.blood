@@ -1,0 +1,116 @@
+namespace rea
+
+test "clock normalizes negative timestamps and preserves VFR" {
+    let c = parse_clock(r#"{
+        "streams":[{"width":640,"height":360,"codec_name":"h264","pix_fmt":"yuv420p","time_base":"1/1000"}],
+        "frames":[{"pts":-30},{"best_effort_timestamp":10,"pts":8},{"pts":60,"duration":30}]
+    }"#)?
+    assert c.variable
+    assert c.pts[0] == -30
+    assert c.ns(0) == 0
+    assert c.ns(1) == 40000000
+    assert c.ns(2) == 90000000
+    assert c.ns(3) == 120000000
+}
+
+priv fn clock_fixture(base: str, extra: str, frames: str) -> str {
+    let head = r#"{"streams":[{"width":1920,"height":1080,"codec_name":"h264","pix_fmt":"yuv420p","#
+    "${head}\"time_base\":\"${base}\"${extra}}],\"frames\":[${frames}]}"
+}
+
+test "clock rounds NTSC boundaries independently without floating point drift" {
+    let c = parse_clock(clock_fixture("1001/30000", r#","avg_frame_rate":"30000/1001""#,
+        r#"{"pts":9007199254740993},{"pts":9007199254740994},{"pts":9007199254740995}"#))?
+    assert c.width == 1920 && c.height == 1080
+    assert c.codec == "h264" && c.format == "yuv420p"
+    assert c.num == 1001 && c.den == 30000
+    assert !c.variable && c.duration == 3
+    assert c.ns(1) == 33366667
+    assert c.ns(2) == 66733333
+    assert c.ns(3) == 100100000
+    let copy = std.json.decode<Clock>(std.json.encode(c))?
+    assert copy.pts == c.pts && copy.ns(3) == c.ns(3)
+}
+
+test "clock keeps raw time base and compares equivalent boundaries exactly" {
+    let a = parse_clock(clock_fixture("2/180000", "",
+        r#"{"pts":0},{"pts":3003},{"pts":90090000000,"pkt_duration":3003}"#))?
+    let b = parse_clock(clock_fixture("1001/30000", "",
+        r#"{"pts":-1},{"pts":0},{"pts":29999999,"duration":1}"#))?
+    assert a.num == 2 && a.den == 180000
+    assert a.ns(1) == b.ns(1)
+    assert a.ns(2) == 1001000000000000
+    assert a.ns(2) == b.ns(2)
+    assert a.ns(3) == b.ns(3)
+}
+
+test "clock applies stream duration from stream start to the first visible frame" {
+    let c = parse_clock(clock_fixture("1/1000", r#","start_pts":-50,"duration_ts":180"#,
+        r#"{"pts":10},{"pts":60}"#))?
+    assert c.duration == 120
+    assert c.ns(2) == 120000000
+}
+
+test "clock rounds half nanoseconds up and retains precision across the signed range" {
+    let c = parse_clock(clock_fixture("1/2000000000", "",
+        r#"{"pts":-9223372036854775808},{"pts":-9223372036854775807},{"pts":-2,"duration":1}"#))?
+    assert c.ns(1) == 1
+    assert c.ns(2) == 4611686018427387903
+    assert c.ns(3) == 4611686018427387904
+}
+
+test "clock uses the last observed VFR interval without duration metadata" {
+    let c = parse_clock(clock_fixture("1/1000", r#","avg_frame_rate":"25/1""#,
+        r#"{"pts":10},{"pts":50},{"pts":110,"pkt_duration":0}"#))?
+    assert c.variable && c.duration == 160
+}
+
+test "clock resolves the final frame from duration, packet or rate" {
+    let frame = parse_clock(clock_fixture("1/1000", "", r#"{"pts":1,"duration":25,"pkt_duration":35}"#))?
+    assert frame.duration == 25
+    let packet = parse_clock(clock_fixture("1/1000", "", r#"{"pts":1,"duration":0,"pkt_duration":35}"#))?
+    assert packet.duration == 35
+    let avg = parse_clock(clock_fixture("1/90000", r#","avg_frame_rate":"30000/1001","r_frame_rate":"30/1""#,
+        r#"{"pts":4}"#))?
+    assert avg.duration == 3003 && !avg.variable
+    let nominal = parse_clock(clock_fixture("1/1000", r#","avg_frame_rate":"0/0","r_frame_rate":"24/1""#,
+        r#"{"pts":-4}"#))?
+    assert nominal.duration == 42
+}
+
+test "clock rejects malformed probes, bad fields and missing timing" {
+    let valid = clock_fixture("1/24", "", r#"{"pts":0,"duration":1}"#)
+    for raw in ["{", "{}", valid.replace("1920", "0"), valid.replace("1080", "-1"),
+        valid.replace("1/24", "1/0"), valid.replace("1/24", "0/0"), valid.replace("1/24", "1/2/3"),
+        valid.replace("1/24", "1/2147483648"), valid.replace("1/24", "a/b"),
+        valid.replace("yuv420p", ""), valid.replace("h264", "   ")] {
+        assert (try parse_clock(raw)).is_err()
+    }
+    for frames in ["", "{}", r#"{"pts":1}"#, r#"{"pts":"1"}"#, r#"{"pts":1,"duration":-1}"#,
+        r#"{"pts":1},{"pts":1}"#, r#"{"pts":5},{"pts":-1}"#, r#"{"pts":2,"pts":3}"#] {
+        assert (try parse_clock(clock_fixture("1/1000", "", frames))).is_err()
+    }
+}
+
+test "clock rejects tick and nanosecond overflow without trapping" {
+    for frames in [r#"{"pts":9223372036854775808}"#,
+        r#"{"pts":-9223372036854775808},{"pts":0}"#,
+        r#"{"pts":0},{"pts":9223372036854775807,"duration":1}"#,
+        r#"{"pts":0,"duration":18446744074}"#] {
+        assert (try parse_clock(clock_fixture("1/1", "", frames))).is_err()
+    }
+}
+test "stream end takes precedence over a stale reordered packet duration" {
+    let c = parse_clock(clock_fixture("1/1000", r#","start_pts":0,"duration_ts":880"#,
+        r#"{"pts":0},{"pts":400},{"pts":840,"duration":440}"#))?
+    assert c.duration == 880
+}
+
+test "rotation exchanges both dimensions and the pixel aspect ratio" {
+    let c = parse_clock(clock_fixture("1/1000",
+        r#","sample_aspect_ratio":"2:1","color_primaries":"bt2020","color_transfer":"smpte2084","side_data_list":[{"rotation":-90}]"#,
+        r#"{"pts":0,"duration":40}"#))?
+    assert c.width == 1080 && c.height == 1920
+    assert c.aspect_x == 1u32 && c.aspect_y == 2u32
+    assert c.primaries == 9u16 && c.transfer == 16u16
+}

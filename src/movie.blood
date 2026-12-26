@@ -1,0 +1,247 @@
+namespace rea
+
+pub struct MovieError { pub detail: str }
+
+@derive(Copy)
+priv struct MovieSample {
+    offset: u64
+    size: u32
+    ticks: u32
+}
+
+/// One PNG per chunk. Only sample metadata stays in memory.
+pub struct Movie {
+    priv width: u16
+    priv height: u16
+    priv timescale: u32
+    priv aspect_x: u32 = 1
+    priv aspect_y: u32 = 1
+    priv primaries: u16 = 2
+    priv transfer: u16 = 2
+    priv end_offset: u64
+    priv duration: u64
+    priv samples: Vec<MovieSample>
+}
+
+priv const MOVIE_FTYP: str = "\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  "
+
+pub fn Movie.new(width: u64, height: u64, timescale: u64) -> Movie fails { MovieError } {
+    if width == 0 || width > 65535 || height == 0 || height > 65535 {
+        fail MovieError { detail: "MOV dimensions must each be in 1..65535" }
+    }
+    if timescale == 0 || timescale > 0x7fffffff {
+        fail MovieError { detail: "MOV timescale must be a positive signed 32-bit integer" }
+    }
+    Movie {
+        width: width.to_u16(), height: height.to_u16(), timescale: timescale.to_u32(),
+        end_offset: MOVIE_FTYP.len(), duration: 0, samples: []
+    }
+}
+
+pub fn Movie.display(mut m: Movie, c: Clock) {
+    m.aspect_x = c.aspect_x
+    m.aspect_y = c.aspect_y
+    m.primaries = c.primaries
+    m.transfer = c.transfer
+}
+
+pub fn Movie.start(m: Movie) -> Vec<u8> { std.bytes.of_str(MOVIE_FTYP) }
+
+/// Write the returned header immediately followed by exactly png_size bytes of RGBA8 PNG.
+/// Duration is in ticks of the movie timescale, including for the last frame.
+pub fn Movie.packet(mut m: Movie, png_size: u64, duration: u64) -> Vec<u8> fails { MovieError } {
+    if png_size == 0 || png_size > std.u32.MAX.to_u64() {
+        fail MovieError { detail: "PNG size must fit a nonzero 32-bit sample size" }
+    }
+    if duration == 0 || duration > std.u32.MAX.to_u64() {
+        fail MovieError { detail: "Frame duration must fit a nonzero 32-bit tick count" }
+    }
+    // Reserve room for fixed atoms plus worst-case stts, stsz and co64 entries.
+    // This bound also keeps the accumulated byte and tick counts within u64.
+    if m.samples.len() >= (std.u32.MAX.to_u64() - 1024) / 20 {
+        fail MovieError { detail: "Too many frames for a 32-bit moov atom" }
+    }
+    let out = std.bytes.Bytes.with_capacity(16)
+    if png_size + 8 <= std.u32.MAX.to_u64() {
+        out.push_u32_be((png_size + 8).to_u32())
+        out.push_str("mdat")
+    } else {
+        out.push_u32_be(1)
+        out.push_str("mdat")
+        out.push_u64_be(png_size + 16)
+    }
+    let offset = m.end_offset + out.len()
+    m.samples.push(MovieSample { offset, size: png_size.to_u32(), ticks: duration.to_u32() })
+    m.end_offset = offset + png_size
+    m.duration += duration
+    out.into_vec()
+}
+
+priv fn movie_atom(mut b: std.bytes.Bytes, tag: str) -> u64 {
+    let at = b.len()
+    b.push_u32_be(0)
+    b.push_str(tag)
+    at
+}
+
+priv fn movie_close(mut b: std.bytes.Bytes, at: u64) {
+    b.put_u32_be(at, (b.len() - at).to_u32())
+}
+
+priv fn movie_matrix(mut b: std.bytes.Bytes) {
+    // Identity transform, two 16.16 diagonal entries and one 2.30.
+    b.push_u32_be(0x10000)
+    b.resize(b.len() + 12, 0)
+    b.push_u32_be(0x10000)
+    b.resize(b.len() + 12, 0)
+    b.push_u32_be(0x40000000)
+}
+
+priv fn Movie.time_header(m: Movie, mut b: std.bytes.Bytes) {
+    b.push_u32_be(0x01000000) // version 1 for 64-bit duration
+    b.resize(b.len() + 16, 0) // creation and modification dates
+    b.push_u32_be(m.timescale)
+    b.push_u64_be(m.duration)
+}
+
+priv fn movie_handler(mut b: std.bytes.Bytes, component: str) {
+    b.push_u32_be(33)
+    b.push_str("hdlr")
+    b.push_u32_be(0)
+    b.push_str(component)
+    b.resize(b.len() + 13, 0) // manufacturer, flags, mask and empty Pascal string
+}
+
+priv fn Movie.description(m: Movie, mut b: std.bytes.Bytes) {
+    let stsd = movie_atom(mut b, "stsd")
+    b.push_u32_be(0)
+    b.push_u32_be(1)
+    let png = movie_atom(mut b, "png ")
+    b.push_u64_be(1) // reserved, data reference index
+    b.resize(b.len() + 16, 0) // version, revision, vendor and quality
+    b.push_u16_be(m.width)
+    b.push_u16_be(m.height)
+    b.push_u32_be(72 << 16)
+    b.push_u32_be(72 << 16)
+    b.push_u32_be(0)
+    b.push_u16_be(1)
+    b.push_bytes(b"\x03PNG")
+    b.resize(b.len() + 28, 0)
+    b.push_u16_be(32) // RGBA
+    b.push_u16_be(0xffff)
+    let pasp = movie_atom(mut b, "pasp")
+    b.push_u32_be(m.aspect_x)
+    b.push_u32_be(m.aspect_y)
+    movie_close(mut b, pasp)
+    if m.primaries != 2u16 || m.transfer != 2u16 {
+        let colr = movie_atom(mut b, "colr")
+        b.push_str("nclx")
+        b.push_u16_be(m.primaries)
+        b.push_u16_be(m.transfer)
+        b.push_u16_be(0) // RGB matrix
+        b.push_byte(128u8) // full range
+        movie_close(mut b, colr)
+    }
+    movie_close(mut b, png)
+    movie_close(mut b, stsd)
+}
+
+priv fn Movie.tables(m: Movie, mut b: std.bytes.Bytes) {
+    let stbl = movie_atom(mut b, "stbl")
+    m.description(mut b)
+    let stts = movie_atom(mut b, "stts")
+    b.push_u64_be(0) // flags and run count
+    let runs: u32 = 0
+    let i: u64 = 0
+    while i < m.samples.len() {
+        let first = i
+        let ticks = m.samples[i].ticks
+        i += 1
+        while i < m.samples.len() && m.samples[i].ticks == ticks { i += 1 }
+        b.push_u32_be((i - first).to_u32())
+        b.push_u32_be(ticks)
+        runs += 1
+    }
+    b.put_u32_be(stts + 12, runs)
+    movie_close(mut b, stts)
+
+    let stsc = movie_atom(mut b, "stsc")
+    b.push_u32_be(0)
+    b.push_u32_be(1) // one run, starting at chunk 1
+    b.push_u32_be(1)
+    b.push_u32_be(1) // one sample per chunk
+    b.push_u32_be(1) // description index
+    movie_close(mut b, stsc)
+
+    let stsz = movie_atom(mut b, "stsz")
+    b.push_u64_be(0) // flags and variable sample size
+    b.push_u32_be(m.samples.len().to_u32())
+    for sample in m.samples { b.push_u32_be(sample.size) }
+    movie_close(mut b, stsz)
+
+    let co64 = movie_atom(mut b, "co64")
+    b.push_u32_be(0)
+    b.push_u32_be(m.samples.len().to_u32())
+    for sample in m.samples { b.push_u64_be(sample.offset) }
+    movie_close(mut b, co64)
+    movie_close(mut b, stbl)
+}
+
+pub fn Movie.finish(m: Movie) -> Vec<u8> fails { MovieError } {
+    if m.samples.is_empty() { fail MovieError { detail: "MOV needs at least one frame" } }
+    let b = std.bytes.Bytes.with_capacity(1024 + 20 * m.samples.len())
+    let moov = movie_atom(mut b, "moov")
+    let mvhd = movie_atom(mut b, "mvhd")
+    m.time_header(mut b)
+    b.push_u32_be(0x10000) // normal playback rate
+    b.push_u16_be(0x100)
+    b.resize(b.len() + 10, 0)
+    movie_matrix(mut b)
+    b.resize(b.len() + 24, 0)
+    b.push_u32_be(2) // next track ID
+    movie_close(mut b, mvhd)
+
+    let trak = movie_atom(mut b, "trak")
+    let tkhd = movie_atom(mut b, "tkhd")
+    b.push_u32_be(0x01000007) // enabled, in movie and preview
+    b.resize(b.len() + 16, 0)
+    b.push_u32_be(1)
+    b.push_u32_be(0)
+    b.push_u64_be(m.duration)
+    b.resize(b.len() + 16, 0)
+    movie_matrix(mut b)
+    let fixed = (m.width.to_u64() * m.aspect_x.to_u64() * 65536 + m.aspect_y.to_u64() / 2) / m.aspect_y.to_u64()
+    if fixed > std.u32.MAX.to_u64() { fail MovieError { detail: "display width exceeds 16.16 MOV range" } }
+    b.push_u32_be(fixed.to_u32())
+    b.push_u32_be(m.height.to_u32() << 16)
+    movie_close(mut b, tkhd)
+
+    let mdia = movie_atom(mut b, "mdia")
+    let mdhd = movie_atom(mut b, "mdhd")
+    m.time_header(mut b)
+    b.push_u32_be(0)
+    movie_close(mut b, mdhd)
+    movie_handler(mut b, "mhlrvide")
+
+    let minf = movie_atom(mut b, "minf")
+    let vmhd = movie_atom(mut b, "vmhd")
+    b.push_u32_be(1)
+    b.push_u64_be(0)
+    movie_close(mut b, vmhd)
+    movie_handler(mut b, "dhlralis")
+    let dinf = movie_atom(mut b, "dinf")
+    let dref = movie_atom(mut b, "dref")
+    b.push_u32_be(0)
+    b.push_u32_be(1)
+    b.push_u32_be(12)
+    b.push_str("alis")
+    b.push_u32_be(1) // data in this file
+    movie_close(mut b, dref)
+    movie_close(mut b, dinf)
+    m.tables(mut b)
+    movie_close(mut b, minf)
+    movie_close(mut b, mdia)
+    movie_close(mut b, trak)
+    movie_close(mut b, moov)
+    b.into_vec()
+}

@@ -1,0 +1,227 @@
+namespace rea
+
+/// Motion relative to the active plate, in source pixels and clockwise degrees.
+@derive(Copy, std.Json)
+pub struct Motion {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub zoom: f64 = 1.0
+    pub angle: f64 = 0.0
+    pub confidence: f64 = 0.0
+    pub inliers: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Pose {
+    pub drawing: Option<Drawing> = .None
+    pub plate: Option<u64> = .None
+    pub motion: Motion = Motion {}
+}
+
+/// A hand-authored addition. Frame ranges are zero-based and half open.
+@derive(std.Json)
+pub struct Overlay {
+    pub start: u64
+    pub end: u64
+    pub kind: str
+    pub x: f64
+    pub y: f64
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    pub rgb: u32 = 16777215
+    pub opacity: f64 = 1.0
+    pub text: str = ""
+    pub size: f64 = 24.0
+}
+
+@derive(std.Json)
+pub struct Project {
+    pub version: u64 = 1
+    pub clock: Clock
+    pub cuts: Vec<u64>
+    pub poses: Vec<Pose>
+    pub plates: Vec<u64> = []
+    pub overlays: Vec<Overlay> = []
+}
+
+pub fn Project.validate(p: Project) fails { bloodshot.Error } {
+    checked_clock(p.clock)?
+    let n = p.clock.pts.len()
+    if p.version != 1 || p.poses.len() != n || p.cuts.is_empty() || p.cuts[0] != 0 {
+        fail bloodshot.err(.Timeline, "invalid scene version, pose count or first cut")
+    }
+    for i in 0..p.cuts.len() {
+        if p.cuts[i] >= n || (i > 0 && p.cuts[i] <= p.cuts[i - 1]) {
+            fail bloodshot.err(.Timeline, "cuts must be strictly increasing within the film")
+        }
+    }
+    for i in 0..p.plates.len() {
+        if p.plates[i] >= n || (i > 0 && p.plates[i] <= p.plates[i - 1]) {
+            fail bloodshot.err(.Timeline, "invalid plate index")
+        }
+    }
+    for i in 0..n {
+        let pose = p.poses[i]
+        if pose.drawing.is_some() == pose.plate.is_some() ||
+            (pose.plate.is_some() && (pose.plate ?? 0) >= p.plates.len()) {
+            fail bloodshot.err(.Timeline, "frame $i needs one drawing or one valid plate index")
+        }
+        let m = pose.motion
+        if !(m.zoom > 0.0 && m.zoom <= 100.0 && m.x.abs() <= 65536.0 && m.y.abs() <= 65536.0 && m.angle.abs() <= 36000.0) {
+            fail bloodshot.err(.Timeline, "invalid transform at frame $i")
+        }
+        if pose.drawing is .Some(d) {
+            if d.shapes.len() > 1024 || d.background > 0xffffffu32 {
+                fail bloodshot.err(.Timeline, "invalid drawing at frame $i")
+            }
+            for s in d.shapes {
+                if (s.kind != "circle" && s.kind != "rect") || s.rgb > 0xffffffu32 ||
+                    s.x > 65536 || s.y > 65536 || s.width == 0 || s.height == 0 ||
+                    s.width > 65536 || s.height > 65536 {
+                    fail bloodshot.err(.Timeline, "invalid shape at frame $i")
+                }
+            }
+        }
+    }
+    if p.overlays.len() > 4096 { fail bloodshot.err(.Timeline, "too many overlays") }
+    for o in p.overlays {
+        if o.start >= o.end || o.end > n || o.rgb > 0xffffffu32 ||
+            !(o.opacity >= 0.0 && o.opacity <= 1.0 && o.x.abs() <= 65536.0 && o.y.abs() <= 65536.0 &&
+              o.dx.abs() <= 65536.0 && o.dy.abs() <= 65536.0) {
+            fail bloodshot.err(.Timeline, "invalid overlay range, color, opacity or movement")
+        }
+        if o.kind == "text" {
+            if o.text.is_empty() || o.text.len() > 4096 || !(o.size >= 1.0 && o.size <= 2048.0) {
+                fail bloodshot.err(.Timeline, "invalid text or font size")
+            }
+        } else if (o.kind != "circle" && o.kind != "rect") ||
+            !(o.width > 0.0 && o.height > 0.0 && o.width <= 65536.0 && o.height <= 65536.0) {
+            fail bloodshot.err(.Timeline, "expected a text, circle or rect overlay with valid dimensions")
+        }
+    }
+}
+
+pub fn canvas(width: u64, height: u64) -> bloodshot.CanvasSpec fails { bloodshot.Error } {
+    if width > 7680 || height > 7680 { fail bloodshot.err(.Timeline, "frame larger than Bloodshot canvas") }
+    let w = std.num.max(16u64, width + width % 2).to_u32()
+    let h = std.num.max(16u64, height + height % 2).to_u32()
+    if w >= 16u32 && w <= 7680u32 && w % 2u32 == 0u32 && h >= 16u32 && h <= 7680u32 && h % 2u32 == 0u32 {
+        return bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx(w), height_px: bloodshot.EvenPx(h), scale: .OneX,
+            fps: bloodshot.Fps(30u32), shutter_samples: bloodshot.SubSamples(1u8),
+            shutter_deg: bloodshot.ShutterDeg(0u16)
+        }
+    }
+    fail bloodshot.err(.Timeline, "invalid canvas")
+}
+
+pub struct Rig {
+    pub project: Project
+    pub plates: Option<bloodshot.VideoPlate>
+    pub matte: Option<u32> = .None
+}
+
+priv fn shape(mut v: ui.View<bloodshot.PreviewMsg>, key: str, r: ui.Rect, kind: str, fill: ui.Color) {
+    let radius = if kind == "circle" { std.num.min(r.w, r.h) * 0.5 } else { 0.0 }
+    let _ = bloodshot.draw_panel_spec(mut v, key, r, bloodshot.PanelSpec { fill, radius })
+}
+
+priv fn overlays(rig: Rig, frame: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let active = false
+    for i in 0..rig.project.overlays.len() {
+        let o = rig.project.overlays[i]
+        if frame < o.start || frame >= o.end { continue }
+        if !active {
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+            active = true
+        }
+        let first = rig.project.clock.ns(o.start)
+        let last = rig.project.clock.ns(o.end - 1)
+        let u = if last > first {
+            (rig.project.clock.ns(frame) - first).to_f64() / (last - first).to_f64()
+        } else { 0.0 }
+        let x = (o.x + o.dx * u).to_f32()
+        let y = (o.y + o.dy * u).to_f32()
+        let ink = ui.Color.from_rgb(o.rgb, o.opacity.to_f32())
+        if o.kind == "text" {
+            bloodshot.draw_text_spec(mut v, mut stage, "text$i", o.text,
+                bloodshot.TextSpec { x, y, size_pt: o.size.to_f32(), face: ui.FACE_MEDIUM, ink })
+        } else {
+            shape(mut v, "overlay$i", ui.Rect.new(x, y, o.width.to_f32(), o.height.to_f32()), o.kind, ink)
+        }
+    }
+    if active { stage.layer_end(v) }
+}
+
+impl bloodshot.Painter for Rig {
+    fn draw(rig: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let frame = std.num.min(sample.frame, rig.project.poses.len() - 1)
+        if rig.matte is .Some(color) {
+            let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)) })
+            v.stack("matte", ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
+                overlays(rig, frame, mut stage, mut v)
+            }
+            return
+        }
+        let pose = rig.project.poses[frame]
+        let bg = if pose.drawing is .Some(d) { d.background } else { 0u32 }
+        let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(bg, 1.0)) })
+        v.stack("root", ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
+            let m = pose.motion
+            let moved = m.x != 0.0 || m.y != 0.0 || m.zoom != 1.0 || m.angle != 0.0
+            if moved {
+                let transform = bloodshot.gpu.LayerTransform.about(sample.vw_pt * 0.5, sample.vh_pt * 0.5)
+                    .scaled(m.zoom.to_f32()).rotated(m.angle.to_f32()).moved(m.x.to_f32(), m.y.to_f32())
+                stage.layer_begin(v, transform)
+            }
+            if pose.plate is .Some(index) && rig.plates is .Some(video) {
+                let t = bloodshot.frame_to_ns(index, bloodshot.Fps(30u32))
+                stage.video(video, t, ui.Rect.new(0.0, 0.0, sample.vw_pt, sample.vh_pt), 1.0)
+            }
+            if pose.drawing is .Some(d) {
+                for j in 0..d.shapes.len() {
+                    let s = d.shapes[j]
+                    let r = ui.Rect.new(s.x.to_f32(), s.y.to_f32(), s.width.to_f32(), s.height.to_f32())
+                    shape(mut v, "shape$j", r, s.kind, ui.Color.from_rgb(s.rgb, 1.0))
+                }
+            }
+            if moved { stage.layer_end(v) }
+        }
+    }
+}
+
+/// Bloodshot's internal time is an ordinal lookup table, one exposure per
+/// source picture. The MOV writer places each exposure at its exact input PTS.
+pub fn scene(move project: Project, plate: Option<bloodshot.VideoPlate>) -> bloodshot.Scene<Rig> fails { bloodshot.Error } {
+    project.validate()?
+    if !project.plates.is_empty() && plate.is_none() { fail bloodshot.err(.Io, "missing plate reel") }
+    let spec = canvas(project.clock.width, project.clock.height)?
+    let seq = bloodshot.Seq.new()
+    let marks: Vec<u64> = []
+    for i in 0..project.cuts.len() {
+        let t = bloodshot.frame_to_ns(project.cuts[i], spec.fps)
+        seq.seek(t)
+        let _ = seq.beat("Shot ${i + 1}")
+        if i > 0 { marks.push(t) }
+    }
+    let duration = bloodshot.frame_to_ns(project.poses.len(), spec.fps)
+    seq.seek(duration)
+    bloodshot.Scene<Rig> {
+        title: "Reconstruction", spec, duration_ns: duration, tl: seq.compile_timeline()?,
+        rig: Rig { project: move project, plates: plate }, cuts: move marks, audio: []
+    }
+}
+
+pub fn render_pose(mut reader: bloodshot.SceneReader, film: bloodshot.Scene<Rig>, frame: u64,
+    mut buffer: std.bytes.Bytes, mut pixels: Vec<u8>) needs { bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    let blur = bloodshot.BlurConfig { mode: .Fixed { samples: film.spec.shutter_samples }, kernel: .Box, dither: false }
+    let dst = buffer.slice_mut(0, buffer.len())
+    reader.read_bgra(film, frame, blur, mut dst)?
+    let width = film.rig.project.clock.width
+    let stride = film.spec.width_px.to_u64() * 4
+    for y in 0..film.rig.project.clock.height {
+        pixels.items.copy_from_slice(y * width * 4, dst, y * stride, width * 4)
+    }
+}
