@@ -146,7 +146,7 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
 }
 
 /// Record a base render and only the data required to recover the remaining pixels.
-pub fn measure_scene(dir: str, film: bloodshot.Scene<Rig>, mut src: bloodshot.VideoSource, hashes: Vec<str>, samples: Vec<Observation>,
+pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodshot.VideoSource, hashes: Vec<str>, samples: Vec<Observation>,
     mut report: Breakdown, mut previews: Vec<Preview>) needs { std.sys.Fs, bloodshot.Host, ui.WindowHost, bloodshot.TextHost } fails { bloodshot.Error } {
     let qa = bloodshot.verify_picture(film, ui.OutlineText {}, bloodshot.VerifyConfig.default())?
     bloodshot.write_text_file("$dir/bloodshot-qa.json", qa.to_json())?
@@ -154,11 +154,12 @@ pub fn measure_scene(dir: str, film: bloodshot.Scene<Rig>, mut src: bloodshot.Vi
     if qa.dropped_shapes > 0 || qa.gpu_cap_exceeded > 0 || qa.frames_checked != hashes.len() {
         fail bloodshot.err(.Verify, "Bloodshot did not evaluate every authored shape and frame")
     }
-    let reader = bloodshot.SceneReader.open(film, film.spec)?
+    let spec = viewport(film)?
+    let reader = bloodshot.SceneReader.open(film, spec)?
     defer reader.close()
     let w = report.width
     let h = report.height
-    let work = std.bytes.Bytes.zeroed(film.spec.frame_bytes())
+    let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
     let base = Vec.filled(w * h * 4, 0u8)
     let pixels = std.bytes.Bytes.zeroed(w * h * 4)
     for j in 0..film.rig.project.cuts.len() {
@@ -176,7 +177,7 @@ pub fn measure_scene(dir: str, film: bloodshot.Scene<Rig>, mut src: bloodshot.Vi
             }
             if i == key { still(dir, number, "key", w, h, raw)? }
             if i + 1 == end { still(dir, number, "last", w, h, raw)? }
-            render_pose(mut reader, film, i, mut work, mut base)?
+            render_pose(mut reader, mut film, i, mut work, mut base)?
             report.frames.push(evaluate(dir, i, film.rig.project, base.view_of(), raw, hashes[i], samples[i])?)
             capture_preview(mut previews, film.rig.project.clock, film.rig.project.cuts.len(), report.frames[i],
                 i, i == start || i == key || i + 1 == end, raw, base.view_of())

@@ -22,7 +22,8 @@ priv const HELP: str = """
     --review FILE applies reviewed shot starts, key frames and notes from review.json.
     --native checks native planes. YUV and high-depth sources default to this mode.
     --bgra selects a display-only PNG master even for high-depth input.
-    timeline writes a standalone, silent Vulkan project with a transparent correction track.
+    timeline writes a standalone, silent Vulkan project with corrections only where needed.
+    render, frame and verify accept the standalone editor folder as well as a take.
     --base shows the Bloodshot scene. --edit applies overlays after restoring detail.
     Only film compiles code from a project. Use it for trusted film.blood sources.
     --sound includes your supplied speech or effects. The default output is silent.
@@ -37,7 +38,7 @@ priv fn flag_value(args: Vec<str>, i: u64) -> str fails { bloodshot.Error } {
 }
 
 priv fn import_video(args: Vec<str>)
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let options = Import {}
     let output = ""
@@ -98,7 +99,7 @@ priv fn import_video(args: Vec<str>)
 }
 
 priv fn export_video(args: Vec<str>)
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost } fails { bloodshot.Error } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, ui.WindowHost, bloodshot.Host, bloodshot.TextHost } fails { bloodshot.Error } {
     let job = Render { dir: args[1].clone(), out: "" }
     let i = 2u64
     if args[0] == "frame" {

@@ -180,12 +180,14 @@ pub fn bake_plates(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
         e => { encoder.abort(); fail e }
     }
     encoder.close()?
+    extend_pans(mut p,mut src,dir)?
 }
 
 pub fn open_plates(dir: str, p: Project) -> bloodshot.VideoSource
     needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
     let src = bloodshot.VideoSource.open(local_file("$dir/plates.mov")?)?
-    let spec = canvas(p.clock.width, p.clock.height) catch {
+    let (w,h) = if p.panorama is .Some(s) { (s.width,s.height) } else { (p.clock.width,p.clock.height) }
+    let spec = canvas(w,h) catch {
         e => { src.close(); fail e }
     }
     if src.info.frame_count != p.plates.len() || src.info.width != spec.width_px || src.info.height != spec.height_px {

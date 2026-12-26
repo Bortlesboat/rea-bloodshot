@@ -89,13 +89,13 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
     let aspect = project.clock.aspect_x.to_f64() / project.clock.aspect_y.to_f64()
     let summary = if project.plates.is_empty() {
         let film = scene(move project, .None)?
-        measure_scene(dir, film, mut video, hashes, samples, mut report, mut previews)?
+        measure_scene(dir, mut film, mut video, hashes, samples, mut report, mut previews)?
         summarize(film.rig.project, report)
     } else {
         let keys = open_plates(dir, project)?
         defer keys.close()
         let film = scene(move project, .Some(keys.plate()))?
-        measure_scene(dir, film, mut video, hashes, samples, mut report, mut previews)?
+        measure_scene(dir, mut film, mut video, hashes, samples, mut report, mut previews)?
         summarize(film.rig.project, report)
     }
     if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during import") }

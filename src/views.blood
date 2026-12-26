@@ -1,0 +1,61 @@
+namespace rea
+
+// Fit the native editor to a smaller GPU by translating every destination
+// rectangle. Each original media reference, key, pivot and time is retained.
+// These view documents are private scratch files, never part of the project.
+priv fn viewport_media(dir: str, media: std.json.Value) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
+    let .Object { keys,values } = media else { fail bloodshot.err(.Verify,"invalid project media") }
+    let rows: Vec<str> = []
+    for i in 0..keys.len() {
+        let value = values.get(i)
+        let item = if value is .Str { value:path } {
+            std.json.encode(local_file(std.path.join(dir,path))?)
+        } else { std.json.encode(value) }
+        rows.push("${std.json.encode(keys.get(i))}:$item")
+    }
+    "{${std.text.join(rows,",")}}"
+}
+
+priv fn viewport_clip(clip: std.json.Value, full_w: u64, full_h: u64, view: GridView)
+    -> str fails { bloodshot.Error } {
+    let .Object { keys,values } = clip else { fail bloodshot.err(.Verify,"invalid project clip") }
+    let fields: Vec<str> = []
+    let rect: Vec<i64> = [0,0,full_w.to_i64(),full_h.to_i64()]
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let value = std.json.encode(values.get(i))
+        if key=="rect" {
+            rect = std.json.decode<Vec<i64>>(value) catch { e => fail bloodshot.err(.Verify,"invalid project rectangle") }
+            if rect.len()!=4 || rect[0] < -15360 || rect[1] < -15360 {
+                fail bloodshot.err(.Verify,"invalid project rectangle")
+            }
+        } else { fields.push("${std.json.encode(key)}:$value") }
+    }
+    rect[0]-=view.x.to_i64()
+    rect[1]-=view.y.to_i64()
+    fields.push("\"rect\":${std.json.encode(rect)}")
+    "{${std.text.join(fields,",")}}"
+}
+
+pub fn view_document(doc: std.json.Value, dir: str, w: u64, h: u64, v: GridView)
+    -> str needs { std.sys.Fs } fails { bloodshot.Error } {
+    let .Object { keys,values } = doc else { fail bloodshot.err(.Verify,"invalid project document") }
+    let fields: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let part = values.get(i)
+        let value = match key {
+            "size" => "[${v.width},${v.height}]"
+            "media" => viewport_media(dir,part)?
+            "clips" => {
+                let .List { items } = part else { fail bloodshot.err(.Verify,"invalid project clips") }
+                let rows: Vec<str> = []
+                for k in 0..items.len() { rows.push(viewport_clip(items.get(k),w,h,v)?) }
+                "[${std.text.join(rows,",")}]"
+            }
+            _ => std.json.encode(part)
+        }
+        fields.push("${std.json.encode(key)}:$value")
+    }
+    "{${std.text.join(fields,",")}}"
+}

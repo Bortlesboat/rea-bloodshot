@@ -1,0 +1,191 @@
+namespace rea
+
+/// Origin of the first view on a wider, still background.
+@derive(Copy, std.Json)
+pub struct Origin { pub x: u64, pub y: u64 }
+
+@derive(std.Json)
+pub struct Panorama {
+    pub width: u64
+    pub height: u64
+    pub origins: Vec<Option<Origin>> = []
+}
+
+pub fn Project.origin(p: Project, key: u64) -> Option<Origin> {
+    if p.panorama is .Some(s) { return s.origins[key] }
+    .None
+}
+
+pub fn Panorama.validate(s: Panorama, p: Project) fails { bloodshot.Error } {
+    if s.width < 16 || s.height < 16 || s.width < p.clock.width || s.height < p.clock.height ||
+        s.width > 7680 || s.height > 7680 || s.width*s.height > 35389440 ||
+        s.width%2 != 0 || s.height%2 != 0 || s.origins.len()!=p.plates.len() {
+        fail bloodshot.err(.Timeline,"invalid panorama geometry")
+    }
+    for slot in s.origins {
+        if slot is .Some(o) && (o.x > s.width-p.clock.width || o.y > s.height-p.clock.height) {
+            fail bloodshot.err(.Timeline,"panorama origin outside the plate")
+        }
+    }
+}
+
+// Treat near-integer moves as hypotheses. Reject long excursions so that a
+// single track cannot make the whole plate reel unreasonably large.
+priv fn candidate(p: Project, k: u64, mut s: Panorama) -> Option<Origin> {
+    let start = p.plates[k]
+    if p.poses[start].drawing.is_some() { return .None }
+    let i = start+1
+    let left = 0.0
+    let right = 0.0
+    let top = 0.0
+    let bottom = 0.0
+    while i < p.poses.len() && p.poses[i].plate == .Some(k) {
+        let m = p.poses[i].motion
+        if p.poses[i].drawing.is_some() || m.confidence < 0.7 || m.inliers < 10 ||
+            (m.x-m.x.round()).abs()>0.05 || (m.y-m.y.round()).abs()>0.05 ||
+            m.angle.abs()>0.02 || (m.zoom-1.0).abs()>0.0005 { return .None }
+        left = std.num.max(left,m.x.round())
+        right = std.num.max(right,-m.x.round())
+        top = std.num.max(top,m.y.round())
+        bottom = std.num.max(bottom,-m.y.round())
+        i+=1
+    }
+    let w = (left+right).to_u64()
+    let h = (top+bottom).to_u64()
+    if i-start<3 || w+h==0 || w>p.clock.width/2 || h>p.clock.height/2 { return .None }
+    let rw = std.num.max(s.width,p.clock.width+w+(p.clock.width+w)%2)
+    let rh = std.num.max(s.height,p.clock.height+h+(p.clock.height+h)%2)
+    if rw>7680 || rh>7680 || rw*rh>35389440 { return .None }
+    s.width=rw
+    s.height=rh
+    .Some(Origin { x:left.to_u64(), y:top.to_u64() })
+}
+
+priv fn stitch(mut src: bloodshot.VideoSource, p: Project, k: u64, o: Origin, stride: u64, mut strip: Vec<u8>)
+    -> bool needs { bloodshot.Host } fails { bloodshot.Error } {
+    let raw = std.bytes.Bytes.zeroed(src.info.frame_bytes())
+    let seen = Vec.filled(strip.len()/4,false)
+    let w = p.clock.width
+    for i in p.plates[k]..p.poses.len() {
+        if p.poses[i].plate!=.Some(k) { break }
+        let m = p.poses[i].motion
+        let ox = (o.x.to_f64()-m.x.round()).to_u64()
+        let oy = (o.y.to_f64()-m.y.round()).to_u64()
+        let pixels = raw.slice_mut(0,raw.len())
+        read_frame(mut src,i,mut pixels)?
+        for y in 0..p.clock.height {
+            let offset = (oy+y)*stride+ox
+            for x in 0..w {
+                let at = offset+x
+                if seen[at] && pixels.load_u32_le((y*w+x)*4)!=strip.view_of().load_u32_le(at*4) {
+                    return false
+                }
+                seen[at]=true
+            }
+            strip.items.copy_from_slice(offset*4,pixels,y*w*4,w*4)
+        }
+    }
+    true
+}
+
+pub fn extend_pans(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
+    needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
+    let spec = canvas(p.clock.width,p.clock.height)?
+    let s = Panorama { width:spec.width_px.to_u64(), height:spec.height_px.to_u64() }
+    let any = false
+    for k in 0..p.plates.len() {
+        let slot = candidate(p,k,mut s)
+        if slot.is_some() { any=true }
+        s.origins.push(slot)
+    }
+    if !any { return }
+    // Dyadic texture coordinates avoid filtering between adjacent texels at
+    // pixel centers. Keep the padding bounded on large and ultra-wide shots.
+    let w = 16u64
+    let h = 16u64
+    while w < s.width { w*=2 }
+    while h < s.height { h*=2 }
+    if w<=7680 && h<=7680 && w*h<=2*s.width*s.height && w*h<=35389440 {
+        s.width=w
+        s.height=h
+    }
+    let old = open_plates(dir,p)?
+    defer old.close()
+    let raw = std.bytes.Bytes.zeroed(old.info.frame_bytes())
+    let wide = canvas(s.width,s.height)?
+    let options = bloodshot.RenderOptions { format:.MovLosslessRgb, backend:.Ffmpeg }
+    let path = "$dir/expanded.mov"
+    let enc = bloodshot.Encoder.open(path,wide,[],options)?
+    let changed = false
+    try {
+        for k in 0..p.plates.len() {
+            let strip = Vec.filled(wide.frame_bytes(),255u8)
+            if s.origins[k] is .Some(o) {
+                if stitch(mut src,p,k,o,s.width,mut strip)? {
+                    for i in p.plates[k]..p.poses.len() {
+                        if p.poses[i].plate!=.Some(k) { break }
+                        let m = p.poses[i].motion
+                        p.poses[i].motion = Motion { x:m.x.round(),y:m.y.round(),confidence:m.confidence,inliers:m.inliers }
+                    }
+                    enc.write_frame(strip.view_of())?
+                    changed = true
+                    continue
+                }
+                s.origins[k] = .None
+                strip = Vec.filled(wide.frame_bytes(),255u8)
+            }
+            let view = raw.slice_mut(0,raw.len())
+            read_frame(mut old,k,mut view)?
+            let row = spec.width_px.to_u64()*4
+            for y in 0..spec.height_px.to_u64() {
+                strip.items.copy_from_slice(y*s.width*4,view,y*row,row)
+            }
+            enc.write_frame(strip.view_of())?
+        }
+    } catch { e => { enc.abort(); fail e } }
+    enc.close()?
+    if !changed { std.sys.Fs.remove(path) ?? (); return }
+    std.sys.Fs.rename(path,"$dir/plates.mov") catch { e => fail bloodshot.err(.Io,"could not install panoramic plates") }
+    p.panorama = .Some(move s)
+}
+
+priv fn track_example() -> Project {
+    let c = Clock { width:80, height:48, codec:"png", format:"rgb24", num:1, den:30,
+        pts:[0,1,2], duration:3, variable:false }
+    let p = Project { clock:move c, cuts:[0], poses:[], plates:[0] }
+    let shifts: Vec<f64> = [0.0,4.01,-3.0]
+    for x in shifts {
+        p.poses.push(Pose { plate:.Some(0), motion:Motion { x, confidence:0.98, inliers:25 } })
+    }
+    move p
+}
+
+test "a pan measures both extremes and ignores weak, rotating or oversized motion" {
+    let p = track_example()
+    let s = Panorama { width:80,height:48 }
+    let origin = candidate(p,0,mut s) ?? Origin { x:0,y:0 }
+    assert origin.x==4 && origin.y==0 && s.width==88 && s.height==48
+    p.poses[1].motion.confidence=0.1
+    assert candidate(p,0,mut s).is_none()
+    p.poses[1].motion.confidence=1.0
+    p.poses[1].motion.angle=0.75
+    assert candidate(p,0,mut s).is_none()
+    p.poses[1].motion.angle=0.0
+    p.poses[1].motion.x=60.0
+    assert candidate(p,0,mut s).is_none()
+}
+
+test "panorama dimensions and origin count are checked before opening the reel" {
+    let p = track_example()
+    let s = Panorama { width:88,height:48 }
+    assert (try s.validate(p)).is_err()
+    s.origins.push(.Some(Origin { x:9,y:0 }))
+    assert (try s.validate(p)).is_err()
+    s.origins[0]=.Some(Origin { x:8,y:0 })
+    assert (try s.validate(p)).is_ok()
+    s.width=89
+    assert (try s.validate(p)).is_err()
+    s.width=7680
+    s.height=7680
+    assert (try s.validate(p)).is_err()
+}

@@ -27,7 +27,7 @@ pub fn edit_rate(c: Clock) -> str {
     rate_string((n.to_f64() / d.to_f64() * 1000000.0).round().to_u64(), 1000000)
 }
 
-priv struct Edit {
+pub struct Edit {
     media: Vec<str> = []
     markers: Vec<str> = []
     clips: Vec<str> = []
@@ -91,21 +91,26 @@ priv fn Edit.layer(mut e: Edit, p: Project, first: u64, end: u64, j: u64, initia
 // similarity transform. Keep the media local to the new timeline directory.
 priv fn Edit.tracked(mut e: Edit, p: Project, first: u64, end: u64, key: u64) {
     let id = "anchor_$first"
+    let origin = p.origin(key)
+    let o = origin ?? Origin { x:0,y:0 }
+    let rect = if origin.is_some() && p.panorama is .Some(s) {
+        "\"rect\":[0,0,${s.width},${s.height}],"
+    } else { "" }
     let x: Vec<i64> = []
     let y: Vec<i64> = []
     let z: Vec<i64> = []
     let r: Vec<i64> = []
     for i in first..end {
         let m = p.poses[i].motion
-        x.push((m.x*1000000.0).round().to_i64())
-        y.push((m.y*1000000.0).round().to_i64())
+        x.push(((m.x-o.x.to_f64())*1000000.0).round().to_i64())
+        y.push(((m.y-o.y.to_f64())*1000000.0).round().to_i64())
         z.push((m.zoom*1000000.0).round().to_i64())
         r.push((m.angle*1000000.0).round().to_i64())
     }
     let scale = curve(z,1000000)
     let transform = "{\"tx\":${curve(x,1000000)},\"ty\":${curve(y,1000000)},\"rotation\":${curve(r,1000000)},\"scale_x\":$scale,\"scale_y\":$scale}"
     e.media.push("\"$id\":\"frames/$key-plate.png\"")
-    e.clips.push("{\"id\":\"$id\",\"track\":0,\"src\":\"$id\",\"at\":$first,\"in\":0,\"duration\":${end-first},\"transform\":$transform}")
+    e.clips.push("{\"id\":\"$id\",\"track\":0,\"src\":\"$id\",\"at\":$first,\"in\":0,\"duration\":${end-first},${rect}\"transform\":$transform}")
 }
 
 priv fn Edit.span(mut e: Edit, p: Project, first: u64, stop: u64, portable: bool) {
@@ -174,7 +179,7 @@ pub fn native_projects(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs } 
 /// Two native timelines with identical editable keyframes. The second adds
 /// only the differing pixels above the generators. Hiding that track exposes
 /// the original recovered motion for further editing in Bloodshot.
-pub fn portable_edits(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs } fails { bloodshot.Error } {
+pub fn portable_edits(dir: str, p: Project, b: Breakdown) -> Edit needs { std.sys.Fs } fails { bloodshot.Error } {
     let edit = Edit {}
     for j in 0..b.shots.len() {
         let s = b.shots[j]
@@ -182,9 +187,59 @@ pub fn portable_edits(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs } f
         edit.span(p, s.start, s.end, true)
     }
     write_new("$dir/layers.json", edit.json(p.clock)?)?
-    edit.media.push("\"detail\":\"detail.mov\"")
-    edit.clips.push("{\"id\":\"detail\",\"track\":64,\"src\":\"detail\",\"at\":0,\"in\":0,\"duration\":${p.poses.len()},\"audio\":false,\"clock\":\"pictures\"}")
-    write_new("$dir/finished.json", edit.json(p.clock)?)?
+    move edit
+}
+
+// A normalized texture coordinate on a sharp, high-contrast edge can land
+// just beside the texel center. On a failed proof only, replicate each texel
+// four times. All four bilinear taps then read the same value. Tile very
+// large pictures so no individual texture exceeds a UHD frame doubled.
+priv fn partitions(w: u64, h: u64) -> (u64,u64) {
+    let x = if w>=h { 3840u64 } else { 2160u64 }
+    let y = if w>=h { 2160u64 } else { 3840u64 }
+    ((w+x-1)/x,(h+y-1)/y)
+}
+
+pub fn Edit.finish(e: Edit, c: Clock, dir: str, tmp: str, guard: bool)
+    needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    let edit = e.clone()
+    if guard {
+        try {
+            std.sys.Fs.rename("$dir/detail.mov","$tmp/mask.mov")?
+            std.sys.Fs.rename("$dir/finished.json","$tmp/first.json")?
+        } catch { err => fail bloodshot.err(.Io,"cannot stage correction textures") }
+    }
+    let pw = padded_size(c.width)
+    let ph = padded_size(c.height)
+    let (cols,rows) = if guard { partitions(pw,ph) } else { (1u64,1u64) }
+    for k in 0..(cols*rows) {
+        let i = k%cols
+        let j = k/cols
+        let x = pw/2*i/cols*2
+        let y = ph/2*j/rows*2
+        let w = pw/2*(i+1)/cols*2-x
+        let h = ph/2*(j+1)/rows*2-y
+        let id = if k==0 { "detail" } else { "detail_$k" }
+        if guard {
+            let filter = "format=rgba,crop=$w:$h:$x:$y,scale=iw*2:ih*2:flags=neighbor,setsar=1"
+            let _ = tool("ffmpeg",["-nostdin","-n","-v","error","-xerror","-filter_threads","1","-threads","1",
+                "-protocol_whitelist","file","-i","$tmp/mask.mov","-map","0:v:0","-vf",filter,"-fps_mode","passthrough",
+                "-c:v","png","-threads:v","2","-pix_fmt","rgba","$dir/$id.mov"],1048576)?
+        }
+        let placement = if cols*rows==1 { "" } else { "\"rect\":[$x,$y,$w,$h]," }
+        edit.media.push("\"$id\":\"$id.mov\"")
+        edit.clips.push("{\"id\":\"$id\",\"track\":${64+k},\"src\":\"$id\",\"at\":0,\"in\":0,\"duration\":${c.pts.len()},${placement}\"audio\":false,\"clock\":\"pictures\"}")
+    }
+    write_new("$dir/finished.json",edit.json(c)?)?
+}
+
+test "oversized texture tiles fit the decoder in either orientation" {
+    let (a,b) = partitions(3840,2160)
+    assert a==1 && b==1
+    let (x,y) = partitions(7680,4320)
+    assert x==2 && y==2
+    let (p,q) = partitions(2162,3840)
+    assert p==2 && q==1
 }
 
 test "native editor keeps fractional rates and reduces linear keys" {

@@ -43,11 +43,13 @@ pub struct Project {
     pub cuts: Vec<u64>
     pub poses: Vec<Pose>
     pub plates: Vec<u64> = []
+    pub panorama: Option<Panorama> = .None
     pub overlays: Vec<Overlay> = []
 }
 
 pub fn Project.validate(p: Project) fails { bloodshot.Error } {
     checked_clock(p.clock)?
+    if p.panorama is .Some(s) { s.validate(p)? }
     let n = p.clock.pts.len()
     if p.version != 1 || p.poses.len() != n || p.cuts.is_empty() || p.cuts[0] != 0 {
         fail bloodshot.err(.Timeline, "invalid scene version, pose count or first cut")
@@ -103,10 +105,12 @@ pub fn Project.validate(p: Project) fails { bloodshot.Error } {
     }
 }
 
+pub fn padded_size(n: u64) -> u64 { std.num.max(16u64,n+n%2) }
+
 pub fn canvas(width: u64, height: u64) -> bloodshot.CanvasSpec fails { bloodshot.Error } {
     if width > 7680 || height > 7680 { fail bloodshot.err(.Timeline, "frame larger than Bloodshot canvas") }
-    let w = std.num.max(16u64, width + width % 2).to_u32()
-    let h = std.num.max(16u64, height + height % 2).to_u32()
+    let w = padded_size(width).to_u32()
+    let h = padded_size(height).to_u32()
     if w >= 16u32 && w <= 7680u32 && w % 2u32 == 0u32 && h >= 16u32 && h <= 7680u32 && h % 2u32 == 0u32 {
         return bloodshot.CanvasSpec {
             width_px: bloodshot.EvenPx(w), height_px: bloodshot.EvenPx(h), scale: .OneX,
@@ -119,15 +123,23 @@ pub fn canvas(width: u64, height: u64) -> bloodshot.CanvasSpec fails { bloodshot
 
 pub struct Rig {
     pub project: Project
+    pub windows: Vec<GridView>
+    pub full_w: f32
+    pub full_h: f32
+    pub ox: f32 = 0.0
+    pub oy: f32 = 0.0
     pub plates: Option<bloodshot.VideoPlate>
     pub matte: Option<u32> = .None
     pub show_overlays: bool = false
 }
 
-priv fn shape(mut v: ui.View<bloodshot.PreviewMsg>, key: str, r: ui.Rect, kind: str, fill: ui.Color) {
-    if kind == "circle" {
-        let group = bloodshot.place(mut v, "$key-pos", r.x, r.y, r.w, r.h)
-        let style = v.style(ui.Style { corners: .Circle, radius: std.num.min(r.w, r.h) * 0.5, bg: .Some(fill) })
+priv fn shape(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, r: ui.Rect, kind: str, fill: ui.Color) {
+    // Negative coordinates are common when a primitive crosses a viewport edge.
+    if kind=="circle" || r.x<0.0 || r.y<0.0 {
+        let group = stage.place_signed(mut v, "$key-pos", r.x, r.y, r.w, r.h)
+        let radius = if kind=="circle" { std.num.min(r.w,r.h)*0.5 } else { 0.0 }
+        let style = v.style(ui.Style { corners:if kind=="circle" { ui.CornerShape.Circle } else { ui.CornerShape.Sharp },
+            radius, bg:.Some(fill) })
         v.stack(key, ui.Box { style, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } }) { mut _v => }
         v.end(move group)
     } else {
@@ -149,14 +161,16 @@ priv fn overlays(rig: Rig, frame: u64, mut stage: bloodshot.Stage, mut v: ui.Vie
         let u = if last > first {
             (rig.project.clock.ns(frame) - first).to_f64() / (last - first).to_f64()
         } else { 0.0 }
-        let x = (o.x + o.dx * u).to_f32()
-        let y = (o.y + o.dy * u).to_f32()
+        let x = (o.x + o.dx * u).to_f32()-rig.ox
+        let y = (o.y + o.dy * u).to_f32()-rig.oy
         let ink = ui.Color.from_rgb(o.rgb, o.opacity.to_f32())
         if o.kind == "text" {
+            stage.bleed_begin(v)
             bloodshot.draw_text_spec(mut v, mut stage, "text$i", o.text,
                 bloodshot.TextSpec { x, y, size_pt: o.size.to_f32(), face: ui.FACE_MEDIUM, ink })
+            stage.bleed_end(v)
         } else {
-            shape(mut v, "overlay$i", ui.Rect.new(x, y, o.width.to_f32(), o.height.to_f32()), o.kind, ink)
+            shape(mut v, mut stage, "overlay$i", ui.Rect.new(x, y, o.width.to_f32(), o.height.to_f32()), o.kind, ink)
         }
     }
     if active { stage.layer_end(v) }
@@ -178,13 +192,25 @@ impl bloodshot.Painter for Rig {
         v.stack("root", ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
             let m = pose.motion
             let moved = m.x != 0.0 || m.y != 0.0 || m.zoom != 1.0 || m.angle != 0.0
-            let transform = bloodshot.gpu.LayerTransform.about(sample.vw_pt * 0.5, sample.vh_pt * 0.5)
+            let transform = bloodshot.gpu.LayerTransform.about(rig.full_w*0.5-rig.ox, rig.full_h*0.5-rig.oy)
                 .scaled(m.zoom.to_f32()).rotated(m.angle.to_f32()).moved(m.x.to_f32(), m.y.to_f32())
-            if moved { stage.layer_begin(v, transform) }
             let separate = pose.plate.is_some() && pose.drawing.is_some()
+            let origin: Option<Origin> = if pose.plate is .Some(k) { rig.project.origin(k) } else { .None }
+            let pan = origin.is_some() && !separate && m.zoom==1.0 && m.angle==0.0
+            if moved && !pan { stage.layer_begin(v, transform) }
             if pose.plate is .Some(index) && rig.plates is .Some(video) {
                 let t = bloodshot.frame_to_ns(index, bloodshot.Fps(30u32))
-                stage.video(video, t, ui.Rect.new(0.0, 0.0, sample.vw_pt, sample.vh_pt), 1.0)
+                let clip = ui.Rect.new(0.0, 0.0, sample.vw_pt, sample.vh_pt)
+                if rig.project.panorama is .Some(s) {
+                    let o = origin ?? Origin { x:0, y:0 }
+                    let x = if pan { m.x.to_f32() } else { 0.0 }
+                    let y = if pan { m.y.to_f32() } else { 0.0 }
+                    let rect = ui.Rect.new(x-o.x.to_f32()-rig.ox, y-o.y.to_f32()-rig.oy, s.width.to_f32(), s.height.to_f32())
+                    stage.video_clipped(video, t, rect, clip, 1.0, false)
+                } else if rig.windows.len()>1 {
+                    let rect = ui.Rect.new(-rig.ox,-rig.oy,rig.full_w,rig.full_h)
+                    stage.video_clipped(video,t,rect,clip,1.0,false)
+                } else { stage.video(video,t,clip,1.0) }
             }
             // Bloodshot composites images after panels within a layer. Seal
             // the image before opening a distinct foreground pre-composition.
@@ -192,11 +218,11 @@ impl bloodshot.Painter for Rig {
             if pose.drawing is .Some(d) {
                 for j in 0..d.shapes.len() {
                     let s = d.shapes[j]
-                    let r = ui.Rect.new(s.x.to_f32(), s.y.to_f32(), s.width.to_f32(), s.height.to_f32())
-                    shape(mut v, "shape$j", r, s.kind, ui.Color.from_rgb(s.rgb, 1.0))
+                    let r = ui.Rect.new(s.x.to_f32()-rig.ox, s.y.to_f32()-rig.oy, s.width.to_f32(), s.height.to_f32())
+                    shape(mut v, mut stage, "shape$j", r, s.kind, ui.Color.from_rgb(s.rgb, 1.0))
                 }
             }
-            if moved || separate { stage.layer_end(v) }
+            if (moved && !pan) || separate { stage.layer_end(v) }
             if rig.show_overlays { overlays(rig, frame, mut stage, mut v) }
         }
     }
@@ -223,20 +249,84 @@ pub fn scene(move project: Project, plate: Option<bloodshot.VideoPlate>) -> bloo
     }
     let duration = bloodshot.frame_to_ns(project.poses.len(), spec.fps)
     seq.seek(duration)
+    let w = spec.width_px.to_u64()
+    let h = spec.height_px.to_u64()
     bloodshot.Scene<Rig> {
         title: "Reconstruction", spec, duration_ns: duration, tl: seq.compile_timeline()?,
-        rig: Rig { project: move project, plates: plate }, cuts: move marks, audio: []
+        rig: Rig { project: move project, plates: plate, windows:views(w,h), full_w:w.to_f32(), full_h:h.to_f32() }, cuts: move marks, audio: []
     }
 }
 
-pub fn render_pose(mut reader: bloodshot.SceneReader, film: bloodshot.Scene<Rig>, frame: u64,
+/// WebGPU's 128 MiB storage binding holds 8,388,608 RGBA32F pixels.
+/// Render a grid of equal, even viewports and discard only outer padding.
+@derive(Copy)
+pub struct GridView {
+    pub width: u64
+    pub height: u64
+    pub x: u64
+    pub y: u64
+}
+
+pub fn views(width_px: u64, height_px: u64) -> Vec<GridView> {
+    let w = padded_size(width_px)
+    let h = padded_size(height_px)
+    if w<=4096 && h<=4096 && w*h<=8388608 {
+        return [GridView { width:w, height:h, x:0,y:0 }]
+    }
+    let max_w = if w>=h { 4096u64 } else { 2048u64 }
+    let max_h = if w>=h { 2048u64 } else { 4096u64 }
+    let cols = (w+max_w-1)/max_w
+    let rows = (h+max_h-1)/max_h
+    let width = (w+cols*2-1)/(cols*2)*2
+    let height = (h+rows*2-1)/(rows*2)*2
+    let layout: Vec<GridView> = []
+    for y in 0..rows {
+        for x in 0..cols {
+            layout.push(GridView { width,height,x:x*width,y:y*height })
+        }
+    }
+    move layout
+}
+
+pub fn GridView.blit(v: GridView, tile: [u8], w: u64, h: u64, mut out: Vec<u8>) {
+    let row = std.num.min(w-v.x,v.width)*4
+    for y in 0..std.num.min(h-v.y,v.height) {
+        out.items.copy_from_slice(((v.y+y)*w+v.x)*4,tile,y*v.width*4,row)
+    }
+}
+
+pub fn viewport(film: bloodshot.Scene<Rig>) -> bloodshot.CanvasSpec fails { bloodshot.Error } {
+    let first = film.rig.windows[0]
+    let spec = canvas(first.width,first.height)?
+    spec.fps=film.spec.fps
+    spec
+}
+
+pub fn render_pose(mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>, frame: u64,
     mut buffer: std.bytes.Bytes, mut pixels: Vec<u8>) needs { bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
     let blur = bloodshot.BlurConfig { mode: .Fixed { samples: film.spec.shutter_samples }, kernel: .Box, dither: false }
-    let dst = buffer.slice_mut(0, buffer.len())
-    reader.read_bgra(film, frame, blur, mut dst)?
-    let width = film.rig.project.clock.width
-    let stride = film.spec.width_px.to_u64() * 4
-    for y in 0..film.rig.project.clock.height {
-        pixels.items.copy_from_slice(y * width * 4, dst, y * stride, width * 4)
+    let w = film.rig.project.clock.width
+    let h = film.rig.project.clock.height
+    for k in 0..film.rig.windows.len() {
+        let tile = film.rig.windows[k]
+        film.rig.ox=tile.x.to_f32()
+        film.rig.oy=tile.y.to_f32()
+        let dst=buffer.slice_mut(0,buffer.len())
+        reader.read_bgra(film,frame,blur,mut dst)?
+        tile.blit(dst,w,h,mut pixels)
     }
+    film.rig.ox=0.0
+    film.rig.oy=0.0
+}
+
+test "the Vulkan grid covers a tall frame including its short final edge" {
+    let tiles = views(336,4194)
+    assert tiles.len()==2 && tiles[1].height==2098 && tiles[1].y==2098
+    assert views(3840,2160).len()==1
+    assert views(4096,2160).len()==2
+    for v in views(7680,4320) { assert v.width<=4096 && v.height<=4096 && v.width*v.height<=8388608 }
+    let tile = GridView { width:2,height:2,x:2,y:1 }
+    let out = Vec.filled(3*2*4,0u8)
+    tile.blit(b"one_two_tri_four",3,2,mut out)
+    assert out[20]==111 && out[23]==95 && out[19]==0
 }

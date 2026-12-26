@@ -1,0 +1,68 @@
+namespace rea
+
+/// Project preview returns opaque BGRA. Keep straight RGB, including colors
+/// under fully transparent pixels, in the native edit. Save opacity only on
+/// frames that actually use it. Black is clear and white is opaque.
+pub fn save_opacity(dir: str, i: u64, w: u64, h: u64, mut pixels: Vec<u8>)
+    -> bool needs { std.sys.Fs } fails { bloodshot.Error } {
+    let clear = for k in 0..(w*h) { if pixels[4*k+3]!=255 { break true } } else { false }
+    if !clear { return false }
+    let rgb = Vec.with_capacity<u8>(w*h*3)
+    for k in 0..(w*h) {
+        let a = pixels[k*4+3]
+        rgb.push(a)
+        rgb.push(a)
+        rgb.push(a)
+        pixels[k*4+3]=255
+    }
+    let bytes = bloodshot.measure.encode_png_rgb(w.to_u32(),h.to_u32(),rgb.view_of())
+    write_new("$dir/frames/$i-opacity.png",bytes)?
+    true
+}
+
+pub fn load_opacity(dir: str, i: u64, w: u64, h: u64, mut pixels: Vec<u8>)
+    needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let image = bloodshot.decode_image_rgba(local_file("$dir/frames/$i-opacity.png")?)?
+    if image.width.to_u64()!=w || image.height.to_u64()!=h || image.rgba.len()!=pixels.len() {
+        fail bloodshot.err(.Verify,"opacity image changed size at frame $i")
+    }
+    for k in 0..(w*h) {
+        let a = image.rgba[k*4]
+        if a!=image.rgba[k*4+1] || a!=image.rgba[k*4+2] || image.rgba[k*4+3]!=255 {
+            fail bloodshot.err(.Verify,"expected an opaque grayscale image for opacity at frame $i")
+        }
+        pixels[k*4+3]=a
+    }
+}
+
+pub fn opacity_flags(proof: TimelineProof) -> Vec<bool> fails { bloodshot.Error } {
+    if proof.matte_frames.is_empty() { return [] }
+    let flags = Vec.filled(proof.frames,false)
+    for i in proof.matte_frames {
+        if i>=proof.frames || flags[i] { fail bloodshot.err(.Verify,"invalid opacity frame index") }
+        flags[i]=true
+    }
+    move flags
+}
+
+/// The outer fringe is padding on an even-sized project, never a stretched
+/// source pixel. Only the original rectangle participates in display proofs.
+pub fn correction_png(pixels: [u8], w: u64, h: u64) -> Vec<u8> {
+    let pw = padded_size(w)
+    let ph = padded_size(h)
+    if w==pw && h==ph { return png(pixels,w,h) }
+    let padded = Vec.filled(pw*ph*4,0u8)
+    for y in 0..h { padded.items.copy_from_slice(y*pw*4,pixels,y*w*4,w*4) }
+    png(padded,pw,ph)
+}
+
+test "only the final outer fringe is cropped from the native frame" {
+    let v = views(17,3)
+    assert v.len()==1 && v[0].width==18 && v[0].height==16
+    let out = Vec.filled(17*3*4,0u8)
+    let raw = Vec.filled(18*16*4,0u8)
+    raw[(18*2+16)*4]=31
+    raw[(18*2+17)*4]=255
+    v[0].blit(raw,17,3,mut out)
+    assert out[(17*2+16)*4]==31 && out[(17*2+15)*4]==0
+}

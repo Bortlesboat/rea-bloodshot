@@ -134,6 +134,11 @@ pub fn verify_files(source: str, candidate: str, native: Option<bool>) -> Verdic
     let images = fingerprints(path)?
     let meta = std.sys.Fs.stat(source) catch { e => fail bloodshot.err(.Io, "cannot inspect reference") }
     let is_project = meta.kind is .Dir
+    if is_project && editor_folder(source) {
+        if native ?? false { fail bloodshot.err(.Verify,"a native editor timeline has display evidence only") }
+        let (c,record,_) = editor_reference(source)?
+        return compare(c,record,clock,images)?
+    }
     if is_project {
         let p = load_project(source)?
         let b = load_breakdown(source)?

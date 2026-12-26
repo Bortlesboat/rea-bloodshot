@@ -56,6 +56,25 @@ pair() {
     "$rea" verify "$first" "$second" >verify.json
     assert verify.json '.exact and .matched_frames==.frame_count and .timing_errors==0 and .duration_matches and .aspect_matches and .color_matches'
 }
+# Independently check the editor folder even for odd, transparent, variable-rate
+# and high-depth inputs. The display movie must not depend on the analysis data.
+standalone() {
+    local id=$1 input=$2 n=$3 editor="$1-editor" out="$1-export.mov"
+    "$rea" timeline "$id" -o "$editor" >>log 2>&1
+    assert "$editor/proof.json" ".matched_frames==$n and .frames==$n"
+    jq -r '.sha256[]' "$editor/proof.json" >gpu.sum
+    cmp reference.sum gpu.sum
+    "$rea" render "$editor" -o "$out" >native.json 2>>log
+    assert native.json ".exact and .matched_frames==$n and .timing_errors==0 and .duration_matches"
+    "$rea" verify "$input" "$out" --bgra >display.json
+    cmp display.json native.json
+    "$rea" verify "$editor" "$out" >replay.json
+    cmp display.json replay.json
+    digest "$out" >gpu.sum
+    cmp reference.sum gpu.sum
+    probe "$out" >gpu.timing
+    jq -se -f "$root/tests/timing.jq" reference.timing gpu.timing >/dev/null
+}
 check() {
     local id=$1 input=$2
     shift 2
@@ -97,6 +116,8 @@ check() {
         cmp planes.input planes.output
     fi
     test "$(stat -c %a "$id")" = 700
+    # Transit exercises the same proof after the original and master are moved.
+    if ((film)) && [[ $id != transit ]]; then standalone "$id" "$input" "$n"; fi
     projects+=("$id")
     printf 'PASS  %-14s %5d frames  %s\n' "$id" "$n" "$(jq -r '"\(.shots) shot(s), \(.traced) traced, \(.plates) key pictures, \(.detail_bytes) correction bytes"' "$id/summary.json")"
 }
@@ -129,9 +150,23 @@ if ((film)); then
         jq -r '.frame_hashes.sha256[]' gpu.json >gpu.sum
         cmp reference.sum gpu.sum
     done
-    "$rea" timeline motion -o native-motion >summary.json 2>>log
-    assert native-motion/proof.json '.matched_frames==24 and .corrected_pixels==0 and .matched_before_detail==24'
-    echo 'PASS  native stage, shot-specific camera override and Vulkan timeline clips and generators'
+    assert motion-editor/proof.json '.matched_frames==24 and .corrected_pixels==0 and .matched_before_detail==24'
+    sed -i s/ffc533/52ea89/g motion-editor/layers.json
+    "$rea" render motion-editor --edit -o native-color.mov >colors.json 2>>log
+    assert colors.json '.matched_frames==0 and .timing_errors==0 and .candidate_frames==24'
+    ff -i native-color.mov -vf 'crop=1:1:20:20' -frames:v 1 -pix_fmt rgb24 -f rawvideo native.rgb
+    test "$(od -An -tx1 native.rgb | tr -d ' \n')" = 52ea89
+    "$rea" render motion-editor -o unchanged.mov >>log 2>&1
+    cmp unchanged.mov motion/master.mov
+    cp -R motion-editor damage
+    sed -i s/ffc533/52ea89/g damage/finished.json
+    reject 1 render damage -o unverified.mov
+    test ! -e unverified.mov
+    cp motion-editor/finished.json damage/finished.json
+    jq '.duration+=1' motion-editor/clock.json >damage/clock.json
+    reject 1 render damage -o unverified.mov
+    test ! -e unverified.mov
+    echo 'PASS  native GPU recolor, original, corrupt proof rejection and atomic output'
     "$root/rea" film motion -o compiled.mov >>log 2>&1
     pair "moving block.mov" compiled.mov
     cp -R motion recolor
@@ -200,6 +235,10 @@ ff -f lavfi -i "$pattern" -vf "settb=1/1000,setpts='40*N+if(gte(N,8),400,0)'" -e
     -fps_mode passthrough -video_track_timescale 1000 -c:v libx264 -threads 1 -bf 3 -x264-params b-adapt=0 vfr.mp4
 check vfr vfr.mp4 --native
 assert vfr/summary.json '.duration_ns==880000000'
+if ((film)); then
+    reject 1 verify vfr-editor vfr-export.mov --native
+    echo 'PASS  native timeline preserves every variable exposure on display export'
+fi
 ff -i vfr/master.mov -c copy -output_ts_offset 5 offset.mov
 check offset offset.mov
 ff -f lavfi -i "$pattern" -vf setsar=2 -pix_fmt yuv420p10le -c:v libx264 -threads 1 \
@@ -229,6 +268,17 @@ echo 'PASS  native verifier detects one 16-bit level invisible at BGRA8'
 ff -f lavfi -i "nullsrc=s=65x33:r=30000/1001,format=gbrap,geq=r='mod(X*4+N,256)':g='mod(Y*8+N*10,256)':b=95:a='mod(X*4,256)'" \
     -frames:v 7 -c:v png -pix_fmt rgba -threads 1 alpha.mov
 check alpha alpha.mov
+if ((film)); then
+    assert alpha-editor/proof.json '.matte_frames==[0,1,2,3,4,5,6]'
+    cmp alpha/master.mov alpha-export.mov
+    "$rea" frame alpha-editor 0 -o transparent.png >>log 2>&1
+    test "$(digest transparent.png)" = "$(head -n1 reference.sum)"
+    cp -R alpha-editor missing-alpha
+    rm missing-alpha/frames/1-opacity.png
+    reject 1 render missing-alpha -o missing.mov
+    test ! -e missing.mov
+    echo 'PASS  transparency, hidden colors and a missing opacity image'
+fi
 cp -R alpha edit
 jq '.overlays=[{start:1,end:2,x:40,y:10,width:4,height:4,kind:"rect",rgb:16711680}]' alpha/scene.json >edit/scene.json
 reject 1 render edit -o refused.mov
@@ -293,6 +343,38 @@ cmp <(printf '%s\n' 0 1 2 4 5 6) titled.indices
 test "$(digest caption.png)" = "$(sed -n '6p' captions.sum)"
 echo 'PASS  typeset captions stay within half-open presentation intervals'
 
+# Reveal both sides of a textured still. No source movie or transparent
+# correction track may be needed for the portable version of these moves.
+ff -f lavfi -i 'mandelbrot=size=384x240:rate=12' -frames:v 1 -threads:v 1 anchor.png
+pan_clip() {
+    ff -loop 1 -framerate 12 -i anchor.png -vf "crop=320:180:$2" \
+        -frames:v 18 -pix_fmt rgb24 -c:v png -threads:v 1 "$1.mov"
+}
+pan_clip right 'x=12+2*n:y=8+n'
+pan_clip left 'x=52-2*n:y=32-n'
+for dir in right left; do
+    check "$dir" "$dir.mov"
+    assert "$dir/summary.json" '.plates==1 and .exact_before_detail==18 and .detail_bytes==0'
+    assert "$dir/scene.json" '.panorama.width>=354 and .panorama.height>=197'
+    if ((film)); then
+        assert "$dir-editor/proof.json" '.matched_before_detail==18 and .matched_frames==18 and .corrected_pixels==0'
+        assert "$dir-editor/layers.json" '(.media|length)==1 and (.clips|length)==1 and (.clips[0].transform.tx|length)==2'
+        test ! -e "$dir-editor/detail.mov"
+        cmp "$dir-editor/layers.json" "$dir-editor/finished.json"
+    fi
+done
+assert right/scene.json '.panorama.origins[0]=={x:0,y:0} and .poses[17].motion.x == -34'
+assert left/scene.json '.panorama.origins[0]=={x:34,y:17} and .poses[17].motion.y == 17'
+# A one-pixel conflict must rule out the panorama for this plate only.
+pan_clip blink 'x=12+2*n:y=8+n,drawbox=x=45:y=75:w=1:h=1:color=red:t=fill:enable=eq(n\,11)'
+check conflict blink.mov
+assert conflict/scene.json '.panorama==null and .poses[17].motion.inliers>=10'
+check mixed blink.mov --cuts 0,9
+assert mixed/scene.json '.panorama.origins==[{x:0,y:0},null]'
+if ((film)); then
+    assert mixed-editor/proof.json '.matched_frames==18 and .corrected_pixels>0'
+fi
+
 # A moved project works offline, without the reference or master. No original
 # filename, remux, playback cache, or externally compiled program is needed.
 cp -R ntsc 'project moved'
@@ -336,6 +418,13 @@ if ((film)); then
     mv native-transit 'timeline moved'
     "$root/rea" project still 'timeline moved/finished.json' --engine vulkan --at f23 -o native-still.png >gpu.json 2>>log
     test "$(digest native-still.png)" = "$(sed -n '24p' reference.sum)"
+    "$rea" frame 'timeline moved' 23 -o export-still.png >>log 2>&1
+    test "$(digest export-still.png)" = "$(sed -n '24p' reference.sum)"
+    "$rea" render 'timeline moved' -o standalone.mov >>log 2>&1
+    cmp standalone.mov aside.mov
+    "$rea" verify 'timeline moved' standalone.mov >standalone.json
+    assert standalone.json '.exact and .matched_frames==96 and .timing_errors==0'
+    echo 'PASS  independent Vulkan to lossless movie with the original master removed'
     mv sample-hidden sample.rgb.mov
     mv aside.mov transit/master.mov
     echo 'PASS  96 authored and native pictures, overlay motion, independent layer timeline and compiled reconstruction'
@@ -362,10 +451,26 @@ if [[ "${REA_TEST_CODECS:-0}" = 1 ]]; then
     variety transport.ts "$bars" -c:v mpeg2video
     variety fractal.mkv "mandelbrot=size=320x180:rate=24" -pix_fmt yuv444p -c:v ffv1 -level 3
     variety rgba.mov "testsrc=s=96x48:r=10,format=rgba,geq=r='X+Y':g=22:b=10:a='2*X+16*N'" -pix_fmt rgba -c:v png
+    if ((film)); then assert rgba-editor/proof.json '(.matte_frames|length)==5'; fi
+fi
+
+# Optional full-resolution proof, including both tile orientations and a
+# take long enough to cross the two-second camera anchor boundaries twice.
+if [[ "${REA_TEST_LARGE:-0}" = 1 ]]; then
+    for row in 'hd 1920x1080 4' 'uhd 3840x2160 4' 'wide 3974x450 4' 'tall 336x4194 4' 'extended 320x180 301'; do
+        read -r id size count <<<"$row"
+        ff -f lavfi -i "testsrc2=size=$size:rate=60000/1001" -frames:v "$count" \
+            -c:v libx264 -threads 2 -pix_fmt yuv420p -color_primaries bt709 -colorspace bt709 -color_trc bt709 "$id.mp4"
+        check "$id" "$id.mp4"
+    done
+    # The rectangle straddles both horizontal and vertical view boundaries.
+    ff -f lavfi -i 'color=color=0x142336:size=7680x4320:rate=24,format=rgb24,drawbox=x=3730:y=1390:w=270:h=180:color=0xffc533:t=fill' \
+        -frames:v 1 -threads 1 -pix_fmt rgb24 -c:v png grid.mov
+    check grid grid.mov
+    assert grid/summary.json '.exact_before_detail==1 and .detail_bytes==0'
     if ((film)); then
-        reject 1 timeline rgba -o transparent-project
-        grep -Fq 'require opaque input' rejected.err
-        test ! -e transparent-project
+        assert grid-editor/proof.json '.corrected_pixels==0 and .pixels_per_frame==33177600'
+        cmp grid-export.mov grid/master.mov
     fi
 fi
 

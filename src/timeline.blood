@@ -25,9 +25,12 @@ pub struct TimelineProof {
     pub matched_before_detail: u64 = 0
     pub pixels_per_frame: u64
     pub corrected_pixels: u64 = 0
+    pub correction_scale: u64 = 1
+    pub matte_frames: Vec<u64> = []
     pub corrected: Vec<u64> = []
     pub rate: str
     pub source_sha256: str
+    pub clock_sha256: str
     pub sha256: Vec<str> = []
     pub engine: str = "vulkan"
     pub format: str = "bgra8"
@@ -47,32 +50,178 @@ priv fn gpu_project(driver: str, move args: Vec<str>) -> str needs { std.sys.Pro
     json
 }
 
-priv struct NativePass { driver: str, dir: str, tmp: str }
+priv struct NativePass {
+    driver: str
+    dir: str
+    tmp: str
+    width: u64
+    height: u64
+    revision: str = ""
+    mattes: Vec<bool> = []
+}
 
-priv fn composite_hashes(pass: NativePass, name: str, n: u64)
-    -> Vec<str> needs { std.sys.Process } fails { bloodshot.Error } {
+priv fn NativePass.direct(p: NativePass) -> bool {
+    let v = views(p.width,p.height)[0]
+    p.mattes.is_empty() && p.width==v.width && p.height==v.height
+}
+
+// Bloodshot limits each hash receipt to 100,000 frames. Keep the sequence
+// continuous across receipts, including the short final interval.
+priv fn gpu_hashes(pass: NativePass, file: str, n: u64)
+    -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    let hashes = Vec.with_capacity<str>(n)
+    while hashes.len()<n {
+        let first = hashes.len()
+        let stop = std.num.min(n,first+100000)
+        let part = gpu_interval(pass,file,first,stop)?
+        for hash in move part { hashes.push(move hash) }
+    }
+    move hashes
+}
+
+priv fn gpu_interval(pass: NativePass, file: str, first: u64, stop: u64)
+    -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    defer { std.sys.Fs.remove("${pass.tmp}/gpu.mp4") ?? () }
     // The temporary movie is discarded. These hashes are taken by Bloodshot
     // from the GPU readback before the lossy preview encoder sees the frames.
-    let json = gpu_project(pass.driver, ["project", "render", "${pass.dir}/$name.json", "--engine", "vulkan",
-        "--frame-hashes", "--codec", "h264", "-o", "${pass.tmp}/$name.mp4"])?
+    let json = gpu_project(pass.driver, ["project", "render", file.clone(), "--engine", "vulkan",
+        "--from","f$first","--to","f$stop","--frame-hashes", "--codec", "h264", "-o", "${pass.tmp}/gpu.mp4"])?
     let result = std.json.decode<GpuResult>(json) catch { e => fail bloodshot.err(.Verify, "invalid project proof: ${e.format()}") }
     let proof = result.frame_hashes
-    if !result.ok || result.engine!="vulkan" || result.frames!=n || proof.start!=0 || proof.sha256.len()!=n ||
+    let n = stop-first
+    if !result.ok || result.engine!="vulkan" || result.frames!=n || proof.start!=first || proof.sha256.len()!=n ||
         proof.format!="bgra8" || proof.alpha!="opaque" {
         fail bloodshot.err(.Verify, "expected $n opaque BGRA8 frames on Vulkan")
     }
     proof.sha256.clone()
 }
 
-priv fn read_composite(driver: str, dir: str, path: str, i: u64, clock: Clock, expected: str)
-    -> Vec<u8> needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
-    let _ = gpu_project(driver, ["project", "still", "$dir/layers.json", "--engine", "vulkan",
-        "--at", "f$i", "-o", path.clone()])?
-    let image = bloodshot.decode_image_rgba(path)?
+@derive(std.Json)
+priv struct Reply {
+    ok: bool
+    at: u64 = 0
+    format: str = ""
+    revision: str = ""
+}
+
+priv struct ViewJob {
+    view: GridView
+    path: str
+    hashes: Vec<str> = []
+}
+
+priv struct ViewSession {
+    windows: Vec<ViewJob>
+    pipes: Vec<std.sys.IoChild>
+}
+
+priv fn ViewSession.abort(move session: ViewSession) needs { std.sys.Process } {
+    for child in move session.pipes { child.abort() }
+}
+
+priv fn end_preview(move session: ViewSession) needs { std.sys.Process } fails { bloodshot.Error } {
+    let clean = true
+    for child in move session.pipes {
+        let result = try child.close()
+        if result is .Ok(out) {
+            if !(out.status is .Code { code:0u8 }) { clean=false }
+        } else { clean=false }
+    }
+    if !clean { fail bloodshot.err(.Verify,"project preview did not finish") }
+}
+
+priv fn open_windows(pass: NativePass, name: str, prove: u64)
+    -> ViewSession needs { std.sys.Process, std.sys.Fs } fails { bloodshot.Error } {
+    let file = "${pass.dir}/$name.json"
+    let layout = views(pass.width,pass.height)
+    let jobs: Vec<ViewJob> = []
+    if layout.len()==1 {
+        let checks = if prove==0 { [] } else { gpu_hashes(pass,file,prove)? }
+        jobs.push(ViewJob { view:layout[0],path:file,hashes:move checks })
+    } else {
+        let raw = bloodshot.read_text_file(local_file(file)?)?
+        let doc = std.json.decode<std.json.Value>(raw) catch { e => fail bloodshot.err(.Verify,"invalid project JSON") }
+        for k in 0..layout.len() {
+            let path = "${pass.tmp}/$name-$k.json"
+            let contents = view_document(doc,pass.dir,padded_size(pass.width),padded_size(pass.height),layout[k])?
+            bloodshot.write_text_file(path,contents)?
+            let checks = if prove==0 { [] } else { gpu_hashes(pass,path,prove)? }
+            jobs.push(ViewJob { view:layout[k],path:move path,hashes:move checks })
+        }
+    }
+    let session = ViewSession { windows:move jobs, pipes:[] }
+    for k in 0..session.windows.len() {
+        let cmd = std.sys.command(pass.driver)
+        cmd.args = ["project","preview",session.windows[k].path.clone(),"--engine","vulkan"]
+        let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {
+            e => { session.abort(); fail bloodshot.err(.Io,"cannot start native project preview") }
+        }
+        session.pipes.push(move child)
+    }
+    move session
+}
+
+priv fn read_composite(mut session: ViewSession, pass: NativePass, i: u64, expected: str)
+    -> Vec<u8> needs { std.sys.Fs,bloodshot.Host } fails { bloodshot.Error } {
+    let size = pass.width*pass.height*4
+    if pass.direct() { return read_window(mut session.pipes[0],pass,i,size,expected,pass.revision)? }
+    let pixels = Vec.filled(size,0u8)
+    for k in 0..session.windows.len() {
+        let v = session.windows[k].view
+        let hash = session.windows[k].hashes.get_cloned(i) ?? ""
+        let revision = if session.windows.len()==1 { pass.revision } else { "" }
+        let tile = read_window(mut session.pipes[k],pass,i,v.width*v.height*4,hash,revision)?
+        v.blit(tile,pass.width,pass.height,mut pixels)
+    }
+    if !pass.mattes.is_empty() && pass.mattes[i] { load_opacity(pass.dir,i,pass.width,pass.height,mut pixels)? }
+    if !expected.is_empty() && digest(pixels)!=expected { fail bloodshot.err(.Verify,"assembled frame $i differs from proof") }
+    move pixels
+}
+
+// The single-canvas fast path needs only render hashes. On larger canvases
+// check each tile against its own GPU readback before hashing the joined frame.
+priv fn composite_hashes(pass: NativePass, name: str, n: u64)
+    -> Vec<str> needs { std.sys.Fs, std.sys.Process,bloodshot.Host } fails { bloodshot.Error } {
+    if pass.direct() { return gpu_hashes(pass,"${pass.dir}/$name.json",n)? }
+    let session = open_windows(pass,name,n)?
+    let hashes: Vec<str> = []
+    try {
+        for i in 0..n { hashes.push(digest(read_composite(mut session,pass,i,"")?)) }
+    } catch { e => { session.abort(); fail e } }
+    end_preview(move session)?
+    move hashes
+}
+
+priv fn read_window(mut pipe: std.sys.IoChild, pass: NativePass, i: u64, size: u64, expected: str, revision: str)
+    -> Vec<u8> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let path = "${pass.tmp}/frame.bgra"
+    let request = "{\"at\":$i,\"out\":${std.json.encode(path)}}\n"
+    let response = std.bytes.Bytes.with_capacity(2048)
+    try {
+        pipe.write_all(request)?
+        while response.len()==0 || response.view_of()[response.len()-1]!=10 {
+            if response.len()>65536 || pipe.read_stdout_some(mut response)?==0 {
+                fail bloodshot.err(.Verify,"incomplete native preview response at frame $i")
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => fail bloodshot.err(.Io, "native preview interrupted at frame $i")
+        bloodshot.Error { kind, detail } => fail bloodshot.err(kind,detail)
+    }
+    let reply = std.json.decode_bytes<Reply>(response.view_of()) catch {
+        e => fail bloodshot.err(.Verify,"invalid native preview response at frame $i")
+    }
+    if !reply.ok || reply.at!=i || reply.format!="bgra" {
+        let reason=std.text.from_utf8(std.bytes.Bytes.into_vec(move response)) ?? ""
+        fail bloodshot.err(.Verify,"preview failed at frame $i: $reason")
+    }
+    if !revision.is_empty() && reply.revision!=revision {
+        fail bloodshot.err(.Verify,"project revision changed while rendering")
+    }
+    let pixels = std.sys.Fs.read(path) catch { e => fail bloodshot.err(.Io,"cannot read preview at frame $i") }
     std.sys.Fs.remove(path) catch { e => fail bloodshot.err(.Io, "cannot release the temporary picture") }
-    let pixels = rgba(image.rgba)
-    if image.width.to_u64()!=clock.width || image.height.to_u64()!=clock.height || digest(pixels)!=expected {
-        fail bloodshot.err(.Verify, "native still and render disagree at frame $i")
+    if pixels.len()!=size || (!expected.is_empty() && digest(pixels)!=expected) {
+        fail bloodshot.err(.Verify, "native preview and render disagree at frame $i")
     }
     move pixels
 }
@@ -84,7 +233,7 @@ priv fn correction_mask(mut restored: Vec<u8>, base: [u8]) -> u64 fails { bloods
     let count = 0u64
     for i in 0..(base.len()/4) {
         let at = i*4
-        if restored[at+3]!=255 { fail bloodshot.err(.Verify, "native timelines require opaque input. Use render to preserve alpha") }
+        if restored[at+3]!=255 { fail bloodshot.err(.Verify,"opacity must be separated before measuring color") }
         if restored.view_of().load_u32_le(at)==base.load_u32_le(at) {
             for k in 0..4u64 { restored[at+k]=0 }
         } else { count+=1 }
@@ -92,44 +241,49 @@ priv fn correction_mask(mut restored: Vec<u8>, base: [u8]) -> u64 fails { bloods
     count
 }
 
-priv fn correction_reel(pass: NativePass, source: str, film: bloodshot.Scene<Rig>,
+priv fn correction_reel(pass: NativePass, source: str, mut film: bloodshot.Scene<Rig>,
     b: Breakdown, native: Vec<str>, mut proof: TimelineProof)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, ui.WindowHost, bloodshot.Host } fails { bloodshot.Error } {
-    let reader = bloodshot.SceneReader.open(film,film.spec)?
+    let spec = viewport(film)?
+    let reader = bloodshot.SceneReader.open(film,spec)?
     defer reader.close()
-    let work = std.bytes.Bytes.zeroed(film.spec.frame_bytes())
-    let pixels = Vec.filled(work.len(),0u8)
-    let blank = png(pixels,b.width,b.height)
+    let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let pixels = Vec.filled(b.width*b.height*4,0u8)
+    let blank = correction_png(pixels,b.width,b.height)
+    let pipe = open_windows(pass,"layers",0)?
     try {
         let file = std.sys.Fs.open("${pass.dir}/detail.mov",.CreateNew)?
         defer std.sys.Fs.close_quiet(move file)
-        let movie = Movie.new(b.width,b.height,30)?
+        let movie = Movie.new(padded_size(b.width),padded_size(b.height),30)?
         std.sys.Fs.write_all(file,movie.start())?
         for i in 0..b.frames.len() {
             if i%24==0 { std.sys.Stdio.eprintln("Native layers ${i+1}/${b.frames.len()}") }
             let f = b.frames[i]
-            render_pose(mut reader,film,i,mut work,mut pixels)?
+            render_pose(mut reader,mut film,i,mut work,mut pixels)?
             // Reuse the painter's raster only when the native timeline proves
             // it drew exactly the same bytes. Otherwise ask for a native still.
             let base = if native[i]==f.source_sha256 { [] }
                 else if native[i]==f.base_sha256 { pixels.clone() }
-                else { read_composite(pass.driver,pass.dir,"${pass.tmp}/still.png",i,film.rig.project.clock,native[i])? }
+                else { read_composite(mut pipe,pass,i,native[i])? }
             finish_pixels(source,i,f,.Exact,mut pixels)?
+            let matte = save_opacity(pass.dir,i,b.width,b.height,mut pixels)?
+            if matte { proof.matte_frames.push(i) }
             let changed = if base.is_empty() { 0u64 } else { correction_mask(mut pixels,base)? }
-            if changed==0 { proof.matched_before_detail+=1 }
+            if changed==0 && !matte { proof.matched_before_detail+=1 }
             proof.corrected_pixels+=changed
             proof.corrected.push(changed)
-            let encoded = if changed==0 { [] } else { png(pixels,b.width,b.height) }
+            let encoded = if changed==0 { [] } else { correction_png(pixels,b.width,b.height) }
             let packet = if changed==0 { blank.view_of() } else { encoded.view_of() }
             std.sys.Fs.write_all(file,movie.packet(packet.len(),1)?)?
             std.sys.Fs.write_all(file,packet)?
         }
         std.sys.Fs.write_all(file,movie.finish()?)?
     } catch {
-        MovieError { detail } => fail bloodshot.err(.Encode, detail)
-        std.sys.IoError { .. } => fail bloodshot.err(.Io,"could not write the transparent correction track")
-        bloodshot.Error { kind, detail } => fail bloodshot.err(kind,detail)
+        MovieError { detail } => { pipe.abort(); fail bloodshot.err(.Encode, detail) }
+        std.sys.IoError { .. } => { pipe.abort(); fail bloodshot.err(.Io,"could not write the transparent correction track") }
+        bloodshot.Error { kind, detail } => { pipe.abort(); fail bloodshot.err(kind,detail) }
     }
+    end_preview(move pipe)?
 }
 
 /// Produce an independent, silent native editor package. It has no reference
@@ -142,14 +296,12 @@ pub fn timeline(source: str, output: str) -> TimelineProof
     check_pair(p,b)?
     let n = p.poses.len()
     if !p.overlays.is_empty() { fail bloodshot.err(.Verify,"use the original scene for a verified timeline") }
-    if b.width<16 || b.height<16 || b.width%2!=0 || b.height%2!=0 || n>100000 {
-        fail bloodshot.err(.Timeline,"native Vulkan proof needs even dimensions of at least 16 and up to 100000 frames. Use render for this source")
-    }
     let dir = prepare(output)?
     errdefer { std.sys.Fs.remove_tree(dir) ?? () }
     let tmp = scratch(dir)?
     defer { std.sys.Fs.remove_tree(tmp) ?? () }
-    portable_edits(dir,p,b)?
+    let edit = portable_edits(dir,p,b)?
+    let clock = p.clock.clone()
     write_new("$dir/clock.json",std.json.encode(p.clock))?
     if !p.plates.is_empty() {
         let keys = open_plates(source,p)?
@@ -158,24 +310,47 @@ pub fn timeline(source: str, output: str) -> TimelineProof
         for i in 0..p.plates.len() {
             let view = raw.slice_mut(0,raw.len())
             read_frame(mut keys,i,mut view)?
-            still(dir,i,"plate",b.width,b.height,view)?
+            let w = keys.info.width.to_u64()
+            let h = keys.info.height.to_u64()
+            if (w==padded_size(b.width) && h==padded_size(b.height)) || p.origin(i).is_some() {
+                still(dir,i,"plate",w,h,view)?
+            } else {
+                let crop = Vec.filled(b.width*b.height*4,0u8)
+                for y in 0..b.height { crop.items.copy_from_slice(y*b.width*4,view,y*w*4,b.width*4) }
+                still(dir,i,"plate",b.width,b.height,crop.view_of())?
+            }
         }
     }
-    let result = TimelineProof { frames:n, pixels_per_frame:b.width*b.height, source_sha256:b.source_sha256.clone(), rate:edit_rate(p.clock) }
+    let result = TimelineProof { frames:n, pixels_per_frame:b.width*b.height, source_sha256:b.source_sha256.clone(),
+        clock_sha256:time_digest(p.clock), rate:edit_rate(p.clock) }
     std.sys.Stdio.eprintln("Measuring native project layers")
-    let pass = NativePass { driver, dir:dir.clone(), tmp:tmp.clone() }
+    let pass = NativePass { driver, dir:dir.clone(), tmp:tmp.clone(), width:b.width,height:b.height }
     let native = composite_hashes(pass,"layers",n)?
-    if p.plates.is_empty() {
+    let clean = for i in 0..n { if native[i]!=b.frames[i].source_sha256 { break false } } else { true }
+    if clean {
+        result.matched_before_detail=n
+        result.corrected=Vec.filled(n,0u64)
+        write_new("$dir/finished.json",bloodshot.read_text_file("$dir/layers.json")?)?
+    } else if p.plates.is_empty() {
         let film = scene(move p, .None)?
-        correction_reel(pass,source,film,b,native,mut result)?
+        correction_reel(pass,source,mut film,b,native,mut result)?
     } else {
         let keys = open_plates(source,p)?
         defer keys.close()
         let film = scene(move p,.Some(keys.plate()))?
-        correction_reel(pass,source,film,b,native,mut result)?
+        correction_reel(pass,source,mut film,b,native,mut result)?
     }
+    pass.mattes=opacity_flags(result)?
+    if !clean { edit.finish(clock,dir,tmp,false)? }
     std.sys.Stdio.eprintln("Verifying the finished Vulkan timeline")
     let actual = composite_hashes(pass,"finished",n)?
+    let retry = for i in 0..n { if actual[i]!=b.frames[i].source_sha256 { break true } } else { false }
+    if retry && !clean {
+        std.sys.Stdio.eprintln("Retesting with pixel-aligned correction textures")
+        edit.finish(clock,dir,tmp,true)?
+        result.correction_scale=2
+        actual = composite_hashes(pass,"finished",n)?
+    }
     for i in 0..n {
         if actual[i]!=b.frames[i].source_sha256 {
             fail bloodshot.err(.Verify,"native timeline differs at frame $i")
@@ -184,6 +359,109 @@ pub fn timeline(source: str, output: str) -> TimelineProof
     }
     result.sha256=move actual
     write_new("$dir/proof.json",std.json.encode_pretty(result))?
+    move result
+}
+
+/// The standalone folder carries the original clock and display hashes.
+/// Keep the track independent of all analysis files, including scene.json.
+pub fn editor_folder(dir: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.lstat("$dir/proof.json")).is_ok() && (try std.sys.Fs.lstat("$dir/scene.json")).is_err()
+}
+
+pub fn editor_reference(dir: str) -> (Clock, Fingerprints, Vec<bool>) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let raw = bloodshot.read_text_file(local_file("$dir/clock.json")?)?
+    let c = std.json.decode<Clock>(raw) catch { e => fail bloodshot.err(.Verify,"invalid editor clock") }
+    checked_clock(c)?
+    let record = bloodshot.read_text_file(local_file("$dir/proof.json")?)?
+    let p = std.json.decode<TimelineProof>(record) catch {
+        e => fail bloodshot.err(.Verify,"invalid or incomplete editor proof. Run timeline again")
+    }
+    if p.engine!="vulkan" || p.format!="bgra8" || p.frames!=c.pts.len() ||
+        p.matched_frames!=p.frames || p.sha256.len()!=p.frames || p.pixels_per_frame!=c.width*c.height ||
+        p.clock_sha256!=time_digest(c) || p.rate!=edit_rate(c) {
+        fail bloodshot.err(.Verify,"editor proof and picture clock disagree")
+    }
+    for hash in p.sha256 {
+        if hash.len()!=64 { fail bloodshot.err(.Verify,"incomplete editor frame hash") }
+    }
+    let refs = Fingerprints { width:c.width,height:c.height,hashes:p.sha256.clone() }
+    (move c,move refs,opacity_flags(p)?)
+}
+
+@derive(std.Json)
+priv struct Grid {
+    ok: bool
+    frames: u64
+    size: Vec<u64>
+    rate: str
+    revision: str
+}
+
+priv fn check_grid(pass: NativePass, name: str, c: Clock) -> str needs { std.sys.Process } fails { bloodshot.Error } {
+    let json = gpu_project(pass.driver,["project","validate","${pass.dir}/$name.json"])?
+    let g = std.json.decode<Grid>(json) catch { e => fail bloodshot.err(.Verify,"invalid project grid") }
+    if !g.ok || g.frames!=c.pts.len() || g.size.len()!=2 || g.size[0]!=padded_size(c.width) || g.size[1]!=padded_size(c.height) ||
+        g.rate!=edit_rate(c) || g.revision.is_empty() {
+        fail bloodshot.err(.Verify,"the timeline frame count, size or rate changed")
+    }
+    g.revision.clone()
+}
+
+priv fn stream_editor(pass: NativePass, name: str, c: Clock, expected: Vec<str>, still: Option<u64>, path: str)
+    needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
+    let pipe = open_windows(pass,name,0)?
+    try {
+        if still is .Some(i) {
+            let hash = if expected.is_empty() { "" } else { expected[i] }
+            let pixels = read_composite(mut pipe,pass,i,hash)?
+            write_new(path,png(pixels,c.width,c.height))?
+        } else {
+            let fd = std.sys.Fs.open(path,.CreateNew)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let m = Movie.new(c.width,c.height,c.den)?
+            m.display(c)
+            std.sys.Fs.write_all(fd,m.start())?
+            for i in 0..expected.len() {
+                let pixels = read_composite(mut pipe,pass,i,expected[i])?
+                let packet = png(pixels,c.width,c.height)
+                std.sys.Fs.write_all(fd,m.packet(packet.len(),exposure(c,i)?)?)?
+                std.sys.Fs.write_all(fd,packet)?
+            }
+            std.sys.Fs.write_all(fd,m.finish()?)?
+        }
+    } catch {
+        MovieError { detail } => { pipe.abort(); fail bloodshot.err(.Encode,detail) }
+        std.sys.IoError { .. } => { pipe.abort(); fail bloodshot.err(.Io,"cannot write the editor export") }
+        bloodshot.Error { kind, detail } => { pipe.abort(); fail bloodshot.err(kind,detail) }
+    }
+    end_preview(move pipe)?
+}
+
+/// Render the native compositor directly. The editor works in picture indices.
+/// The MOV sample table gives those pictures their original, possibly variable, exposures.
+pub fn render_editor(job: Render, tmp: str) -> Option<Verdict>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, bloodshot.Host } fails { bloodshot.Error } {
+    if job.captions { fail bloodshot.err(.Cli,"burn captions from the analysis project") }
+    let .Some(driver) = std.sys.Env.var("REA_ENGINE_DRIVER") else { fail bloodshot.err(.Io,"run render through ./rea") }
+    let (clock,original,mattes) = editor_reference(job.dir)?
+    if job.still is .Some(i) && i>=clock.pts.len() { fail bloodshot.err(.Cli,"frame $i is out of range") }
+    let name = if job.mode is .Exact { "finished" } else { "layers" }
+    let pass = NativePass { driver, dir:job.dir.clone(), tmp:tmp.clone(), width:clock.width,height:clock.height,mattes:move mattes }
+    pass.revision = check_grid(pass,name,clock)?
+    let frames = original.clone()
+    if !(job.mode is .Exact) {
+        frames.hashes = if job.still.is_some() { [] } else { composite_hashes(pass,name,clock.pts.len())? }
+    }
+    let path = if job.still.is_some() { "$tmp/frame.png" } else { "$tmp/export.mov" }
+    stream_editor(pass,name,clock,frames.hashes,job.still,path)?
+    let result: Option<Verdict> = .None
+    if job.still.is_none() {
+        let out = probe(path)?
+        let decoded = fingerprints(path)?
+        insist(compare(clock,frames,out,decoded)?)?
+        result=.Some(compare(clock,original,out,decoded)?)
+    }
+    publish(path,job.out)?
     move result
 }
 

@@ -45,7 +45,7 @@ pub fn over(mut pixels: Vec<u8>, black: [u8], white: [u8]) {
 priv fn compose(job: Render, mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>,
     i: u64, frame: Frame, mut work: std.bytes.Bytes, mut pixels: Vec<u8>)
     needs { std.sys.Fs, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
-    render_pose(mut reader, film, i, mut work, mut pixels)?
+    render_pose(mut reader, mut film, i, mut work, mut pixels)?
     finish_pixels(job.dir, i, frame, job.mode, mut pixels)?
     let active = for o in film.rig.project.overlays {
         if i >= o.start && i < o.end && o.opacity > 0.0 { break true }
@@ -54,9 +54,9 @@ priv fn compose(job: Render, mut reader: bloodshot.SceneReader, mut film: bloods
     let black = Vec.filled(pixels.len(), 0u8)
     let white = Vec.filled(pixels.len(), 0u8)
     film.rig.matte = .Some(0u32)
-    render_pose(mut reader, film, i, mut work, mut black)?
+    render_pose(mut reader, mut film, i, mut work, mut black)?
     film.rig.matte = .Some(0xffffffu32)
-    render_pose(mut reader, film, i, mut work, mut white)?
+    render_pose(mut reader, mut film, i, mut work, mut white)?
     film.rig.matte = .None
     over(mut pixels, black, white)
     if job.mode is .Exact && digest(pixels) != frame.source_sha256 {
@@ -66,9 +66,10 @@ priv fn compose(job: Render, mut reader: bloodshot.SceneReader, mut film: bloods
 
 priv fn write_movie(job: Render, mut film: bloodshot.Scene<Rig>, b: Breakdown, path: str)
     needs { std.sys.Fs, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
-    let reader = bloodshot.SceneReader.open(film, film.spec)?
+    let spec = viewport(film)?
+    let reader = bloodshot.SceneReader.open(film, spec)?
     defer reader.close()
-    let work = std.bytes.Bytes.zeroed(film.spec.frame_bytes())
+    let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
     let pixels = Vec.filled(b.width * b.height * 4, 0u8)
     if job.still is .Some(i) {
         if i >= b.frames.len() { fail bloodshot.err(.Cli, "frame $i is out of range") }
@@ -119,12 +120,13 @@ pub fn publish(src: str, dst: str) needs { std.os.Libc } fails { bloodshot.Error
 }
 
 pub fn render(job: Render) -> Option<Verdict>
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process, bloodshot.Host, bloodshot.TextHost, ui.WindowHost } fails { bloodshot.Error } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, bloodshot.Host, bloodshot.TextHost, ui.WindowHost } fails { bloodshot.Error } {
     if job.still.is_some() && !job.out.ends_with(".png") { fail bloodshot.err(.Cli, "a still needs a .png destination") }
     if job.still.is_none() && !job.out.ends_with(".mov") { fail bloodshot.err(.Cli, "the lossless master needs a .mov destination") }
     let parent = output_parent(job.out)?
     let tmp = scratch(parent)?
     defer { std.sys.Fs.remove_tree(tmp) ?? () }
+    if editor_folder(job.dir) { return render_editor(job,tmp)? }
     let project = load_project(job.dir)?
     direct_scene(mut project)
     let b = load_breakdown(job.dir)?
