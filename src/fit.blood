@@ -1,0 +1,221 @@
+namespace rea
+
+/// A lossy encoder can split one painted area into hundreds of near-identical
+/// colors. Find common colors in low-gradient interiors, then fit the same
+/// geometric model to a color mask. Always score it against the real picture.
+@derive(Copy)
+priv struct PaintBin { rgb: u32 = 0, votes: u64 = 0, count: u64 = 0 }
+
+priv fn delta_rgb(a: u32, b: u32) -> u64 {
+    let x = (a & 255u32).to_i64() - (b & 255u32).to_i64()
+    let y = ((a >> 8) & 255u32).to_i64() - ((b >> 8) & 255u32).to_i64()
+    let z = (a >> 16).to_i64() - (b >> 16).to_i64()
+    // Weight the luma edge, which usually survives chroma subsampling.
+    x.unsigned_abs() + y.unsigned_abs() + z.unsigned_abs() + (x + 5 * y + 2 * z).unsigned_abs() / 4
+}
+
+priv fn slot(rgb: u32) -> u64 {
+    (((rgb >> 12) & 3840u32) | ((rgb >> 8) & 240u32) | ((rgb >> 4) & 15u32)).to_u64()
+}
+
+priv fn inks(px: [u8], w: u64, h: u64) -> Vec<u32> {
+    let step = (std.num.max(w, h) + 127) / 128
+    let bins = Vec.filled(4096, PaintBin {})
+    let cells = 0u64
+    let stable = 0u64
+    let y = 0u64
+    while y + 1 < h {
+        let x = 0u64
+        while x + 1 < w {
+            let at = (y * w + x) * 4
+            let rgb = px.load_u32_le(at) & 0xffffffu32
+            let right = px.load_u32_le(at + 4) & 0xffffffu32
+            let below = px.load_u32_le(at + w * 4) & 0xffffffu32
+            cells += 1
+            if delta_rgb(rgb, right) <= 14 && delta_rgb(rgb, below) <= 14 {
+                let index = slot(rgb)
+                let bin = bins[index]
+                if bin.votes == 0 { bin.rgb = rgb }
+                if bin.rgb == rgb { bin.votes += 1 } else { bin.votes -= 1 }
+                bin.count += 1
+                bins[index] = bin
+                stable += 1
+            }
+            x += step
+        }
+        y += step
+    }
+    if stable * 100 < cells * 79 { return [] }
+    let colors: Vec<u32> = []
+    let accounted = 0u64
+    for j in 0..24u64 {
+        let best = 0u64
+        for i in 1..4096u64 { if bins[i].count > bins[best].count { best = i } }
+        if bins[best].count * 900 < cells || bins[best].count < 3 { break }
+        let candidate = bins[best].rgb
+        accounted += bins[best].count
+        bins[best].count = 0
+        let exists = for color in colors { if delta_rgb(color, candidate) <= 64 { break true } } else { false }
+        if !exists { colors.push(candidate) }
+        if colors.len() > 10 { return [] }
+        if accounted == stable { break }
+    }
+    if accounted * 100 < stable * 95 { return [] }
+    colors
+}
+
+pub fn fit_graphic(px: [u8], w: u64, h: u64) -> Option<Drawing> {
+    let measured = trace(px, w, h)
+    if measured is .Some(d) && d.shapes.len() <= 6 { return measured }
+    // Dense clusters of almost identical blocks are common at codec boundaries.
+    // Prefer better coverage or at least a twofold reduction in fragments.
+    if fit_palette(px, w, h) is .Some(fit) {
+        if measured is .Some(d) && d.shapes.len() < 2 * fit.shapes.len() {
+            // At a blended boundary the local palette estimates the real edge
+            // better than the smaller interior of fully opaque pixels.
+            let budget = if fit.shapes.len() <= d.shapes.len() { 0.002 } else { 0.0 }
+            if d.coverage == 1.0 || d.coverage >= fit.coverage + budget { return measured }
+        }
+        return .Some(fit.clone())
+    }
+    measured
+}
+
+priv fn fit_palette(px: [u8], w: u64, h: u64) -> Option<Drawing> {
+    if w < 8 || h < 8 || w > 7680 || h > 7680 || px.len() != 4 * w * h { return .None }
+    let colors = inks(px, w, h)
+    if colors.len() < 2 { return .None }
+    let mask = std.bytes.Bytes.with_capacity(px.len())
+    let changed = 0u64
+    let distance = 0u64
+    let area = w * h
+    for i in 0..area {
+        let rgb = px.load_u32_le(4 * i) & 0xffffffu32
+        let color = colors[0]
+        let error = delta_rgb(rgb, color)
+        for j in 1..colors.len() {
+            if error == 0 { break }
+            let next = delta_rgb(rgb, colors[j])
+            if next < error { color = colors[j]; error = next }
+        }
+        distance += error
+        if distance > area * 22 { return .None }
+        if rgb != color { changed += 1 }
+        mask.push_u32_le(color | 0xff000000u32)
+    }
+    let direct = trace(mask.view_of(), w, h)
+    let drawing = if direct is .Some(d) { d.clone() }
+        else {
+            let .Some(d) = apertures(mask.into_vec(), w, h, colors) else { return .None }
+            d.clone()
+        }
+    // A palette boundary can leave disconnected traces of another ink.
+    // Remove tiny echoes of a much larger fill, charging their full bounding
+    // areas against the estimate. Leave small intentional singletons intact.
+    let layers: Vec<Shape> = []
+    for shape in drawing.shapes {
+        let size = shape.width * shape.height
+        let echo = size <= 20 && size * 5000 < area && (for other in drawing.shapes {
+            if other.rgb == shape.rgb && other.width * other.height > size * 32 &&
+                near_bounds(other, shape, 20) { break true }
+        } else { false })
+        if echo { changed += size } else { layers.push(shape.clone()) }
+    }
+    drawing.shapes = move layers
+    drawing.fitted = true
+    drawing.coverage = std.num.max(0.0, drawing.coverage - changed.to_f64() / area.to_f64())
+    .Some(move drawing)
+}
+priv fn connected(mut mask: Vec<u8>, mut queue: Vec<u64>, i: u64, bg: u32) {
+    if mask[4 * i + 3] == 0 || mask.view_of().load_u32_le(i * 4) & 0xffffffu32 != bg { return }
+    mask[4 * i + 3] = 0
+    queue.push(i)
+}
+
+// Holes painted with the canvas color are genuine foreground layers. Flood the
+// exterior in the mask alpha lane, then temporarily give the holes a unique ink.
+priv fn apertures(move mask: Vec<u8>, w: u64, h: u64, colors: Vec<u32>) -> Option<Drawing> {
+    let bg = mask.view_of().load_u32_le(0) & 0xffffffu32
+    let queue: Vec<u64> = []
+    for x in 0..w {
+        connected(mut mask, mut queue, x, bg)
+        connected(mut mask, mut queue, (h - 1) * w + x, bg)
+    }
+    for y in 0..h {
+        connected(mut mask, mut queue, y * w, bg)
+        connected(mut mask, mut queue, y * w + w - 1, bg)
+    }
+    while !queue.is_empty() {
+        let i = queue.pop() ?? 0
+        if i >= w { connected(mut mask, mut queue, i - w, bg) }
+        if i + w < w * h { connected(mut mask, mut queue, i + w, bg) }
+        if i % w > 0 { connected(mut mask, mut queue, i - 1, bg) }
+        if i % w + 1 < w { connected(mut mask, mut queue, i + 1, bg) }
+    }
+    let hole = 0u32
+    while colors.contains(hole) { hole += 1 }
+    let found = false
+    for i in 0..(w * h) {
+        if mask[4 * i + 3] == 0 || (mask.view_of().load_u32_le(i * 4) & 0xffffffu32) != bg { continue }
+        // Quantizing blended edges may create isolated canvas-colored flecks.
+        // Keep only connected interiors, leaving flecks in the error budget.
+        connected(mut mask, mut queue, i, bg)
+        let next = 0u64
+        while next < queue.len() {
+            let j = queue[next]
+            next += 1
+            if j >= w { connected(mut mask, mut queue, j - w, bg) }
+            if j + w < w * h { connected(mut mask, mut queue, j + w, bg) }
+            if j % w > 0 { connected(mut mask, mut queue, j - 1, bg) }
+            if j % w + 1 < w { connected(mut mask, mut queue, j + 1, bg) }
+        }
+        if queue.len() >= 16 {
+            found = true
+            for j in queue {
+                mask[4 * j] = (hole & 255u32).to_u8()
+                mask[4 * j + 1] = ((hole >> 8) & 255u32).to_u8()
+                mask[4 * j + 2] = (hole >> 16).to_u8()
+            }
+        }
+        queue.clear()
+    }
+    if !found { return .None }
+    let .Some(d) = trace(mask, w, h) else { return .None }
+    if d.background != bg { return .None }
+    for j in 0..d.shapes.len() {
+        if d.shapes[j].rgb == hole { d.shapes[j].rgb = bg }
+    }
+    .Some(move d)
+}
+
+priv fn near_bounds(a: Shape, b: Shape, gap: u64) -> bool {
+    a.x + a.width + gap > b.x && b.x + b.width + gap > a.x &&
+        a.y + a.height + gap > b.y && b.y + b.height + gap > a.y
+}
+
+/// Preserve an object's index across scanline order changes. Reordering is
+/// permitted only across disjoint bounds or equal fills to retain paint order.
+pub fn link_shapes(prev: Drawing, mut d: Drawing) {
+    for i in 0..std.num.min(prev.shapes.len(), d.shapes.len()) {
+        let a = prev.shapes[i]
+        let best = i
+        let cost = std.u64.MAX
+        for j in i..d.shapes.len() {
+            let b = d.shapes[j]
+            if b.kind != a.kind || delta_rgb(a.rgb, b.rgb) > 36 { continue }
+            let dist = (b.x.to_i64() - a.x.to_i64()).unsigned_abs() + (b.y.to_i64() - a.y.to_i64()).unsigned_abs() +
+                (b.width.to_i64() - a.width.to_i64()).unsigned_abs() + (b.height.to_i64() - a.height.to_i64()).unsigned_abs()
+            if dist < cost { best = j; cost = dist }
+        }
+        if best == i { continue }
+        let can_move = for k in i..best {
+            if d.shapes[best].rgb != d.shapes[k].rgb && near_bounds(d.shapes[best], d.shapes[k], 0) { break false }
+        } else { true }
+        if can_move {
+            while best > i {
+                d.shapes.swap(best - 1, best)
+                best -= 1
+            }
+        }
+    }
+}

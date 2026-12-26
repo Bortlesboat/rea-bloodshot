@@ -44,11 +44,23 @@ if [[ ! -f "$ws/.engine" || "$(cat "$ws/.engine")" != "$revision" ]]; then
 fi
 mkdir -p "$ws/rea"
 for f in "$ws"/rea/*.blood; do
+    [[ "${f##*/}" != "template.blood" ]] || continue
     [[ -e "$root/src/${f##*/}" ]] || rm -f "$f"
 done
 for f in "$root"/src/*.blood; do
     cmp -s "$f" "$ws/rea/${f##*/}" || cp "$f" "$ws/rea/"
 done
+# Embed the standalone review view. No server or runtime asset paths needed.
+{
+    printf 'namespace rea\n\npub const TEMPLATE: str = r##"'
+    cat "$root/src/report.html"
+    printf '"##\n'
+} >"$ws/template.tmp"
+if ! cmp -s "$ws/template.tmp" "$ws/rea/template.blood"; then
+    mv "$ws/template.tmp" "$ws/rea/template.blood"
+else
+    rm "$ws/template.tmp"
+fi
 cd "$ws"
 case "$mode" in
     build|setup|dev)
@@ -57,6 +69,17 @@ case "$mode" in
         if [[ "$mode" == dev ]]; then flags+=(--dev); bin=rea-dev; fi
         "$BLOOD_BIN" build rea.main -o "$target/.$bin-$$" "${flags[@]}" "$@"
         mv -f "$target/.$bin-$$" "$target/$bin"
+        ;;
+    demo)
+        cp -- "$root/examples/transit.blood" "$ws/rea/transit.blood"
+        trap 'rm -f -- "$ws/rea/transit.blood" "$target/.transit-$$"' EXIT
+        "$BLOOD_BIN" build rea.transit.main --dev -o "$target/.transit-$$" >&2
+        mv -f "$target/.transit-$$" "$target/transit"
+        rm -f -- "$ws/rea/transit.blood"
+        trap - EXIT
+        cd "$caller"
+        exec 9>&-
+        exec "$target/transit" "$@"
         ;;
     film)
         cd "$caller"

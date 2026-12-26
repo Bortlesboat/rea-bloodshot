@@ -9,7 +9,7 @@ priv struct MovieSample {
     ticks: u32
 }
 
-/// One PNG per chunk. Only sample metadata stays in memory.
+/// One independent PNG or FFV1 frame per chunk. Only sample metadata stays in memory.
 pub struct Movie {
     priv width: u16
     priv height: u16
@@ -18,6 +18,7 @@ pub struct Movie {
     priv aspect_y: u32 = 1
     priv primaries: u16 = 2
     priv transfer: u16 = 2
+    priv native_stsd: Vec<u8> = []
     priv end_offset: u64
     priv duration: u64
     priv samples: Vec<MovieSample>
@@ -47,11 +48,11 @@ pub fn Movie.display(mut m: Movie, c: Clock) {
 
 pub fn Movie.start(m: Movie) -> Vec<u8> { std.bytes.of_str(MOVIE_FTYP) }
 
-/// Write the returned header immediately followed by exactly png_size bytes of RGBA8 PNG.
+/// Write the returned header immediately followed by the encoded frame.
 /// Duration is in ticks of the movie timescale, including for the last frame.
-pub fn Movie.packet(mut m: Movie, png_size: u64, duration: u64) -> Vec<u8> fails { MovieError } {
-    if png_size == 0 || png_size > std.u32.MAX.to_u64() {
-        fail MovieError { detail: "PNG size must fit a nonzero 32-bit sample size" }
+pub fn Movie.packet(mut m: Movie, sample_size: u64, duration: u64) -> Vec<u8> fails { MovieError } {
+    if sample_size == 0 || sample_size > std.u32.MAX.to_u64() {
+        fail MovieError { detail: "Encoded size must fit a nonzero 32-bit sample size" }
     }
     if duration == 0 || duration > std.u32.MAX.to_u64() {
         fail MovieError { detail: "Frame duration must fit a nonzero 32-bit tick count" }
@@ -62,17 +63,17 @@ pub fn Movie.packet(mut m: Movie, png_size: u64, duration: u64) -> Vec<u8> fails
         fail MovieError { detail: "Too many frames for a 32-bit moov atom" }
     }
     let out = std.bytes.Bytes.with_capacity(16)
-    if png_size + 8 <= std.u32.MAX.to_u64() {
-        out.push_u32_be((png_size + 8).to_u32())
+    if sample_size + 8 <= std.u32.MAX.to_u64() {
+        out.push_u32_be((sample_size + 8).to_u32())
         out.push_str("mdat")
     } else {
         out.push_u32_be(1)
         out.push_str("mdat")
-        out.push_u64_be(png_size + 16)
+        out.push_u64_be(sample_size + 16)
     }
     let offset = m.end_offset + out.len()
-    m.samples.push(MovieSample { offset, size: png_size.to_u32(), ticks: duration.to_u32() })
-    m.end_offset = offset + png_size
+    m.samples.push(MovieSample { offset, size: sample_size.to_u32(), ticks: duration.to_u32() })
+    m.end_offset = offset + sample_size
     m.duration += duration
     out.into_vec()
 }
@@ -112,7 +113,25 @@ priv fn movie_handler(mut b: std.bytes.Bytes, component: str) {
     b.resize(b.len() + 13, 0) // manufacturer, flags, mask and empty Pascal string
 }
 
+/// Use the description from our own intra-only lossless encoder verbatim.
+pub fn Movie.native_description(mut m: Movie, tail: [u8]) fails { MovieError } {
+    let pos = tail.find(0, tail.len(), "stsd")
+    if pos < 4 || pos + 20 > tail.len() { fail MovieError { detail: "missing sample description" } }
+    let start = pos - 4
+    let len = std.bytes.load_u32_be(tail, start).to_u64()
+    if len < 102 || len > 1048576 || start + len > tail.len() ||
+        std.bytes.load_u32_be(tail, pos + 8) != 1u32 ||
+        std.bytes.cmp(tail[(pos + 16)..(pos + 20)], "FFV1") != .Equal {
+        fail MovieError { detail: "expected one FFV1 sample description" }
+    }
+    for i in start..(start + len) { m.native_stsd.push(tail[i]) }
+}
+
 priv fn Movie.description(m: Movie, mut b: std.bytes.Bytes) {
+    if !m.native_stsd.is_empty() {
+        b.push_bytes(m.native_stsd.view_of())
+        return
+    }
     let stsd = movie_atom(mut b, "stsd")
     b.push_u32_be(0)
     b.push_u32_be(1)

@@ -5,6 +5,9 @@ namespace rea
 pub struct Shot {
     pub start: u64,
     pub end: u64,
+    pub key: u64 = 0
+    pub label: str = ""
+    pub note: str = ""
     pub start_ns: u64,
     pub end_ns: u64,
     pub method: str,
@@ -63,10 +66,23 @@ priv fn timeline_field(mut line: str, key: str, value: str) {
     if !clean.is_empty() { line.push(" | $key $clean") }
 }
 
+priv fn review_lines(shot: Shot) -> str {
+    let text = ""
+    for field in [shot.label.clone(), shot.note.clone()] {
+        if field.is_empty() { continue }
+        let clean = video_line(field).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace("[", "&#91;").replace("]", "&#93;").replace("`", "&#96;")
+        text.push("\n> $clean\n")
+    }
+    text
+}
+
 priv fn video_detail(n: u64, shot: Shot) -> str {
     """
     # Shot $n
 
+    Key frame ${shot.key} · [View still](../../frames/$n-key.png)
+    ${review_lines(shot)}
     ## Observations
 
     - Motion — ${video_line(shot.motion)}

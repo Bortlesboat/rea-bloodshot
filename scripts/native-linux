@@ -42,7 +42,7 @@ tar -xJf "$stage/ffmpeg.tar.xz" --strip-components=1 -C "$stage/native/ffmpeg"
         libexif-dev libexif12 libglu1-mesa-dev libglu1-mesa libopengl-dev libopengl0 libgl-dev libglx-dev \
         libglvnd-core-dev libwayland-dev libwayland-client0 libvulkan-dev libx11-xcb-dev libxkbcommon-dev \
         libxkbcommon-x11-dev libxkbcommon-x11-0 libxcb-xkb-dev libxcb-xkb1 glslc libshaderc1 \
-        libfribidi-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev libcairo2-dev libpng-dev zlib1g-dev
+        fonts-noto-core fonts-liberation2 fonts-dejavu-core libfribidi-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev libcairo2-dev libpng-dev zlib1g-dev
     for pkg in *.deb; do dpkg-deb -x "$pkg" "$stage/native/host"; done
 )
 # A -dev package may link to a runtime already supplied by the base OS.

@@ -20,6 +20,7 @@ pub struct Frame {
 @derive(std.Json)
 pub struct Breakdown {
     pub version: u64 = 1
+    pub review: Review = Review { source_sha256: "" }
     pub source: str
     pub source_sha256: str
     pub clock_sha256: str
@@ -29,6 +30,7 @@ pub struct Breakdown {
     pub variable: bool
     pub shots: Vec<Shot>
     pub frames: Vec<Frame>
+    pub native: Option<Native> = .None
     pub looks: Vec<Appearance>
     pub cues: Vec<Cue> = []
     pub sound: Option<Signal> = .None
@@ -139,7 +141,7 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
 
 /// Record a base render and only the data required to recover the remaining pixels.
 pub fn measure_scene(dir: str, film: bloodshot.Scene<Rig>, mut src: bloodshot.VideoSource, hashes: Vec<str>, samples: Vec<Observation>,
-    mut report: Breakdown) needs { std.sys.Fs, bloodshot.Host, ui.WindowHost, bloodshot.TextHost } fails { bloodshot.Error } {
+    mut report: Breakdown, mut previews: Vec<Preview>) needs { std.sys.Fs, bloodshot.Host, ui.WindowHost, bloodshot.TextHost } fails { bloodshot.Error } {
     let qa = bloodshot.verify_picture(film, ui.OutlineText {}, bloodshot.VerifyConfig.default())?
     bloodshot.write_text_file("$dir/bloodshot-qa.json", qa.to_json())?
     report.verified_layout = qa.clean()
@@ -157,21 +159,29 @@ pub fn measure_scene(dir: str, film: bloodshot.Scene<Rig>, mut src: bloodshot.Vi
         let number = j + 1
         let start = film.rig.project.cuts[j]
         let end = film.rig.project.cuts.get_cloned(number) ?? hashes.len()
+        let mark = report.review.shots[j]
+        let key = mark.key ?? start
         for i in start..end {
             let raw = pixels.slice_mut(0, pixels.len())
             read_frame(mut src, i, mut raw)?
             if i == start {
                 report.looks.push(appearance(raw, w, h))
-                bloodshot.save_rgba_png("$dir/frames/$number-first.png", w.to_u32(), h.to_u32(), rgba(raw))?
+                still(dir, number, "first", w, h, raw)?
             }
-            if i + 1 == end {
-                bloodshot.save_rgba_png("$dir/frames/$number-last.png", w.to_u32(), h.to_u32(), rgba(raw))?
-            }
+            if i == key { still(dir, number, "key", w, h, raw)? }
+            if i + 1 == end { still(dir, number, "last", w, h, raw)? }
             render_pose(mut reader, film, i, mut work, mut base)?
             report.frames.push(evaluate(dir, i, film.rig.project, base.view_of(), raw, hashes[i], samples[i])?)
+            capture_preview(mut previews, film.rig.project.clock, film.rig.project.cuts.len(), report.frames[i],
+                i, i == start || i == key || i + 1 == end, raw, base.view_of())
         }
-        report.shots.push(shot_summary(film.rig.project, report.frames, report.looks[j], start, end))
+        let shot = shot_summary(film.rig.project, report.frames, report.looks[j], start, end)
+        shot.key = key
+        shot.label = mark.label.clone()
+        shot.note = mark.note.clone()
+        report.shots.push(move shot)
     }
+    storyboard(dir, report.review, film.rig.project.clock)?
 }
 
 pub fn load_project(dir: str) -> Project needs { std.sys.Fs } fails { bloodshot.Error } {

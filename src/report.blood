@@ -1,0 +1,57 @@
+namespace rea
+
+@derive(std.Json)
+pub struct Preview {
+    pub index: u64
+    pub reference: str
+    pub base: str
+}
+
+@derive(std.Json)
+pub struct Study {
+    pub summary: Summary
+    pub evidence: Breakdown
+    pub previews: Vec<Preview>
+    pub aspect: f64
+    pub verdict: Option<Verdict> = .None
+}
+
+priv fn sample_png(bytes: [u8], width: u64, height: u64, step: u64) -> str {
+    let w = (width + step - 1) / step
+    let h = (height + step - 1) / step
+    if step == 1 { return std.enc.base64_str(png(bytes, w, h), .Standard) }
+    let sample = Vec.with_capacity<u8>(w * h * 4)
+    for row in 0..h {
+        let y = std.num.min(row * step + step / 2, height - 1)
+        for col in 0..w {
+            let x = std.num.min(col * step + step / 2, width - 1)
+            let i = 4 * (y * width + x)
+            for j in 0..4u64 { sample.push(bytes[i + j]) }
+        }
+    }
+    std.enc.base64_str(png(sample, w, h), .Standard)
+}
+
+/// Bound the preview budget independently of film length. Every shot retains
+/// both boundary pictures. Full-resolution evidence stays in the project.
+pub fn capture_preview(mut items: Vec<Preview>, c: Clock, shots: u64, frame: Frame, i: u64, boundary: bool,
+    raw: [u8], base: [u8]) {
+    let step = (c.pts.len() + 95) / 96
+    if !boundary && i % step != 0 { return }
+    let estimate = std.num.min(c.pts.len(), 96 + shots * 3)
+    let scale = (std.num.max(c.width, c.height) + 799) / 800
+    // Keep small graphic films sharp. Use the smaller preview budget for
+    // detailed or longer films to bound the standalone file.
+    let budget = if estimate <= 120 && c.width * c.height <= 230400 { 28000000u64 } else { 6000000u64 }
+    while ((c.width + scale - 1) / scale) * ((c.height + scale - 1) / scale) * estimate > budget &&
+        scale < std.num.max(c.width, c.height) { scale += 1 }
+    let reference = sample_png(raw, c.width, c.height, scale)
+    let prediction = if frame.changed_pixels == 0 { "" } else { sample_png(base, c.width, c.height, scale) }
+    items.push(Preview { index: i, reference, base: prediction })
+}
+
+pub fn report_html(study: Study) -> str {
+    // Even a literal closing script tag in a filename or caption stays data.
+    let json = std.json.encode(study).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    TEMPLATE.replace("@@REA_DATA@@", json)
+}

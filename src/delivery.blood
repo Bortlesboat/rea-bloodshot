@@ -8,7 +8,7 @@ pub struct Render {
     pub silent: bool = false
 }
 
-priv fn exposure(c: Clock, index: u64) -> u64 fails { bloodshot.Error } {
+pub fn exposure(c: Clock, index: u64) -> u64 fails { bloodshot.Error } {
     let ticks = if index + 1 < c.pts.len() {
         c.pts[index + 1] - c.pts[index]
     } else {
@@ -140,12 +140,19 @@ pub fn render(job: Render) -> Option<Verdict>
         let film = scene(move project, .Some(src.plate()))?
         write_movie(job, mut film, b, track)?
     }
-    let ready = if job.still.is_none() && b.audio_included && !job.silent {
-        mux(job.dir, track, tmp, b, clock.den)?
+    let image = if job.still.is_none() && job.mode is .Exact && b.native is .Some(t) {
+        native_master(job.dir, tmp, track, clock, t)?
     } else { track }
+    let ready = if job.still.is_none() && b.audio_included && !job.silent {
+        mux(job.dir, image, tmp, b, clock.den)?
+    } else { image }
     let verdict: Option<Verdict> = .None
     if job.still.is_none() {
-        let v = compare(clock, reference(b), probe(ready)?, fingerprints(ready)?)?
+        let output_clock = probe(ready)?
+        let v = compare(clock, reference(b), output_clock, fingerprints(ready)?)?
+        if job.mode is .Exact && b.native is .Some(t) {
+            native_verdict(mut v, clock, t.hashes, ready, output_clock)?
+        }
         if job.mode is .Exact { insist(v)? }
         if !v.duration_matches || v.timing_errors != 0 || !v.dimensions_match || !v.aspect_matches || !v.color_matches || v.candidate_frames != v.frame_count {
             fail bloodshot.err(.Verify, "delivery geometry or timing changed")

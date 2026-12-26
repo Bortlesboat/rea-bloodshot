@@ -71,7 +71,22 @@ check() {
     "$rea" summary "$id" >"$id/summary.json"
     assert "$id/summary.json" ".frames == $n"
     assert "$id/bloodshot-qa.json" ".frames == $n and .findings.dropped == 0 and .findings.gpu_cap == 0"
-    test -s "$id/VIDEO.md" && test -s "$id/film.blood"
+    test -s "$id/VIDEO.md"
+    test -s "$id/film.blood"
+    test -s "$id/report.html"
+    test -s "$id/storyboard.png"
+    test -s "$id/frames/1-key.png"
+    assert "$id/review.json" '.shots | length > 0'
+    grep -Fq 'application/json' "$id/report.html"
+    if grep -q '@@REA_DATA@@' "$id/report.html"; then return 1; fi
+    if [[ "$(jq -r '.native_format' "$id/summary.json")" != "" ]]; then
+        local fmt
+        fmt=$(jq -r .native_format "$id/summary.json")
+        assert verify.json ".matched_native_frames==$n and .native_metadata_matches"
+        ff -i "$input" -map 0:v:0 -pix_fmt "$fmt" -fps_mode passthrough -threads:v 1 -f hash -hash sha256 - > planes.input
+        ff -i "$id/master.mov" -map 0:v:0 -pix_fmt "$fmt" -fps_mode passthrough -threads:v 1 -f hash -hash sha256 - > planes.output
+        cmp planes.input planes.output
+    fi
     test "$(stat -c %a "$id")" = 700
     projects+=("$id")
     printf 'PASS  %-14s %5d frames  %s\n' "$id" "$n" "$(jq -r '"\(.shots) shot(s), \(.traced) traced, \(.plates) key pictures, \(.detail_bytes) correction bytes"' "$id/summary.json")"
@@ -99,12 +114,34 @@ if ((film)); then
     echo "PASS  compiled Blood geometry and color edit"
 fi
 
+ff -i 'moving block.mov' -c:v libx264 -pix_fmt yuv420p -crf 18 -threads 1 compressed.mp4
+check compressed compressed.mp4
+assert compressed/scene.json 'all(.poses[]; (.drawing.shapes|length)==1)'
 ff -f lavfi -i "color=0xfacb44:s=120x80:r=20:d=0.3,format=rgb24" \
     -f lavfi -i "color=0x0c162c:s=120x80:r=20:d=0.3,format=rgb24" \
     -f lavfi -i "color=0xf2f4f0:s=120x80:r=20:d=0.3,format=rgb24" \
     -filter_complex '[0][1][2]concat=n=3:v=1:a=0' -c:v png -threads:v 1 cuts.mov
 check holds cuts.mov
 assert holds/scene.json '.cuts == [0,6,12]'
+"$rea" probe cuts.mov >probe.json
+assert probe.json '(.pts|length)==18 and (.variable|not)'
+"$rea" survey cuts.mov -o survey >>log
+test -s survey/storyboard.png && test ! -e survey/detail
+cmp holds/review.json survey/review.json
+assert survey/review.json '[.shots[].start]==[0,6,12] and (.shots[0].key==2 or .shots[0].key==3)'
+jq '.shots[1] = {start:7,key:9,label:"Middle",note:"</script><script>throw 7</script>"}' survey/review.json >notes.json
+"$rea" decompose cuts.mov -o annotated --review notes.json >>log 2>&1
+assert annotated/scene.json '.cuts == [0,7,12]'
+assert annotated/breakdown.json '.shots[1].label=="Middle" and .shots[1].key==9'
+grep -qF 'Middle' annotated/video/shots/02.md
+if grep -qF '</script><script>throw 7' annotated/report.html; then exit 1; fi
+reject 1 survey compressed.mp4 -o wrong --review notes.json
+test ! -e wrong
+reject 2 decompose cuts.mov -o wrong --review notes.json --cuts 0
+jq '.shots[1].key=12' notes.json >bad.json
+reject 2 decompose cuts.mov -o wrong --review bad.json
+test ! -e wrong
+echo 'PASS  survey, revised cuts, source binding and escaped review notes'
 "$rea" decompose cuts.mov -o custom --cuts 0,7,10 >>log 2>&1
 assert custom/scene.json '.cuts == [0,7,10]'
 test ! -e custom/master.mov
@@ -115,7 +152,7 @@ ff -display_rotation:v:0 90 -i long.mp4 -c copy portrait.mp4
 check rotation portrait.mp4
 assert rotation/summary.json '.width==108 and .height==192'
 ff -f lavfi -i 'testsrc=s=131x79:r=17:d=0.5' -pix_fmt bgr0 -c:v ffv1 odd.mkv
-check odd odd.mkv
+check odd odd.mkv --native
 ff -f lavfi -i 'testsrc2=s=128x82:r=15:d=0.4' -c:v libvpx-vp9 -deadline realtime -threads 1 vp9.webm
 check web vp9.webm
 ff -f lavfi -i 'testsrc=s=9x7:r=5' -frames:v 1 -c:v png -threads:v 1 single.mov
@@ -123,7 +160,7 @@ check tiny single.mov
 pattern="nullsrc=s=64x48:r=25:d=0.48,geq=lum='16+mod(X*3+Y+N*5,220)':cb='90+Y':cr='150-X'"
 ff -f lavfi -i "$pattern" -vf "settb=1/1000,setpts='40*N+if(gte(N,8),400,0)'" -enc_time_base 1/1000 \
     -fps_mode passthrough -video_track_timescale 1000 -c:v libx264 -threads 1 -bf 3 -x264-params b-adapt=0 vfr.mp4
-check vfr vfr.mp4
+check vfr vfr.mp4 --native
 assert vfr/summary.json '.duration_ns==880000000'
 ff -i vfr/master.mov -c copy -output_ts_offset 5 offset.mov
 check offset offset.mov
@@ -131,6 +168,18 @@ ff -f lavfi -i "$pattern" -vf setsar=2 -pix_fmt yuv420p10le -c:v libx264 -thread
     -x264-params colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc hdr.mp4
 check hdr hdr.mp4
 test "$(ffprobe -v error -show_entries stream=display_aspect_ratio -of csv=p=0 hdr/master.mov)" = 8:3
+for pix in yuv444p12le gbrp16le gray16le yuva444p10le; do
+    ff -f lavfi -i 'testsrc=s=93x61:r=19:d=0.27' -vf "format=$pix" -threads:v 1 -pix_fmt "$pix" -c:v ffv1 -level 3 "$pix.mkv"
+    check "$pix" "$pix.mkv"
+done
+for y in 30000 30001; do
+    ff -f lavfi -i "nullsrc=s=48x32:r=4:d=1,format=gray16le,geq=lum=$y" -threads 1 -level 3 -c ffv1 "$y.mkv"
+done
+"$rea" verify 30000.mkv 30001.mkv --bgra >same-display.json
+assert same-display.json .exact
+reject 1 verify 30000.mkv 30001.mkv
+assert rejected.out '.matched_frames==4 and .matched_native_frames==0 and .first_native_mismatch==0'
+echo 'PASS  native verifier detects one 16-bit level invisible at BGRA8'
 
 ff -f lavfi -i "nullsrc=s=65x33:r=30000/1001,format=gbrap,geq=r='mod(X*4+N,256)':g='mod(Y*8+N*10,256)':b=95:a='mod(X*4,256)'" \
     -frames:v 7 -c:v png -pix_fmt rgba -threads 1 alpha.mov
@@ -154,13 +203,13 @@ echo 'PASS  isolated 4x4 overlay on alpha and exact random access'
 sound="aevalsrc=if(eq(mod(n\,400)\,0)\,0.3\,0):s=48000:d=0.4"
 ff -f lavfi -i "$pattern" -f lavfi -i "$sound" -af "asetpts='PTS+if(gte(T,0.2),0.4/TB,0)'" \
     -c:v ffv1 -c:a pcm_s16le gap.mkv
-check gap gap.mkv --sound
+check gap gap.mkv --sound --native
 assert gap/breakdown.json '.audio_included and .sound.peak > 0.07 and .true_peak_dbtp > -11 and .true_peak_dbtp < -10'
 ff -i gap/master.mov -map 0:a:0 -af atrim=start=0.25:end=0.55 -f s16le gap.pcm
 cmp gap.pcm <(head -c 28800 /dev/zero)
 ff -itsoffset 0.100 -i vfr/master.mov -f lavfi -i "$sound" -c:v copy -c:a pcm_s16le early.mov
 check early early.mov --sound
-test "$(ffprobe -v error -of csv=p=0 -show_entries stream=start_time early/master.mov|head -1)" = 0.100000
+test "$(ffprobe -v error -of csv=p=0 -select_streams v:0 -show_entries stream=start_time early/master.mov)" = 0.100000
 ff -i vfr/master.mov -itsoffset 0.100 -f lavfi -i "$sound" -c:v copy -c:a pcm_s16le late.mov
 check late late.mov --sound
 test "$(ffprobe -v error -of csv=p=0 -select_streams a -show_entries stream=start_time late/master.mov)" = 0.100000
@@ -169,6 +218,10 @@ for file in early late; do
     ff -i "$file/master.mov" -map 0:a:0 -f s24le "$file.output"
     cmp "$file.input" "$file.output"
 done
+cp -R hdr changed-depth
+printf 'corruption' > changed-depth/detail/0.native.zst
+reject 1 render changed-depth -o invalid-depth.mov
+test ! -e invalid-depth.mov
 "$rea" render early --silent -o mute.mov >>log
 test -z "$(ffprobe -v error -select_streams a -of csv=p=0 -show_entries stream=codec_name mute.mov)"
 printf '1\n00:00:00,000 --> 00:00:00,150\nA & B\n\n2\n00:00:00,200 --> 00:00:00,350\nΔx = 3\n' > titles.srt

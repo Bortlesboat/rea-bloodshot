@@ -106,11 +106,13 @@ pub fn mux(dir: str, movie: str, folder: str, report: Breakdown, scale: u64) -> 
     }
     let common = scale / a * 1000000
     let timescale = if common <= 2147483647 { common } else { scale }
+    let video = probe(movie)?
+    let container = if video.codec == "ffv1" && (video.range == "pc" || video.range == "tv") { "mp4" } else { "mov" }
     let _ = tool("ffmpeg", ["-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file",
         "-itsoffset", "${lead}us", "-i", movie.clone(), "-itsoffset", "${delay}us", "-protocol_whitelist", "file",
         "-i", sound, "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "-1", "-c", "copy",
         "-video_track_timescale", "$scale", "-movie_timescale", "$timescale", "-avoid_negative_ts", "disabled",
-        dest.clone()], 1048576)?
+        "-movflags", "write_colr", "-brand", "qt  ", "-f", container, dest.clone()], 1048576)?
     if audio_bytes(dest)? != report.audio_sha256 { fail bloodshot.err(.Audio, "export changed the decoded sound") }
     let written = streams(dest)?
     if written.streams.len() != 2 { fail bloodshot.err(.Audio, "expected two exported tracks") }

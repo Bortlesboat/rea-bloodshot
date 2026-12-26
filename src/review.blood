@@ -1,0 +1,152 @@
+namespace rea
+
+/// This is the only editable input to shot detection. The source digest
+/// prevents a later recut from inheriting marks from a different timeline.
+@derive(std.Json)
+pub struct Mark {
+    pub start: u64
+    pub key: Option<u64> = .None
+    pub label: str = ""
+    pub note: str = ""
+}
+
+@derive(std.Json)
+pub struct Review {
+    pub version: u64 = 1
+    pub source_sha256: str
+    pub shots: Vec<Mark> = []
+}
+
+pub fn Review.starts(r: Review, hash: str, n: u64) -> Vec<u64> fails { bloodshot.Error } {
+    if r.source_sha256 != hash || r.version != 1 {
+        fail bloodshot.err(.Verify, "review is for a different source or version")
+    }
+    if r.shots.is_empty() || r.shots[0].start != 0 { fail bloodshot.err(.Cli, "review must start at frame 0") }
+    let starts: Vec<u64> = []
+    for j in 0..r.shots.len() {
+        let mark = r.shots[j]
+        if mark.start >= n || (j > 0 && mark.start <= r.shots[j-1].start) {
+            fail bloodshot.err(.Cli, "review shot starts must increase within the clip")
+        }
+        let end = if j + 1 < r.shots.len() { r.shots[j+1].start } else { n }
+        if mark.key is .Some(k) && (k < mark.start || k >= end) {
+            fail bloodshot.err(.Cli, "review key $k lies outside shot ${j+1}")
+        }
+        if mark.label.len() > 512 || mark.note.len() > 8192 { fail bloodshot.err(.Cli, "review text too long") }
+        starts.push(mark.start)
+    }
+    move starts
+}
+
+// Favor an informative interior frame. Penalize rapid changes near the
+// boundaries and, on a hold, choose the midpoint in presentation time.
+priv fn representative(c: Clock, samples: Vec<Observation>, start: u64, end: u64) -> u64 {
+    let span = (c.ns(end) - c.ns(start)).to_f64()
+    let best = start
+    let high: f64 = -2.0
+    let margin = if end - start > 2 { 1u64 } else { 0u64 }
+    for i in (start+margin)..(end-margin) {
+        let t = ((c.ns(i) - c.ns(start)).to_f64() + (c.ns(i+1) - c.ns(start)).to_f64()) / std.num.max(1.0, span)
+        let change = if i == start { 0.0 } else { samples[i].change }
+        let score = samples[i].edge - 0.15 * change - 0.08 * (t - 1.0).abs()
+        if score > high { best = i; high = score }
+    }
+    best
+}
+
+pub fn reviewed_scan(mut source: bloodshot.VideoSource, move clock: Clock, options: Import, hash: str, quick: bool)
+    -> (Scan, Review) needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let review = Review { source_sha256: hash.clone() }
+    let manual = options.cuts.clone()
+    if !options.review.is_empty() {
+        let text = bloodshot.read_text_file(local_file(options.review)?)?
+        review = std.json.decode<Review>(text) catch { e => fail bloodshot.err(.Cli, "review.json: ${e.format()}") }
+        manual = review.starts(hash, clock.pts.len())?
+    }
+    let result = scan(mut source, move clock, options.threshold, manual, quick)?
+    let p = result.project
+    for j in 0..p.cuts.len() {
+        let start = p.cuts[j]
+        let end = p.cuts.get_cloned(j + 1) ?? result.samples.len()
+        if j == review.shots.len() { review.shots.push(Mark { start }) }
+        if review.shots[j].key.is_none() {
+            review.shots[j].key = .Some(representative(p.clock, result.samples, start, end))
+        }
+    }
+    (move result, move review)
+}
+
+pub fn still(dir: str, number: u64, role: str, w: u64, h: u64, raw: [u8]) needs { std.sys.Fs } fails { bloodshot.Error } {
+    bloodshot.save_rgba_png("$dir/frames/$number-$role.png", w.to_u32(), h.to_u32(), rgba(raw))?
+}
+
+/// One row per shot. Fit both portrait and landscape images without stretching.
+pub fn storyboard(dir: str, review: Review, c: Clock) needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    bloodshot.write_text_file("$dir/review.json", std.json.encode_pretty(review))?
+    let aspect = c.width.to_f64() * c.aspect_x.to_f64() / (c.height.to_f64() * c.aspect_y.to_f64())
+    let tw = std.num.max(1u32, std.num.min(384.0, aspect * 384.0).to_u32())
+    let th = std.num.max(1u32, std.num.min(384.0, 384.0 / aspect).to_u32())
+    let pitch = std.num.max(270u32, tw) + 14
+    let page = 0u64
+    while page < review.shots.len() {
+        let rows = std.num.min(review.shots.len() - page, 12u64)
+        let sheet = bloodshot.measure.RgbImage.filled(pitch * 3 + 14, (th + 46) * rows.to_u32() + 14, 18u8, 23u8, 34u8)
+        for row in 0..rows {
+            let j = page + row
+            let shot = review.shots[j]
+            let end = if j + 1 < review.shots.len() { review.shots[j+1].start } else { c.pts.len() }
+            let frames = [shot.start, shot.key ?? shot.start, end-1]
+            let names = ["first", "key", "last"]
+            let labels = ["IN", "KEY", "OUT"]
+            let y = row.to_u32() * (th + 46) + 14
+            for col in 0..3u64 {
+                let x = col.to_u32() * pitch + 14 + (pitch - 14 - tw) / 2
+                let ink = if col == 1 { 120u8 } else { 224u8 }
+                let label = "${j+1}  ${labels[col]}  F${frames[col]}"
+                bloodshot.measure.draw_text(mut sheet, (14 + col.to_u32() * pitch).to_i64(), y.to_i64(),
+                    2, label, ink, 235u8, 242u8)
+                let raw = bloodshot.load_rgb_image("$dir/frames/${j+1}-${names[col]}.png")?
+                let tile = bloodshot.measure.resize_rgb(raw, tw, th)
+                bloodshot.measure.blit(mut sheet, tile, x, y + 23)
+            }
+        }
+        let suffix = if page == 0 { "" } else { "-${page/12 + 1}" }
+        bloodshot.save_rgb_png("$dir/storyboard$suffix.png", sheet)?
+        page += rows
+    }
+}
+
+/// A survey uses the same normalized inputs and cut algorithm, with no GPU
+/// scene, tracking, full-resolution detail archive or master export.
+pub fn survey(path: str, output: str, options: Import) -> Review
+    needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
+    let src = local_file(path)?
+    let clock = probe(src)?
+    checked_clock(clock)?
+    let hash = file_digest(src)?
+    let dir = prepare(output)?
+    errdefer { std.sys.Fs.remove_tree(dir) ?? () }
+    let tmp = scratch(dir)?
+    defer { std.sys.Fs.remove_tree(tmp) ?? () }
+    let take = "$tmp/conform.mov"
+    conform(src, take)?
+    let video = bloodshot.VideoSource.open(take)?
+    defer video.close()
+    let (result, review) = reviewed_scan(mut video, move clock, options, hash, true)?
+    let c = result.project.clock
+    let pixels = std.bytes.Bytes.zeroed(video.info.frame_bytes())
+    for j in 0..review.shots.len() {
+        let shot = review.shots[j]
+        let end = result.project.cuts.get_cloned(j+1) ?? c.pts.len()
+        let frames = [shot.start, shot.key ?? shot.start, end-1]
+        let roles = ["first", "key", "last"]
+        for col in 0..3u64 {
+            let raw = pixels.slice_mut(0, pixels.len())
+            read_frame(mut video, frames[col], mut raw)?
+            still(dir, j+1, roles[col], c.width, c.height, raw)?
+        }
+    }
+    storyboard(dir, review, c)?
+    if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during survey") }
+    move review
+}

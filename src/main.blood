@@ -3,15 +3,20 @@ namespace rea
 priv const HELP: str = """
     rea · Video reconstruction in Bloodshot
 
-      rea remake VIDEO -o PROJECT [--threshold 0.12 | --cuts 0,23,84] [--srt FILE] [--sound]
+      rea remake VIDEO -o PROJECT [--threshold 0.12 | --cuts 0,23,84] [--srt FILE] [--sound] [--native | --bgra]
       rea decompose VIDEO -o PROJECT [same options]
+      rea survey VIDEO -o OUT [--threshold 0.12 | --cuts 0,23,84 | --review FILE]
+      rea probe VIDEO
       rea render PROJECT -o MASTER.mov [--edit | --base] [--silent]
       rea film PROJECT -o MASTER.mov [--edit | --base] [--silent]
       rea frame PROJECT INDEX -o STILL.png [--edit | --base]
-      rea verify VIDEO_OR_PROJECT CANDIDATE
+      rea verify VIDEO_OR_PROJECT CANDIDATE [--native | --bgra]
       rea summary PROJECT
 
     The default master preserves the decoded BGRA8 frames and presentation intervals.
+    --review FILE applies reviewed shot starts, key frames and notes from review.json.
+    --native also checks native planes. High-depth sources default to this mode.
+    --bgra selects a display-only PNG master even for high-depth input.
     --base shows the Bloodshot scene. --edit applies overlays after restoring detail.
     Only film compiles code from a project. Use it for trusted film.blood sources.
     --sound includes your supplied speech or effects. The default output is silent.
@@ -35,7 +40,12 @@ priv fn import_video(args: Vec<str>)
     while i < args.len() {
         let flag = args[i]
         if flag == "--sound" { options.sound = true }
+        else if flag == "--native" || flag == "--bgra" {
+            if options.native.is_some() { fail usage("choose either --native or --bgra") }
+            options.native = .Some(flag == "--native")
+        }
         else if flag == "-o" || flag == "--output" { output = flag_value(args, i)?; i += 1 }
+        else if flag == "--review" { options.review = flag_value(args, i)?; i += 1 }
         else if flag == "--srt" { options.subtitle = flag_value(args, i)?; i += 1 }
         else if flag == "--threshold" {
             let value = std.num.parse_f64(flag_value(args, i)?) ?? -1.0
@@ -55,16 +65,29 @@ priv fn import_video(args: Vec<str>)
     }
     if custom && !options.cuts.is_empty() { fail usage("choose either --cuts or --threshold") }
     if output.is_empty() { fail usage("provide a new project directory with -o") }
-    let s = decompose(args[1], output, options)?
-    bloodshot.measure_stdout("${std.json.encode(s)}\n")?
+    if !options.review.is_empty() && (custom || !options.cuts.is_empty()) {
+        fail usage("--review supplies the cuts and cannot be combined with --cuts or --threshold")
+    }
+    if args[0] == "survey" {
+        if options.sound || !options.subtitle.is_empty() || options.native.is_some() {
+            fail usage("survey only accepts cut selection and review options")
+        }
+        let r = survey(args[1], output, options)?
+        bloodshot.measure_stdout("${std.json.encode(r)}\n")?
+        return
+    }
+    let study = decompose(args[1], output, options)?
+    bloodshot.measure_stdout("${std.json.encode(study.summary)}\n")?
     if args[0] == "remake" {
         let movie = "$output/master.mov"
         std.sys.Stdio.eprintln("Rendering $movie")
         if render(Render { dir: output.clone(), out: movie })? is .Some(v) {
             bloodshot.write_text_file("$output/verification.json", std.json.encode_pretty(v))?
             bloodshot.measure_stdout("${std.json.encode(v)}\n")?
+            study.verdict = .Some(move v)
         }
     }
+    write_new("$output/report.html", report_html(study))?
 }
 
 priv fn export_video(args: Vec<str>)
@@ -99,11 +122,20 @@ pub fn run(args: Vec<str>) -> u8
     }
     if args.len() < 2 { fail usage("missing input. Use rea --help") }
     match args[0] {
-        "remake" | "decompose" => import_video(args)?
+        "remake" | "decompose" | "survey" => import_video(args)?
+        "probe" => {
+            if args.len() != 2 { fail usage("probe needs a single input video") }
+            let c = probe(local_file(args[1])?)?
+            checked_clock(c)?
+            bloodshot.measure_stdout("${std.json.encode(c)}\n")?
+        }
         "render" | "frame" => export_video(args)?
         "verify" => {
-            if args.len() != 3 { fail usage("verify needs a reference and a candidate") }
-            let v = verify_files(args[1], args[2])?
+            if args.len() != 3 && (args.len() != 4 || (args[3] != "--native" && args[3] != "--bgra")) {
+                fail usage("verify needs a reference and a candidate, optionally --native or --bgra")
+            }
+            let native: Option<bool> = if args.len() == 4 { .Some(args[3] == "--native") } else { .None }
+            let v = verify_files(args[1], args[2], native)?
             bloodshot.measure_stdout("${std.json.encode(v)}\n")?
             if !v.exact { return 1 }
         }

@@ -1,0 +1,107 @@
+namespace rea.transit
+
+// A silent four-shot reference. Geometry, masks and type come from Bloodshot.
+// Each second has its own motion so a cut error is visible in the report.
+priv const NAVY: u32 = 0x101e36
+priv const CREAM: u32 = 0xfaf4dd
+priv const SKY: u32 = 0xa5ddfb
+priv const RED: u32 = 0xff5739
+priv const GOLD: u32 = 0xffce35
+priv const BLUE: u32 = 0x2451cb
+
+priv fn bar(mut v: ui.View<bloodshot.PreviewMsg>, name: str, x: f32, y: f32, w: f32, h: f32, rgb: u32) {
+    let _ = bloodshot.draw_panel_spec(mut v, name, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec { fill: ui.Color.from_rgb(rgb, 1.0) })
+}
+
+priv fn dot(mut v: ui.View<bloodshot.PreviewMsg>, name: str, x: f32, y: f32, radius: f32, rgb: u32) {
+    let d = radius * 2.0
+    let loc = bloodshot.place(mut v, "$name-pos", x-radius, y-radius, d, d)
+    let style = v.style(ui.Style { corners: .Circle, radius, bg: .Some(ui.Color.from_rgb(rgb, 1.0)) })
+    v.stack(name, ui.Box { style, w: .Fixed { pt: d }, h: .Fixed { pt: d } }) { mut v => }
+    v.end(move loc)
+}
+
+priv fn type_line(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage,
+    name: str, text: str, x: f32, y: f32, size: f32, rgb: u32) {
+    bloodshot.draw_text_spec(mut v, mut stage, name, text,
+        bloodshot.TextSpec { x, y, size_pt: size, face: ui.FACE_SEMIBOLD, ink: ui.Color.from_rgb(rgb, 1.0) })
+}
+
+pub struct Transit { }
+
+impl bloodshot.Painter for Transit {
+    fn draw(rig: Transit, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let cut = sample.frame / 24
+        let k = (sample.frame % 24).to_f32()
+        let t = k / 23.0
+        let u = t * t * (3.0 - 2.0 * t)
+        let paper = match cut { 0 => NAVY, 1 => CREAM, 2 => BLUE, _ => RED }
+        let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(paper, 1.0)) })
+        v.stack("root", ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
+            if cut == 0 {
+                // One sun, one orbit, one incoming moon.
+                dot(mut v, "ring", 465.0, 180.0, 145.0, SKY)
+                dot(mut v, "hole", 465.0, 180.0, 144.0, NAVY)
+                dot(mut v, "sun", 465.0, 180.0, 106.0, GOLD)
+                dot(mut v, "penumbra", 514.0 - 81.0 * u, 180.0, 87.0, RED)
+                dot(mut v, "moon", 546.0 - 81.0 * u, 180.0, 76.0, NAVY)
+                let angle = -1.12 + t.to_f64() * 2.8
+                dot(mut v, "orbiter", 465.0 + 144.5 * std.f64.cos(angle).to_f32(),
+                    180.0 + 144.5 * std.f64.sin(angle).to_f32(), 6.0, CREAM)
+                type_line(mut v, mut stage, "title", "Transit", 32.0, 124.0, 66.0, CREAM)
+                type_line(mut v, mut stage, "subtitle", "A study of light in motion", 36.0, 211.0, 15.0, SKY)
+                bar(mut v, "horizon", 36.0, 299.0, 242.0, 1.0, SKY)
+                bar(mut v, "progress", 36.0, 297.0, 10.0 + 232.0 * u, 5.0, RED)
+            } else if cut == 1 {
+                // A pure vector sequence that can be recovered from pixel runs.
+                for i in 0..7u64 {
+                    let offset = if i % 2 == 0 { k * 3.0 } else { 69.0 - k * 3.0 }
+                    let ink = match i % 3 { 0 => RED, 1 => BLUE, _ => NAVY }
+                    bar(mut v, "screen$i", 78.0 + 72.0 * i.to_f32(), 48.0 + offset, 52.0, 195.0, ink)
+                }
+            } else if cut == 2 {
+                // Move a light through a repeated aperture.
+                let x = 109.0 + 422.0 * u
+                dot(mut v, "glow", x, 180.0, 106.0, CREAM)
+                dot(mut v, "core", x, 180.0, 80.0, GOLD)
+                for i in 0..12u64 {
+                    bar(mut v, "slit$i", 40.0 + 48.0 * i.to_f32(), 31.0, 23.0, 298.0, NAVY)
+                }
+            } else {
+                let r = 56.0 + 75.0 * u
+                dot(mut v, "planet", 320.0, 180.0, r, NAVY)
+                dot(mut v, "orbit", 320.0, 180.0, r - 19.0, GOLD)
+                dot(mut v, "disk", 320.0, 180.0, r - 25.0, RED)
+                dot(mut v, "light", 320.0 + r - 22.0, 180.0, 15.0, CREAM)
+                bar(mut v, "axis-a", 32.0, 179.0, 270.0 - r, 2.0, NAVY)
+                bar(mut v, "axis-b", 338.0 + r, 179.0, 270.0 - r, 2.0, NAVY)
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try {
+            let seq = bloodshot.Seq.new()
+            let _ = seq.beat("Orbit")
+            seq.seek(1000000000)
+            let _ = seq.beat("Shutters")
+            seq.seek(2000000000)
+            let _ = seq.beat("Aperture")
+            seq.seek(3000000000)
+            let _ = seq.beat("Alignment")
+            seq.seek(4000000000)
+            let spec = bloodshot.CanvasSpec {
+                width_px: bloodshot.EvenPx(640u32), height_px: bloodshot.EvenPx(360u32), scale: .OneX,
+                fps: bloodshot.Fps(24u32), shutter_samples: bloodshot.SubSamples(1u8), shutter_deg: bloodshot.ShutterDeg(0u16)
+            }
+            bloodshot.run_cli(bloodshot.Scene<Transit> {
+                title: "Transit", spec, duration_ns: 4000000000, tl: seq.compile_timeline()?,
+                rig: Transit {}, cuts: [1000000000, 2000000000, 3000000000], audio: []
+            })
+        } catch {
+            e => { std.sys.Stdio.eprintln(e.detail); 1u8 }
+        }
+    }
+}

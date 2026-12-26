@@ -36,28 +36,11 @@ priv fn same_layers(a: Drawing, b: Drawing) -> bool {
     true
 }
 
-priv fn extends_line(a: Drawing, b: Drawing, c: Drawing) -> bool {
-    if !same_layers(b, c) { return false }
-    for i in 0..a.shapes.len() {
-        let x = a.shapes[i]
-        let y = b.shapes[i]
-        let z = c.shapes[i]
-        if !linear(x.x, y.x, z.x) || !linear(x.y, y.y, z.y) ||
-            !linear(x.width, y.width, z.width) || !linear(x.height, y.height, z.height) { return false }
-    }
-    true
-}
-
 priv fn paint_end(p: Project, first: u64, stop: u64, drawing: Drawing) -> u64 {
     let end = first + 1
-    if end < stop && p.poses[end].drawing is .Some(d) && same_layers(drawing, d) {
-        end += 1
-        while end < stop {
-            if p.poses[end].drawing is .Some(c) && p.poses[end - 1].drawing is .Some(b) &&
-                p.poses[end - 2].drawing is .Some(a) && extends_line(a, b, c) {
-                end += 1
-            } else { break }
-        }
+    while end < stop && end - first < 240 {
+        if p.poses[end].drawing is .Some(d) && same_layers(drawing, d) { end += 1 }
+        else { break }
     }
     end
 }
@@ -76,21 +59,44 @@ priv fn coordinate(first: u64, a: u64, b: u64) -> str {
     "$a + ${b - a} * $dt"
 }
 
-priv fn emit_paint(mut out: str, first: u64, end: u64, d: Drawing, next: Drawing) {
-    out.push("    for i in ${first}u64..${end}u64 {\n")
-    out.push("        p.paint(i, ${literal(d.background)}, [")
+priv fn attr(s: Shape, field: str) -> u64 {
+    match field { "x" => s.x, "y" => s.y, "w" => s.width, _ => s.height }
+}
+
+// A non-linear trajectory should still be editable in one place. Constant
+// and linear properties become expressions, other paths become frame samples.
+priv fn path_expr(p: Project, mut out: str, first: u64, end: u64, j: u64, field: str) -> str {
+    let vals: Vec<u64> = []
+    let straight = true
+    for i in first..end {
+        if p.poses[i].drawing is .Some(d) {
+            let v = attr(d.shapes[j], field)
+            let n = vals.len()
+            if n >= 2 && !linear(vals[n-2], vals[n-1], v) { straight = false }
+            vals.push(v)
+        }
+    }
+    if straight { return coordinate(first, vals[0], vals.get_cloned(1) ?? vals[0]) }
+    let name = "${field}_${first}_$j"
+    out.push("    let $name: Vec<u64> = ${std.json.encode(vals)}\n")
+    if first == 0 { "$name[i]" } else { "$name[i - $first]" }
+}
+
+priv fn emit_paint(p: Project, mut out: str, first: u64, end: u64, d: Drawing) {
+    let body = "    for i in ${first}u64..${end}u64 {\n"
+    body.push("        p.paint(i, ${literal(d.background)}, [")
     for j in 0..d.shapes.len() {
         let a = d.shapes[j]
-        let b = next.shapes[j]
         let f = if a.kind == "rect" { "rect" } else { "disk" }
-        let x = coordinate(first, a.x, b.x)
-        let y = coordinate(first, a.y, b.y)
-        let w = coordinate(first, a.width, b.width)
-        let h = coordinate(first, a.height, b.height)
-        out.push("\n            $f($x, $y, $w, $h, ${literal(a.rgb)}),")
+        let x = path_expr(p, mut out, first, end, j, "x")
+        let y = path_expr(p, mut out, first, end, j, "y")
+        let w = path_expr(p, mut out, first, end, j, "w")
+        let h = path_expr(p, mut out, first, end, j, "h")
+        body.push("\n            $f($x, $y, $w, $h, ${literal(a.rgb)}),")
     }
-    if !d.shapes.is_empty() { out.push("\n        ") }
-    out.push("])\n    }\n")
+    if !d.shapes.is_empty() { body.push("\n        ") }
+    body.push("])\n    }\n")
+    out.push(body)
 }
 
 /// Emit numbers and a fixed vocabulary only. Filenames, captions, descriptive
@@ -108,15 +114,13 @@ pub fn authored(p: Project) -> str {
         out.push("    // Shot ${shot + 1}, frames $i through ${stop - 1}\n")
         while i < stop {
             // Large irregular runs stay data-driven to keep compilation bounded.
-            if statements >= 512 {
+            if statements >= 512 || out.len() > 98304 {
                 out.push("    // From frame $i onward, use the measured poses in scene.json.\n}\n")
                 return out
             }
             if p.poses[i].drawing is .Some(d) {
                 let end = paint_end(p, i, stop, d)
-                if end > i + 1 && p.poses[i + 1].drawing is .Some(next) {
-                    emit_paint(mut out, i, end, d, next)
-                } else { emit_paint(mut out, i, end, d, d) }
+                emit_paint(p, mut out, i, end, d)
                 statements += d.shapes.len() + 1
                 i = end
             } else {

@@ -13,12 +13,14 @@ pub struct Shape {
     pub confidence: f64,
 }
 
-/// Layers in paint order. Coverage counts exact RGB matches, including the background.
+/// Layers in paint order. Coverage is a lower bound on mask RGB agreement,
+/// including background. The final raster error is measured separately.
 @derive(std.Json)
 pub struct Drawing {
     pub background: u32,
     pub shapes: Vec<Shape>,
     pub coverage: f64,
+    pub fitted: bool = false
 }
 
 @derive(Copy)
@@ -136,12 +138,70 @@ priv fn traceFit(runs: [TraceRun], b: TraceBox) -> TraceFit {
     TraceFit { bounds: b, circle: circle > rect, confidence: std.num.max(rect, circle) }
 }
 
+// A fully occluded column carries no boundary evidence. For each remaining
+// column, the vertical chord gives h² + x² = 2 cx x + r² - cx², where h is
+// the half-height. Fitting this line recovers a disk behind a grid or cutout.
+priv fn chord_disk(runs: [TraceRun], b: TraceBox, width: u64, height: u64) -> Option<TraceBox> {
+    let w = b.right - b.x
+    if w < 12 || b.bottom - b.y < 12 { return .None }
+    let low = Vec.filled(w, height)
+    let high = Vec.filled(w, 0u64)
+    for run in runs {
+        if run.rgb != b.rgb || run.y < b.y || run.y >= b.bottom { continue }
+        let left = std.num.max(run.left, b.x)
+        let right = std.num.min(run.right, b.right)
+        if right <= left { continue }
+        for x in left..right {
+            low[x - b.x] = std.num.min(low[x - b.x], run.y)
+            high[x - b.x] = std.num.max(high[x - b.x], run.y + 1)
+        }
+    }
+    let n: f64 = 0.0
+    let sum = 0.0
+    let sum2 = 0.0
+    let sy = 0.0
+    let total = 0.0
+    let cross = 0.0
+    for j in 0..w {
+        if high[j] <= low[j] + 1 { continue }
+        let x = j.to_f64() + 0.5
+        let h = (high[j] - low[j]).to_f64() * 0.5
+        let q = x * x + h * h
+        n += 1.0
+        sum += x
+        sum2 += x * x
+        sy += (high[j] + low[j]).to_f64() * 0.5
+        total += q
+        cross += x * q
+    }
+    let variation = n * sum2 - sum * sum
+    if n < 8.0 || variation < 1.0 { return .None }
+    let cx = (n * cross - sum * total) * 0.5 / variation
+    let cy = sy / n
+    let rr = (total - 2.0 * cx * sum) / n + cx * cx
+    if rr <= 0.0 { return .None }
+    let r = rr.sqrt()
+    let size = (r * 2.0).round()
+    let x = (b.x.to_f64() + cx - size * 0.5).round()
+    let y = (cy - size * 0.5).round()
+    if size < 4.0 || size > 2.0 * w.to_f64() || x < 0.0 || y < 0.0 ||
+        x + size > width.to_f64() || y + size > height.to_f64() ||
+        x > b.x.to_f64() + 2.0 || y > b.y.to_f64() + 2.0 ||
+        x + size + 2.0 < b.right.to_f64() || y + size + 2.0 < b.bottom.to_f64() { return .None }
+    .Some(TraceBox { x: x.to_u64(), y: y.to_u64(), right: (x + size).to_u64(), bottom: (y + size).to_u64(), rgb: b.rgb })
+}
+
 // If one extremity is hidden, try both anchors of the surviving diameter.
 priv fn traceCandidate(runs: [TraceRun], b: TraceBox, width: u64, height: u64) -> TraceFit {
     let best = traceFit(runs, b)
     let w = b.right - b.x
     let h = b.bottom - b.y
-    if best.confidence == 1.0 || w == h || w > 2 * h || h > 2 * w { return best }
+    if best.confidence == 1.0 || w > 2 * h || h > 2 * w { return best }
+    if best.confidence < 0.995 && chord_disk(runs, b, width, height) is .Some(guess) {
+        let fitted = traceFit(runs, guess)
+        if fitted.circle && fitted.confidence > best.confidence { best = fitted }
+    }
+    if w == h { return best }
     let d = std.num.max(w, h)
     if b.x + d <= width && b.y + d <= height {
         let fit = traceFit(runs, TraceBox { right: b.x + d, bottom: b.y + d, ..b })
@@ -154,11 +214,30 @@ priv fn traceCandidate(runs: [TraceRun], b: TraceBox, width: u64, height: u64) -
     best
 }
 
+// A small disk can obscure a larger one while both are nearly complete.
+// Prefer peeling the object with less absolute occlusion in this case.
+priv fn frontmost(a: TraceFit, b: TraceFit) -> bool {
+    if a.circle && b.circle && a.confidence > 0.94 && b.confidence > 0.94 {
+        let x = (a.bounds.right - a.bounds.x).to_f64()
+        let y = (b.bounds.right - b.bounds.x).to_f64()
+        return x*x * (1.0 - a.confidence) < y*y * (1.0 - b.confidence)
+    }
+    a.confidence > b.confidence
+}
+
 // Remove covered intervals. Each source pixel is charged at most once, to its topmost layer.
-priv fn tracePeel(mut runs: Vec<TraceRun>, b: TraceBox, circle: bool) -> u64 {
+priv fn tracePeel(mut runs: Vec<TraceRun>, b: TraceBox, circle: bool, whole: bool) -> u64 {
     let rest: Vec<TraceRun> = Vec.with_capacity(runs.len())
     let errors: u64 = 0
     for run in runs {
+        // A whole-color fit has no other layers in this ink. Any remaining
+        // fringe is error, and must never become a new object on the next pass.
+        if whole && run.rgb == b.rgb {
+            let visible = if run.y < b.y || run.y >= b.bottom { 0u64 }
+                else { traceOverlap(run, b, if circle { traceInset(b, run.y) } else { 0 }) }
+            errors += run.right - run.left - visible
+            continue
+        }
         if run.y < b.y || run.y >= b.bottom {
             rest.push(run)
             continue
@@ -199,22 +278,43 @@ pub fn trace(pixels: [u8], width: u64, height: u64) -> Option<Drawing> {
         for i in 1..boxes.len() {
             if best.confidence == 1.0 { break }
             let next = traceCandidate(runs, boxes[i], width, height)
-            if next.confidence > best.confidence {
+            if frontmost(next, best) {
                 best = next
                 index = i
             }
         }
-        if !separate && best.confidence < 1.0 {
+        // A strong round edge often leaves isolated antialiasing pixels.
+        // Splitting those first can exhaust the layer budget.
+        if !separate && best.confidence < (if best.circle { 0.94 } else { 0.995 }) {
             separate = true
             let .Some(parts) = traceBoxes(runs, background, palette, separate) else { return .None }
             if parts.len() + shapes.len() > 32 { return .None }
             boxes = move parts
             continue
         }
+        // After a foreground grid is removed, its gaps can be disconnected
+        // fragments of a single disk. Fit their union before peeling more.
+        if separate && best.confidence < 1.0 {
+            if traceBoxes(runs, background, palette, false) is .Some(whole) {
+                let pick: Option<u64> = .None
+                for j in 0..whole.len() {
+                    let layer = traceCandidate(runs, whole[j], width, height)
+                    if layer.confidence > best.confidence || (layer.circle && layer.confidence > 0.93 && !best.circle) {
+                        best = layer
+                        pick = .Some(j)
+                    }
+                }
+                if pick is .Some(j) && best.confidence >= 0.85 {
+                    index = j
+                    boxes = whole.clone()
+                    separate = false
+                }
+            }
+        }
         if best.confidence < 0.85 { return .None }
         let b = best.bounds
         let _ = boxes.swap_remove(index) ?? b
-        errors += tracePeel(mut runs, b, best.circle)
+        errors += tracePeel(mut runs, b, best.circle, !separate)
         shapes.push(Shape {
             kind: if best.circle { "circle" } else { "rect" },
             x: b.x, y: b.y, width: b.right - b.x, height: b.bottom - b.y,

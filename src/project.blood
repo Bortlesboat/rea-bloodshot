@@ -4,7 +4,9 @@ pub struct Import {
     pub threshold: f64 = 0.12
     pub cuts: Vec<u64> = []
     pub sound: bool = false
+    pub review: str = ""
     pub subtitle: str = ""
+    pub native: Option<bool> = .None
 }
 
 @derive(std.Json)
@@ -15,6 +17,8 @@ pub struct Summary {
     pub plates: u64
     pub exact_before_detail: u64
     pub detail_bytes: u64
+    pub native_detail_bytes: u64
+    pub native_format: str
     pub width: u64
     pub height: u64
     pub duration_ns: u64
@@ -25,6 +29,12 @@ pub struct Summary {
 pub fn summarize(p: Project, b: Breakdown) -> Summary {
     let bytes = 0u64
     let exact = 0u64
+    let native_bytes = 0u64
+    let native_format = ""
+    if b.native is .Some(t) {
+        native_format = t.format.clone()
+        for amount in t.detail_bytes { native_bytes += amount }
+    }
     let traced = 0u64
     for frame in b.frames {
         if frame.changed_pixels == 0 { exact += 1 }
@@ -33,14 +43,14 @@ pub fn summarize(p: Project, b: Breakdown) -> Summary {
     for shot in b.shots { traced += shot.frames_traced }
     Summary {
         frames: b.frames.len(), shots: b.shots.len(), traced, plates: p.plates.len(),
-        exact_before_detail: exact, detail_bytes: bytes,
+        exact_before_detail: exact, detail_bytes: bytes, native_detail_bytes: native_bytes, native_format,
         width: b.width, height: b.height, duration_ns: b.duration_ns,
         audio_included: b.audio_included, captions: b.cues.len()
     }
 }
 
 priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
-    -> Summary needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    -> Study needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let hash = file_digest(src)?
     let filename = std.path.file_name(src) ?? "input"
@@ -52,7 +62,8 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
     conform(src, take)?
     let video = bloodshot.VideoSource.open(take)?
     defer video.close()
-    let Scan { project, samples, hashes } = scan(mut video, move clock, options.threshold, options.cuts)?
+    let (result, review) = reviewed_scan(mut video, move clock, options, hash, false)?
+    let Scan { project, samples, hashes } = move result
     let base = Fingerprints { width: project.clock.width, height: project.clock.height, hashes: hashes.clone() }
     let check = compare(project.clock, base, project.clock, fingerprints(src)?)?
     insist(check)?
@@ -62,21 +73,27 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
     let report = Breakdown {
         source: filename.clone(), source_sha256: hash.clone(), clock_sha256: time_digest(project.clock),
         width: project.clock.width, height: project.clock.height, duration_ns: project.clock.ns(n),
-        variable: project.clock.variable, shots: [], frames: [], looks: [], threshold: options.threshold
+        variable: project.clock.variable, shots: [], frames: [], looks: [], threshold: options.threshold, review: review.clone()
+    }
+    if options.native ?? high_depth(project.clock.format) {
+        std.sys.Stdio.eprintln("Preserving native ${project.clock.format} samples")
+        report.native = .Some(collect_native(dir, src, take, project.clock)?)
     }
     inspect_tracks(src, dir, options.sound, options.subtitle, mut report)?
     bloodshot.write_text_file("$dir/scene.json", std.json.encode_pretty(project))?
     bloodshot.write_text_file("$dir/film.blood", authored(project))?
     std.sys.Stdio.eprintln("Checking Bloodshot geometry and measuring per-frame detail")
+    let previews: Vec<Preview> = []
+    let aspect = project.clock.aspect_x.to_f64() / project.clock.aspect_y.to_f64()
     let summary = if project.plates.is_empty() {
         let film = scene(move project, .None)?
-        measure_scene(dir, film, mut video, hashes, samples, mut report)?
+        measure_scene(dir, film, mut video, hashes, samples, mut report, mut previews)?
         summarize(film.rig.project, report)
     } else {
         let keys = open_plates(dir, project)?
         defer keys.close()
         let film = scene(move project, .Some(keys.plate()))?
-        measure_scene(dir, film, mut video, hashes, samples, mut report)?
+        measure_scene(dir, film, mut video, hashes, samples, mut report, mut previews)?
         summarize(film.rig.project, report)
     }
     if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during import") }
@@ -84,23 +101,28 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
     write_videomd(dir, filename, hash, report.shots) catch {
         e => fail bloodshot.err(.Io, "could not write VIDEO.md package")
     }
-    summary
+    Study { summary, evidence: move report, previews: move previews, aspect }
 }
 
 pub fn decompose(path: str, output: str, options: Import)
-    -> Summary needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    -> Study needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let src = local_file(path)?
     let clock = probe(src)?
     checked_clock(clock)?
+    let dir = prepare(output)?
+    errdefer { std.sys.Fs.remove_tree(dir) ?? () }
+    std.sys.Fs.create_dir("$dir/detail") catch { e => fail bloodshot.err(.Io, "cannot create detail directory") }
+    analyze(dir, src, move clock, options)?
+}
+
+pub fn prepare(output: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
     let _ = output_parent(output)?
     std.sys.Fs.create_dir_mode(output, 448u32) catch {
         e => fail bloodshot.err(.Io, "cannot create new project '$output'")
     }
     errdefer { std.sys.Fs.remove_tree(output) ?? () }
     let dir = std.sys.Fs.resolve(output) catch { e => fail bloodshot.err(.Io, "cannot resolve output path") }
-    for name in ["detail", "frames"] {
-        std.sys.Fs.create_dir("$dir/$name") catch { e => fail bloodshot.err(.Io, "cannot create $name directory") }
-    }
-    analyze(dir, src, move clock, options)?
+    std.sys.Fs.create_dir("$dir/frames") catch { e => fail bloodshot.err(.Io, "cannot create frames directory") }
+    dir
 }

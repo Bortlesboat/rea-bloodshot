@@ -5,7 +5,7 @@ umask 077
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 . "$root/scripts/environment"
 case "${1:-}" in
-    setup|build|test|check|lint|dev|engine|film)
+    setup|build|test|check|lint|dev|engine|film|demo)
         exec "$root/scripts/build" "$@" ;;
     e2e)
         shift

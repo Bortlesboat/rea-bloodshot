@@ -46,7 +46,7 @@ pub fn tool(program: str, move args: Vec<str>, limit: u64) -> Vec<u8>
 }
 
 pub fn probe(path: str) -> Clock needs { std.sys.Process } fails { bloodshot.Error } {
-    let fields = "stream=width,height,time_base,avg_frame_rate,r_frame_rate,duration_ts,start_pts,codec_name,pix_fmt,sample_aspect_ratio,color_primaries,color_transfer:stream_side_data=rotation:frame=best_effort_timestamp,pts,duration,pkt_duration"
+    let fields = "stream=width,height,time_base,avg_frame_rate,r_frame_rate,duration_ts,start_pts,codec_name,pix_fmt,sample_aspect_ratio,color_primaries,color_transfer,color_space,color_range:stream_side_data=rotation:frame=best_effort_timestamp,pts,duration,pkt_duration"
     let bytes = tool("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
         "-show_entries", fields, "-of", "json", "-i", path.clone()], 536870912)?
     let json = std.text.from_utf8(bytes) catch {

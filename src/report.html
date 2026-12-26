@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Rea · Film review</title>
+<style>
+:root{--ink:#152532;--muted:#516474;--blue:#2245c2;--paper:#edf1f4;--rule:#ccd5dc;--good:#166649;--well:#192333;font:15px/1.46 "Avenir Next",Inter,system-ui,sans-serif;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body,h1,h2,h3,figure,dl,dd,p{margin:0}
+body{max-width:1580px;margin:auto;padding:0 clamp(16px,4vw,68px) 40px}
+button{font:inherit;font-weight:550;line-height:1.25;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;color:inherit;background:none;border:1px solid var(--rule);border-radius:8px;padding:8px 12px}
+button:hover{background:#e8eef7}
+button:disabled{opacity:.38;cursor:default}
+:focus-visible{outline:3px solid #4988e9;outline-offset:3px}
+header,.row,nav,.controls,.identity,.meta,.status,.swatches{display:flex;align-items:center}
+header{padding:24px 0;gap:20px}
+.identity{font-size:28px;line-height:1;letter-spacing:-1.8px;font-weight:780;gap:10px}
+.identity svg{width:32px}
+.title{flex:1;min-width:0;padding-left:20px;border-left:1px solid #b9c6d2}
+h1{font-size:17px;letter-spacing:-.4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.meta,.small,.status,dt{font-size:13px;color:var(--muted)}
+.meta{gap:14px;flex-wrap:wrap}
+.status{color:var(--good);gap:7px;font-weight:650}
+.status::before{content:"";background:currentColor;width:9px;aspect-ratio:1;border-radius:50%}
+.status.partial{color:#845209}
+.row,nav{justify-content:space-between;gap:9px}
+main{display:grid;grid-template-columns:minmax(0,1.92fr) minmax(318px,1fr);background:white;border-radius:16px;overflow:hidden;border:1px solid var(--rule)}
+figure{min-width:0;background:var(--well);color:#f2f6ff;display:flex;flex-direction:column;justify-content:space-between;gap:18px;padding:17px 20px}
+figure .small{color:#bfcbdc}
+nav button{border:0;font-size:13px;border-radius:6px;color:#bfcbdc;padding:7px 11px}
+nav button[aria-pressed=true]{background:#ebf1fa;color:var(--ink)}
+nav button:hover{background:#344358}
+#view{min-height:140px;display:grid;place-items:center;position:relative;flex:1}
+#picture{display:block;width:min(100%,calc(var(--dar,1.7778) * min(53vh,615px)));aspect-ratio:var(--dar,1.7778);object-fit:fill}
+#picture:not([src]){visibility:hidden}
+#counter{color:#ebf1fa;white-space:nowrap;font-size:13px}
+.controls{gap:10px;justify-content:space-between;font-size:13px}
+.controls button{background:#344358;border:0;padding:7px 9px}
+.controls button:hover{background:#495c76}
+input[type=range]{width:100%;min-width:30px;accent-color:#97bdff;cursor:pointer}
+time{min-width:80px}
+aside{padding:clamp(18px,2.2vw,35px);display:flex;flex-direction:column;gap:17px}
+h2{font-size:clamp(23px,2.35vw,36px);line-height:1.09;letter-spacing:-.05em}
+h3{font-size:17px;line-height:1.28;letter-spacing:-.4px}
+.shotno{font-size:15px;font-weight:650;color:var(--blue)}
+#prev,#next{padding:4px 10px;font-size:19px}
+#timing{margin-top:7px}
+#sheet{padding-top:12px;border-top:1px solid var(--rule)}
+#sheet summary{color:var(--blue);font-size:14px}
+#sheet :is(input,textarea){display:block;color:var(--ink);padding:8px;width:100%;border-radius:7px;border:1px solid #b8c6d2;font:inherit;background:#f6f9fc;min-width:0}
+#sheet textarea{resize:vertical;min-height:66px}
+#sheet .pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,.45fr);gap:10px}
+#sheet label{display:block;margin-block:10px;color:var(--muted);font-size:13px}
+#sheet button{font-size:13px}
+#download{background:var(--blue);color:white;border-color:var(--blue)}
+#sheet .small{margin-top:9px}
+#sheet .row{flex-wrap:wrap}
+.shotno,article{overflow-wrap:anywhere}
+aside{min-width:0}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:baseline;gap:7px 15px;font-size:14px}
+dd{overflow-wrap:anywhere;font-weight:525}
+.swatches{gap:4px}
+.swatches span{height:28px;flex:1;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1);border-radius:4px}
+#colors{overflow-wrap:anywhere;font-size:12px;margin-top:6px}
+#plan{font-size:14px;color:#334b5e;max-width:65ch}
+.strip{margin:24px 0 18px}
+#shots{margin-top:10px;display:flex;gap:10px;overflow-x:auto;padding:4px 4px 10px}
+#shots button{display:grid;justify-items:flex-start;flex:0 0 clamp(120px,13vw,190px);gap:8px;font-size:12px;padding:6px 6px 8px;border:1px solid transparent;color:#475f70;line-height:1.25}
+#shots button[aria-pressed=true]{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue);color:var(--blue);background:white}
+#shots img{width:100%;object-fit:contain;background:var(--well);border-radius:4px;aspect-ratio:16/9}
+#shots .row{width:100%;padding:0 3px}
+section.frame{background:white;border:1px solid var(--rule);padding:19px 23px 17px;border-radius:14px}
+#graph{position:relative;height:74px;margin:17px 0 10px}
+#chart{width:100%;height:100%;position:absolute;inset:0;cursor:crosshair}
+#needle{position:absolute;width:2px;background:var(--blue);height:100%;pointer-events:none}
+#needle:before{content:"";position:absolute;top:-3px;left:-3px;width:8px;aspect-ratio:1;background:var(--blue);border-radius:8px}
+#stats{display:flex;flex-wrap:wrap;font-size:14px;gap:5px 28px;align-items:center}
+#stats b{color:var(--blue)}
+footer{margin-top:23px}
+details{padding:13px 0;border-bottom:1px solid var(--rule)}
+summary{cursor:pointer;font-weight:600;font-size:15px}
+details p,details dl{margin:10px 0;font-size:14px;max-width:90ch}
+#hash{overflow-wrap:anywhere}
+#cueList{max-height:320px;overflow:auto}
+#cueList button{margin:6px 10px 0 0;text-align:left;font-weight:450;white-space:pre-wrap}
+#printout{display:none}
+svg{flex:none}
+[hidden]{display:none!important}
+@media(max-width:960px){body{padding-inline:18px}main{grid-template-columns:minmax(0,1.4fr) minmax(295px,1fr)}aside{gap:13px}figure{padding:15px}.meta{gap:10px}header{gap:13px}.title{padding-left:14px}}
+@media(max-width:775px){main{display:block}header{flex-wrap:wrap;padding:17px 0;gap:12px}figure{gap:12px}#picture{width:min(100%,calc(var(--dar,1.7778) * 46vh))}.title{min-width:52%;padding-left:12px}.identity{font-size:23px}#print{margin-left:auto}#view{min-height:95px}h1{font-size:15px}.meta{font-size:12px;gap:0 12px}aside{padding:20px}.row{flex-wrap:wrap}.frame .small{line-height:1.4}.strip{margin:19px 0 12px}section.frame{padding:15px}.swatches span{height:22px}#shots button{flex-basis:120px}}
+@media(max-width:420px){body{padding-inline:11px}.identity svg{width:25px}nav button{padding:6px 7px}nav{gap:4px}.controls{gap:6px}time{min-width:71px}aside{padding:15px}#counter{font-size:12px}.controls button{padding:7px}dl{gap:6px 11px}}
+@media print{body{padding:0;max-width:none;font-size:11pt}main,.strip,.frame,button,#print{display:none}#printout{display:block}#printout article{display:grid;grid-template-columns:30% 1fr;gap:18px;margin:21px 0;break-inside:avoid}#printout img{width:100%;max-height:180px;object-fit:contain}article p{font-size:10pt}details>*{display:block}summary{list-style:none}footer{margin-top:0}}
+</style>
+</head>
+<body>
+<header>
+<div class="identity"><svg viewBox="0 0 36 33" aria-hidden="true"><path fill="#2245c2" d="M8 1h13L11 15H0zm16 0h11L25 15H14zM0 18h11l10 14H8zm14 0h11l10 14H24z"/></svg>Rea</div>
+<div class="title"><h1 id="name"></h1><div class="meta"><span id="size"></span><span id="duration"></span><span id="rate"></span></div></div>
+<div class="status" id="status" role="status"></div><button id="print"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 5V1h8v4m0 7h3V5H1v7h3m0-3h8v6H4z"/></svg>Print report</button>
+</header>
+<main>
+<figure>
+<nav aria-label="Compare renders"><div><button id="ref" aria-pressed="true">Source</button><button id="base" aria-pressed="false">Bloodshot base</button></div><span id="counter"></span></nav>
+<div id="view"><img id="picture" alt=""></div>
+<div class="controls">
+<button id="play" aria-label="Play previews" title="Play previews">▶</button>
+<button id="back" aria-label="Previous preview" title="Previous preview (left arrow)">‹</button>
+<time id="clock"></time><input type="range" id="scrub" aria-label="Preview frame" min="0" value="0">
+<button id="forward" aria-label="Next preview" title="Next preview (right arrow)">›</button>
+</div>
+</figure>
+<aside>
+<div class="row"><span id="shotno" class="shotno"></span><div><button id="prev" aria-label="Previous shot">‹</button> <button id="next" aria-label="Next shot">›</button></div></div>
+<div><h2 id="method"></h2><div id="timing" class="small"></div></div>
+<div><div id="swatches" class="swatches"></div><div id="colors" class="small"></div></div>
+<dl><dt>Motion</dt><dd id="motion"></dd><dt>Light</dt><dd id="light"></dd><dt>Traced</dt><dd id="trace"></dd></dl>
+<p id="plan"></p>
+<details id="sheet">
+<summary>Review this shot</summary>
+<div class="pair"><label>Shot name<input id="label" type="text" maxlength="120" dir="auto"></label>
+<label>Key frame<input id="key" type="number" required step="1"></label></div>
+<label>Notes<textarea id="note" rows="2" maxlength="1800" dir="auto"></textarea></label>
+<div class="row"><button id="setkey">Use displayed frame</button><button id="download">Save review</button></div>
+<p class="small">Save all shots as review.json. Apply your choices on import with <code>--review review.json</code>.</p>
+</details>
+</aside>
+</main>
+<section class="strip"><div class="row"><h3 id="count">Shot sequence</h3><span class="small" id="sampling"></span></div><div id="shots"></div></section>
+<section class="frame">
+<div class="row"><h3>Pixels corrected per frame</h3><span class="small" id="matches"></span></div>
+<div id="graph" title="Select a frame to see its measurements and nearest earlier preview"><canvas id="chart" role="slider" tabindex="0" aria-label="Frame measurements" aria-valuemin="0"></canvas><div id="needle"></div></div>
+<div id="stats" aria-live="off"></div>
+</section>
+<footer>
+<details open><summary>Reconstruction evidence</summary>
+<dl><dt>Picture</dt><dd id="verdict"></dd><dt>Scene</dt><dd id="scene"></dd><dt>Layout</dt><dd id="layout"></dd><dt>Audio</dt><dd id="audio"></dd><dt>Source SHA-256</dt><dd id="hash"></dd></dl>
+<p class="small">Measurements cover the displayed BGRA8 channels, relative frame times and final duration. Base previews show the geometry and tracked images before pixel corrections. Preview images may be reduced. Frame numbers start at zero.</p>
+</details>
+<details id="captions" hidden><summary>Timed captions</summary><div id="cueList"></div></details>
+</footer>
+<div id="printout"></div>
+<script type="application/json" id="evidence">@@REA_DATA@@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const {summary:s,evidence:b,previews:p,aspect,verdict:v}=JSON.parse($('evidence').textContent);
+const write=(id,x)=>{$(id).textContent=x}, pressed=(el,state)=>el.setAttribute('aria-pressed',String(state));
+function node(tag,text){const el=document.createElement(tag);if(text!=null)el.textContent=text;return el}
+const pad=n=>String(n).padStart(2,'0'), num=n=>n.toLocaleString('en-US');
+const time=ns=>{const ms=Math.round(ns/1e6);return pad(Math.floor(ms/60000))+':'+pad(Math.floor(ms/1000)%60)+'.'+String(ms%1000).padStart(3,'0')};
+const size=n=>n>=1048576?(n/1048576).toFixed(2)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B';
+const url=x=>'data:image/png;base64,'+x;
+const byIndex=new Map(p.map((item,i)=>[item.index,i]));
+const picture=$('picture'),slider=$('scrub'),chart=$('chart');
+let index=0,shot=-1,showBase=false,inspected=0;
+document.title=b.source+' · Rea';
+write('name',b.source);
+write('size',s.width+' × '+s.height);
+write('duration',time(s.duration_ns));
+write('rate',num(s.frames)+' frames'+(b.variable?' · variable timing':''));
+write('count',s.shots===1?'One shot':num(s.shots)+' shots');
+write('status',v?.exact?num(v.matched_frames)+' / '+num(v.frame_count)+' frames verified':'Analysis only');
+$('status').classList.toggle('partial',!v?.exact);
+write('matches',num(s.exact_before_detail)+' of '+num(s.frames)+' frames matched before correction');
+write('sampling',p.length===s.frames?'All frames previewed':num(p.length)+' previews, every frame measured');
+write('verdict',v?.exact?'All decoded frames, aspect, color tags, presentation intervals and duration matched at export.'+
+    (v.native_format?' Every '+v.native_format+' sample also matched.':''):'No exported master was checked.');
+write('scene',num(s.traced)+' traced frames, '+num(s.plates)+(s.plates===1?' key picture, ':' key pictures, ')+size(s.detail_bytes)+' of display corrections.'+(s.native_detail_bytes?' Native planes used '+size(s.native_detail_bytes)+' more.':''));
+write('layout',b.verified_layout?'Bloodshot found no layout issues.':'Review bloodshot-qa.json for flagged frames.');
+write('audio',!b.audio_present?'No audio stream.':(b.audio_included?'PCM24 included.':'Silent export.')+(b.integrated_lufs!=null?' '+b.integrated_lufs.toFixed(1)+' LUFS.':''));
+write('hash',b.source_sha256);
+$('print').onclick=()=>window.print();
+slider.max=p.length-1;
+chart.setAttribute('aria-valuemax',s.frames-1);
+for(const [i,a] of b.shots.entries()){
+    const button=node('button'),image=node('img'),label=node('span');
+    button.onclick=()=>select(byIndex.get(a.start));
+    button.setAttribute('aria-label','Shot '+(i+1)+' at '+time(a.start_ns));
+    image.src=url(p[byIndex.get(a.key)].reference);image.alt='';image.loading='lazy';
+    label.className='row';label.append(node('b',pad(i+1)),node('span',time(a.start_ns)));
+    button.append(image,label);$('shots').append(button);
+}
+function inspect(i){
+    inspected=Math.max(0,Math.min(s.frames-1,i));
+    const f=b.frames[inspected];
+    const area=s.width*s.height;
+    const pct=f.changed_pixels/area*100;
+    const text=num(f.changed_pixels)+' pixels ('+(pct>0&&pct<.01?'<0.01':pct.toFixed(2))+'%)';
+    $('needle').style.left=100*(inspected+.5)/s.frames+'%';
+    $('stats').replaceChildren(node('b','Frame '+num(inspected)),node('span',time(f.time_ns)),node('span',text),
+        node('span','Max error '+f.max_error+'/255'),node('span','Sampled SSIM '+f.sampled_ssim.toFixed(4)),node('span',size(f.detail_bytes)));
+    chart.setAttribute('aria-valuenow',inspected);chart.setAttribute('aria-valuetext','Frame '+inspected+', '+text);
+}
+function select(k){
+    index=Math.max(0,Math.min(p.length-1,k));const f=p[index],i=f.index;
+    slider.value=index;slider.setAttribute('aria-valuetext','Frame '+i+' at '+time(b.frames[i].time_ns));
+    picture.src=url(showBase&&f.base?f.base:f.reference);
+    picture.alt=(showBase?'Bloodshot base':'Source')+' frame '+i;
+    picture.style.setProperty('--dar',String(s.width*aspect/s.height));
+    write('clock',time(b.frames[i].time_ns));write('counter','Frame '+num(i));
+    $('back').disabled=index===0;$('forward').disabled=index===p.length-1;
+    inspect(i);
+    const j=b.shots.findIndex(a=>i>=a.start&&i<a.end);
+    if(j===shot)return;
+    if(shot>=0)pressed($('shots').children[shot],false);
+    shot=j;
+    const a=b.shots[j],active=$('shots').children[j];pressed(active,true);
+    if(active.getBoundingClientRect().right>$('shots').getBoundingClientRect().right||active.getBoundingClientRect().left<$('shots').getBoundingClientRect().left)
+        $('shots').scrollLeft+=active.getBoundingClientRect().left-$('shots').getBoundingClientRect().left-5;
+    $('prev').disabled=j===0;$('next').disabled=j===s.shots-1;
+    const mark=b.review.shots[j];
+    $('label').value=mark.label;$('note').value=mark.note;
+    $('key').min=a.start;$('key').max=a.end-1;$('key').value=mark.key;
+    titleShot();write('method',a.method);
+    write('timing',time(a.start_ns)+' – '+time(a.end_ns)+' · '+(a.end-a.start)+' frames');
+    write('motion',a.motion);write('light',a.lighting);write('trace',a.frames_traced+' of '+(a.end-a.start)+' frames');
+    write('plan',a.plan);
+    $('swatches').replaceChildren();
+    for(const hex of b.looks[j].palette){
+        const chip=node('span');chip.style.backgroundColor=hex;chip.title=hex;$('swatches').append(chip);
+    }
+    write('colors',b.looks[j].palette.join('    '));
+}
+function titleShot(){
+    const name=b.review.shots[shot].label.trim();
+    write('shotno','Shot '+pad(shot+1)+' of '+pad(s.shots)+(name?' · '+name:''));
+}
+$('label').oninput=()=>{b.review.shots[shot].label=$('label').value;titleShot()};
+$('note').oninput=()=>{b.review.shots[shot].note=$('note').value};
+function setKey(i){
+    b.review.shots[shot].key=i;$('key').value=i;
+    const key=byIndex.get(i);
+    if(key!=null)$('shots').children[shot].querySelector('img').src=url(p[key].reference);
+}
+$('key').oninput=()=>{if($('key').validity.valid)setKey($('key').valueAsNumber)};
+$('key').onchange=()=>{if(!$('key').validity.valid){$('key').reportValidity();$('key').value=b.review.shots[shot].key}};
+$('setkey').onclick=()=>setKey(p[index].index);
+$('download').onclick=()=>{
+    const blob=new Blob([JSON.stringify(b.review,null,2)+'\n'],{type:'application/json'});
+    const link=node('a');link.href=URL.createObjectURL(blob);link.download='review.json';
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
+};
+let timer=0;
+function pause(){
+    cancelAnimationFrame(timer);timer=0;
+    $('play').textContent='▶';$('play').setAttribute('aria-label','Play previews');$('play').title='Play previews';
+}
+function play(){
+    if(timer){pause();return}
+    if(index===p.length-1)select(0);
+    const start=performance.now(),offset=b.frames[p[index].index].time_ns;
+    $('play').textContent='Ⅱ';$('play').setAttribute('aria-label','Pause previews');$('play').title='Pause previews';
+    function frame(now){
+        const t=offset+(now-start)*1e6;
+        let next=index;
+        while(next+1<p.length&&b.frames[p[next+1].index].time_ns<=t)next++;
+        if(next!==index)select(next);
+        if(t>=s.duration_ns)pause();else timer=requestAnimationFrame(frame);
+    }
+    timer=requestAnimationFrame(frame);
+}
+$('play').onclick=play;$('play').disabled=p.length<2;
+document.addEventListener('pointerdown',e=>{if(e.target.closest('button,input,textarea,canvas,summary')&&!e.target.closest('#play'))pause()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+function mode(base){showBase=base;pressed($('ref'),!base);pressed($('base'),base);select(index)}
+$('ref').onclick=()=>mode(false);$('base').onclick=()=>mode(true);
+$('prev').onclick=()=>select(byIndex.get(b.shots[shot-1].start));
+$('next').onclick=()=>select(byIndex.get(b.shots[shot+1].start));
+$('back').onclick=()=>select(index-1);$('forward').onclick=()=>select(index+1);
+slider.oninput=()=>select(+slider.value);
+function jump(i){
+    i=Math.max(0,Math.min(s.frames-1,i));
+    let lo=0,hi=p.length;
+    while(lo+1<hi){const mid=(lo+hi)>>1;if(p[mid].index<=i)lo=mid;else hi=mid}
+    select(lo);inspect(i);
+}
+function graph(){
+    const ratio=window.devicePixelRatio||1;
+    const W=chart.width=Math.max(1,Math.floor(chart.clientWidth*ratio)),H=chart.height=Math.max(1,Math.floor(chart.clientHeight*ratio));
+    const ctx=chart.getContext('2d');ctx.fillStyle='#eff3f9';ctx.fillRect(0,0,W,H);
+    const n=Math.min(W,s.frames),area=s.width*s.height;
+    for(let j=0;j<n;j++){
+        const start=Math.floor(j*s.frames/n),end=Math.floor((j+1)*s.frames/n);
+        let max=0;for(let i=start;i<end;i++)max=Math.max(max,b.frames[i].changed_pixels);
+        const h=Math.max(3*ratio,Math.round(max/area*H));
+        ctx.fillStyle=max?'#7994db':'#439578';
+        ctx.fillRect(Math.floor(j*W/n),H-h,Math.ceil(W/n)-(W/n>4?1:0),h);
+    }
+    ctx.fillStyle='#9eabba';
+    for(const a of b.shots)if(a.start)ctx.fillRect(W*a.start/s.frames,0,ratio,H);
+}
+document.addEventListener('keydown',e=>{
+    if(e.altKey||e.ctrlKey||e.metaKey||e.target.matches('input,textarea'))return;
+    const d=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0;
+    if(!d)return;e.preventDefault();pause();
+    if(e.target===chart)jump(inspected+d);else select(index+d);
+});
+const point=e=>Math.max(0,Math.min(s.frames-1,Math.floor(e.offsetX/chart.clientWidth*s.frames)));
+chart.onpointermove=e=>inspect(point(e));chart.onclick=e=>jump(point(e));
+window.addEventListener('resize',graph);
+if(b.cues.length){
+    $('captions').hidden=false;
+    for(const cue of b.cues){
+        const btn=node('button',time(cue.start_ns)+'  '+cue.text);
+        btn.onclick=()=>{const i=b.frames.findIndex(f=>f.time_ns>=cue.start_ns);jump(i<0?s.frames-1:i);picture.scrollIntoView({block:'nearest'})};
+        $('cueList').append(btn);
+    }
+}
+window.addEventListener('beforeprint',()=>{
+    const out=$('printout');out.replaceChildren();
+    for(const [i,a] of b.shots.entries()){
+        const article=node('article'),info=node('div'),image=node('img');
+        image.src=url(p[byIndex.get(a.start)].reference);
+        info.append(node('h3',pad(i+1)+'   '+(b.review.shots[i].label||a.method)),node('p',time(a.start_ns)+' – '+time(a.end_ns)),node('p',a.motion),node('p',a.plan),node('p',b.review.shots[i].note));
+        article.append(image,info);out.append(article);
+    }
+});
+select(0);graph();
+</script>
+</body>
+</html>

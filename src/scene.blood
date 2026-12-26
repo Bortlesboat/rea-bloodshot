@@ -124,8 +124,14 @@ pub struct Rig {
 }
 
 priv fn shape(mut v: ui.View<bloodshot.PreviewMsg>, key: str, r: ui.Rect, kind: str, fill: ui.Color) {
-    let radius = if kind == "circle" { std.num.min(r.w, r.h) * 0.5 } else { 0.0 }
-    let _ = bloodshot.draw_panel_spec(mut v, key, r, bloodshot.PanelSpec { fill, radius })
+    if kind == "circle" {
+        let group = bloodshot.place(mut v, "$key-pos", r.x, r.y, r.w, r.h)
+        let style = v.style(ui.Style { corners: .Circle, radius: std.num.min(r.w, r.h) * 0.5, bg: .Some(fill) })
+        v.stack(key, ui.Box { style, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } }) { mut _v => }
+        v.end(move group)
+    } else {
+        let _ = bloodshot.draw_panel_spec(mut v, key, r, bloodshot.PanelSpec { fill })
+    }
 }
 
 priv fn overlays(rig: Rig, frame: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {

@@ -159,3 +159,43 @@ test "trace accounts for a different disk boundary convention" {
     assert d.shapes[0].confidence >= 0.85 && d.shapes[0].confidence < 1.0
     assert d.coverage == traceMatches(d, frame, 64, 64).to_f64() / 4096.0
 }
+test "fit recovers an adjustable rectangle under quantization noise" {
+    let src = traceFrame(96, 72, { x, y =>
+        let color = if x >= 16 && x < 48 && y >= 24 && y < 54 { 0xec9c12u32 } else { 0x191633u32 }
+        color + ((x * 17 + y * 7) % 3).to_u32()
+    })
+    let .Some(d) = fit_graphic(src, 96, 72) else { assert false; return }
+    assert d.fitted && d.shapes.len() == 1
+    let s = d.shapes[0]
+    assert s.x == 16 && s.y == 24 && s.width == 32 && s.height == 30
+    assert d.coverage <= traceMatches(d, src, 96, 72).to_f64() / 6912.0 + 0.000001
+}
+
+test "fit decomposes a cutout with the ink of its canvas" {
+    let px = traceFrame(180, 140, { x, y =>
+        let dx = x.to_f64() - 89.5
+        let dy = y.to_f64() - 69.5
+        let r2 = dx * dx + dy * dy
+        if r2 >= 2704.0 || r2 < 1024.0 { 0xe74c31 }
+        else if r2 < 1444.0 { 0xfad420 }
+        else { 0x15203a }
+    })
+    let .Some(d) = fit_graphic(px, 180, 140) else { assert false; return }
+    assert d.shapes.len() == 3 && d.shapes[2].rgb == d.background
+    assert d.shapes[0].kind == "circle" && d.shapes[1].kind == "circle" && d.shapes[2].kind == "circle"
+    assert traceMatches(d, px, 180, 140) >= 25100
+}
+
+test "fit recovers the diameter of a disk behind repeated shutters" {
+    let px = traceFrame(240, 150, { x, y =>
+        let dx = x.to_f64() - 119.5
+        let dy = y.to_f64() - 74.5
+        if x % 30 < 12 && y > 3 && y < 146 { 0xf0f0f0 }
+        else if dx * dx + dy * dy < 3600.0 { 0x21de37 }
+        else { 0x101526 }
+    })
+    let .Some(d) = fit_graphic(px, 240, 150) else { assert false; return }
+    assert d.shapes.len() == 9 && d.shapes[0].kind == "circle"
+    assert d.shapes[0].width >= 118 && d.shapes[0].width <= 122
+    assert traceMatches(d, px, 240, 150) >= 35640
+}

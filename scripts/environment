@@ -13,6 +13,9 @@ native="${REA_NATIVE:-$root/target/native}"
 if [[ -d "$native/host/usr" ]]; then
     host="$native/host/usr"
     export WGPU_HOME="$native/gpu/wgpu-29.0.1.1"
+    if [[ -d "$host/share/fonts/truetype/noto" ]]; then
+        export XDG_DATA_HOME="$host/share"
+    fi
     export PATH="$native/ffmpeg/bin:$host/bin:$native/gpu/ubuntu/usr/bin:$PATH"
     export BLOOD_CC="$root/scripts/clang-linux" CC="$root/scripts/clang-linux"
     export CPATH="$host/include:$host/include/x86_64-linux-gnu:$host/include/fribidi:$host/include/freetype2:$host/include/harfbuzz:$native/ffmpeg/include${CPATH:+:$CPATH}"

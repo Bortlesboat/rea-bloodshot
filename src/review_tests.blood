@@ -1,0 +1,41 @@
+namespace rea
+
+test "review preserves hand-selected keys and labels across JSON" {
+    let r = Review { source_sha256: "clip", shots: [
+        Mark { start: 0, key: .Some(4), label: "First", note: "Hold" },
+        Mark { start: 6, key: .Some(9) }
+    ] }
+    let review = std.json.decode<Review>(std.json.encode(r))?
+    let starts = review.starts("clip", 10)?
+    assert starts.len() == 2 && starts[1] == 6
+    assert review.shots[0].label == "First" && review.shots[1].key == .Some(9)
+}
+
+priv fn rejected(r: Review, hash: str, n: u64) -> str {
+    let _ = r.starts(hash, n) catch { e => return e.detail }
+    ""
+}
+
+test "review rejects a recut and keys at the exclusive shot end" {
+    let r = Review { source_sha256: "clip", shots: [Mark { start: 0, key: .Some(4) }] }
+    assert !rejected(r, "other", 8).is_empty()
+    assert !rejected(r, "clip", 4).is_empty()
+    r.shots.push(Mark { start: 4 })
+    assert !rejected(r, "clip", 9).is_empty()
+    r.shots[0].key = .None
+    r.shots[1].start = 0
+    assert !rejected(r, "clip", 9).is_empty()
+}
+
+test "review treats hostile names and notes as data" {
+    let shot = Shot { start: 0, end: 4, start_ns: 0, end_ns: 1000,
+        method: "", evidence: "", motion: "", lighting: "", color: "", plan: "",
+        frames_traced: 0, changed_pixels: 0, detail_bytes: 0, label: "</script>",
+        note: "one\n![tracker](https://example.invalid)" }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("out")?
+        write_videomd("out", "test", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", [shot])?
+        let body = std.sys.Fs.read_text("out/video/shots/01.md")?
+        assert !body.contains("</script>") && !body.contains("![tracker]")
+    }
+}

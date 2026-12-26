@@ -14,6 +14,10 @@ pub struct Verdict {
     pub first_time_mismatch: Option<u64>
     pub duration_matches: bool
     pub pixel_format: str = "bgra8"
+    pub native_format: str = ""
+    pub matched_native_frames: Option<u64> = .None
+    pub first_native_mismatch: Option<u64> = .None
+    pub native_metadata_matches: Option<bool> = .None
 }
 
 pub struct Fingerprints {
@@ -25,9 +29,13 @@ pub struct Fingerprints {
 /// Decode independently of the analysis and rendering code. Passthrough keeps
 /// duplicates and the last sample, including on variable-rate streams.
 pub fn fingerprints(path: str) -> Fingerprints needs { std.sys.Process } fails { bloodshot.Error } {
+    raw_hashes(path, "bgra")?
+}
+
+pub fn raw_hashes(path: str, format: str) -> Fingerprints needs { std.sys.Process } fails { bloodshot.Error } {
     let out = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
         "-protocol_whitelist", "file", "-i", path.clone(), "-map", "0:v:0", "-an", "-sn", "-dn",
-        "-fps_mode", "passthrough", "-pix_fmt", "bgra", "-threads:v", "1",
+        "-fps_mode", "passthrough", "-pix_fmt", format.clone(), "-threads:v", "1",
         "-f", "framehash", "-hash", "sha256", "-"], 536870912)?
     let raw = std.text.from_utf8(out) catch { e => fail bloodshot.err(.Verify, "invalid checksum output") }
     let hashes: Vec<str> = []
@@ -100,7 +108,25 @@ pub fn compare(a: Clock, source: Fingerprints, b: Clock, output: Fingerprints) -
     }
 }
 
-pub fn verify_files(source: str, candidate: str) -> Verdict
+pub fn native_verdict(mut v: Verdict, clock: Clock, hashes: Vec<str>, candidate: str, output: Clock)
+    needs { std.sys.Process } fails { bloodshot.Error } {
+    if hashes.len() != clock.pts.len() { fail bloodshot.err(.Verify, "invalid native frame count") }
+    v.native_format = clock.format.clone()
+    let same = clock.format == output.format && clock.matrix == output.matrix && clock.range == output.range
+    v.native_metadata_matches = .Some(same)
+    let count = 0u64
+    if clock.format == output.format {
+        let actual = raw_hashes(candidate, clock.format)?
+        for i in 0..std.num.max(hashes.len(), actual.hashes.len()) {
+            if i < hashes.len() && i < actual.hashes.len() && hashes[i] == actual.hashes[i] { count += 1 }
+            else if v.first_native_mismatch.is_none() { v.first_native_mismatch = .Some(i) }
+        }
+    } else { v.first_native_mismatch = .Some(0) }
+    v.matched_native_frames = .Some(count)
+    v.exact = v.exact && same && count == hashes.len() && v.first_native_mismatch.is_none()
+}
+
+pub fn verify_files(source: str, candidate: str, native: Option<bool>) -> Verdict
     needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
     let path = local_file(candidate)?
     let clock = probe(path)?
@@ -111,10 +137,21 @@ pub fn verify_files(source: str, candidate: str) -> Verdict
         let p = load_project(source)?
         let b = load_breakdown(source)?
         check_pair(p, b)?
-        compare(p.clock, reference(b), clock, images)?
+        let v = compare(p.clock, reference(b), clock, images)?
+        if native ?? b.native.is_some() {
+            let .Some(t) = b.native else { fail bloodshot.err(.Verify, "project lacks native evidence") }
+            native_verdict(mut v, p.clock, t.hashes, path, clock)?
+        }
+        v
     } else {
         let original = local_file(source)?
-        compare(probe(original)?, fingerprints(original)?, clock, images)?
+        let c = probe(original)?
+        let v = compare(c, fingerprints(original)?, clock, images)?
+        if native ?? (high_depth(c.format) || (clock.codec == "ffv1" && clock.format == c.format)) {
+            let ref = raw_hashes(original, c.format)?
+            native_verdict(mut v, c, ref.hashes, path, clock)?
+        }
+        v
     }
 }
 

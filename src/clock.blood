@@ -17,6 +17,8 @@ pub struct Clock {
     pub aspect_y: u32 = 1
     pub primaries: u16 = 2
     pub transfer: u16 = 2
+    pub matrix: str = "unknown"
+    pub range: str = "unknown"
 }
 
 pub struct ClockError { pub detail: str }
@@ -41,10 +43,12 @@ priv struct ClockStream {
     sample_aspect_ratio: str = "1:1"
     color_primaries: str = ""
     color_transfer: str = ""
+    color_space: str = "unknown"
+    color_range: str = "unknown"
     side_data_list: Vec<Rotation> = []
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct Rotation {
     rotation: i64 = 0
 }
@@ -189,6 +193,7 @@ pub fn parse_clock(raw: str) -> Clock fails { ClockError } {
         aspect_x: if turned { ay.to_u32() } else { ax.to_u32() },
         aspect_y: if turned { ax.to_u32() } else { ay.to_u32() },
         primaries: color_primaries(stream.color_primaries), transfer: color_transfer(stream.color_transfer),
+        matrix: stream.color_space.clone(), range: stream.color_range.clone(),
         codec: stream.codec_name.clone(),
         format: stream.pix_fmt.clone(), num, den, pts, duration, variable,
     }
