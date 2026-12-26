@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Called from the launcher and compiler wrapper. No global toolchain changes.
 engine="${BLOODSHOT_ROOT:-$root/target/bloodshot}"
+export REA_ENGINE_DRIVER="$engine/scripts/bloodshot"
 revision="$(cat "$root/scripts/BLOODSHOT_REV")"
 tc="$engine/.toolchain/blood-0.0.23-f3fc22cb0/bin"
 export BLOOD_BIN="${BLOOD_BIN:-$tc/blood}"

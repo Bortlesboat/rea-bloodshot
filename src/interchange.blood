@@ -1,0 +1,197 @@
+namespace rea
+
+/// The project editor uses a single rational frame grid. The picture clock
+/// explicitly addresses frame numbers, including duplicate or held pictures.
+priv fn gcd(a: u64, b: u64) -> u64 {
+    let n = a
+    let d = b
+    while d > 0 {
+        let rem = n % d
+        n = d
+        d = rem
+    }
+    n
+}
+
+priv fn rate_string(a: u64, b: u64) -> str {
+    let n = gcd(a, b)
+    if b == n { "${a/n}" } else { "${a/n}/${b/n}" }
+}
+
+pub fn edit_rate(c: Clock) -> str {
+    let n = c.pts.len() * c.den
+    let d = c.duration.to_u64().checked_mul(c.num) ?? std.u64.MAX
+    if n <= d { return "1" }
+    if n >= 240 * d { return "240" }
+    if d / gcd(n, d) <= 1000000 { return rate_string(n, d) }
+    rate_string((n.to_f64() / d.to_f64() * 1000000.0).round().to_u64(), 1000000)
+}
+
+priv struct Edit {
+    media: Vec<str> = []
+    markers: Vec<str> = []
+    clips: Vec<str> = []
+}
+
+priv fn Edit.solid(mut e: Edit, id: str, rgb: u32, radius: u64) {
+    let color = "#"
+    color.push_hex_u64(rgb.to_u64(), 6)
+    e.media.push("\"$id\":{\"type\":\"solid\",\"color\":\"$color\",\"radius\":$radius}")
+}
+
+priv fn Edit.footage(mut e: Edit, id: str, start: u64, end: u64, sound: bool) {
+    e.clips.push("{\"id\":\"$id\",\"track\":0,\"src\":\"master\",\"at\":$start,\"in\":$start,\"duration\":${end-start},\"clock\":\"pictures\",\"audio\":$sound}")
+}
+
+// Reduce exact straight sections to their two endpoints. Timing is local to
+// each clip, so moving the clip carries its entire motion with it.
+priv fn curve(values: Vec<i64>, divisor: u64) -> str {
+    let fixed = for v in values { if v != values[0] { break false } } else { true }
+    if fixed { return std.json.encode(values[0].to_f64() / divisor.to_f64()) }
+    let keys: Vec<str> = []
+    for j in 0..values.len() {
+        if j > 0 && j+1 < values.len() && values[j-1] + values[j+1] == 2 * values[j] { continue }
+        let value = std.json.encode(values[j].to_f64() / divisor.to_f64())
+        keys.push("{\"at\":$j,\"value\":$value}")
+    }
+    "[${std.text.join(keys, ",")}]"
+}
+
+priv fn Edit.layer(mut e: Edit, p: Project, first: u64, end: u64, j: u64, initial: Shape) {
+    let track = j+1
+    let id = "layer_${first}_$track"
+    let w = initial.width + initial.width % 2
+    let h = initial.height + initial.height % 2
+    let xs: Vec<i64> = []
+    let ys: Vec<i64> = []
+    let widths: Vec<i64> = []
+    let heights: Vec<i64> = []
+    for i in first..end {
+        if p.poses[i].drawing is .Some(d) {
+            let s = d.shapes[j]
+            // An even generator rect is required. Move subpixel offsets into
+            // the transform and keep exact integer positions for even extents.
+            widths.push(s.width.to_i64())
+            heights.push(s.height.to_i64())
+            xs.push((s.x * 2 + s.width).to_i64())
+            ys.push((s.y * 2 + s.height).to_i64())
+            // Use the largest extent as the generator size so a growing bar
+            // never enlarges its initial one-pixel antialiased edge.
+            w = std.num.max(w, s.width + s.width % 2)
+            h = std.num.max(h, s.height + s.height % 2)
+        }
+    }
+    for k in 0..xs.len() { xs[k] -= w.to_i64(); ys[k] -= h.to_i64() }
+    e.solid(id, initial.rgb, if initial.kind == "circle" { w / 2 } else { 0 })
+    let transform = "{\"tx\":${curve(xs,2)},\"ty\":${curve(ys,2)},\"scale_x\":${curve(widths,w)},\"scale_y\":${curve(heights,h)}}"
+    e.clips.push("{\"id\":\"$id\",\"track\":$track,\"src\":\"$id\",\"at\":$first,\"in\":0,\"duration\":${end-first},\"rect\":[0,0,$w,$h],\"transform\":$transform}")
+}
+
+// A portable timeline can hold a key picture and animate its measured
+// similarity transform. Keep the media local to the new timeline directory.
+priv fn Edit.tracked(mut e: Edit, p: Project, first: u64, end: u64, key: u64) {
+    let id = "anchor_$first"
+    let x: Vec<i64> = []
+    let y: Vec<i64> = []
+    let z: Vec<i64> = []
+    let r: Vec<i64> = []
+    for i in first..end {
+        let m = p.poses[i].motion
+        x.push((m.x*1000000.0).round().to_i64())
+        y.push((m.y*1000000.0).round().to_i64())
+        z.push((m.zoom*1000000.0).round().to_i64())
+        r.push((m.angle*1000000.0).round().to_i64())
+    }
+    let scale = curve(z,1000000)
+    let transform = "{\"tx\":${curve(x,1000000)},\"ty\":${curve(y,1000000)},\"rotation\":${curve(r,1000000)},\"scale_x\":$scale,\"scale_y\":$scale}"
+    e.media.push("\"$id\":\"frames/$key-plate.png\"")
+    e.clips.push("{\"id\":\"$id\",\"track\":0,\"src\":\"$id\",\"at\":$first,\"in\":0,\"duration\":${end-first},\"transform\":$transform}")
+}
+
+priv fn Edit.span(mut e: Edit, p: Project, first: u64, stop: u64, portable: bool) {
+    let i = first
+    while i < stop {
+        if p.poses[i].drawing is .Some(d) {
+            let end = paint_end(p, i, stop, d)
+            let id = "canvas_$i"
+            if p.poses[i].plate is .Some(k) {
+                e.media.push("\"$id\":\"frames/$k-plate.png\"")
+            } else { e.solid(id, d.background, 0) }
+            e.clips.push("{\"id\":\"$id\",\"track\":0,\"src\":\"$id\",\"at\":$i,\"in\":0,\"duration\":${end-i}}")
+            for j in 0..d.shapes.len() { e.layer(p, i, end, j, d.shapes[j]) }
+            i = end
+        } else if portable {
+            let key = p.poses[i].plate ?? 0
+            let end = i+1
+            while end < stop && p.poses[end].plate == .Some(key) && p.poses[end].drawing.is_none() && end-i<240 { end+=1 }
+            e.tracked(p, i, end, key)
+            i = end
+        } else {
+            let end = i+1
+            while end < stop && p.poses[end].drawing.is_none() { end += 1 }
+            e.footage("picture_$i", i, end, false)
+            i = end
+        }
+    }
+}
+
+priv fn Edit.json(e: Edit, c: Clock) -> str fails { bloodshot.Error } {
+    let spec = canvas(c.width, c.height)?
+    let out = "{\n  \"version\":1,\n  \"size\":[${spec.width_px.to_u64()},${spec.height_px.to_u64()}],\n  \"rate\":\"${edit_rate(c)}\",\n"
+    out.push("  \"media\":{\n    ${std.text.join(e.media, ",\n    ")}\n  },\n")
+    out.push("  \"markers\":{\n    ${std.text.join(e.markers, ",\n    ")}\n  },\n")
+    out.push("  \"clips\":[\n    ${std.text.join(e.clips, ",\n    ")}\n  ]\n}\n")
+    out
+}
+
+/// The cut references the verified master by relative path. The alternative
+/// layer project replaces traced imagery with native generators and keyframes.
+/// No reference to the master is needed for a fully drawn, silent film.
+pub fn native_projects(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let cut = Edit {}
+    let layers = Edit {}
+    cut.media.push("\"master\":\"master.mov\"")
+    let footprint = for pose in p.poses { if pose.drawing.is_none() { break true } } else { false }
+    if footprint || b.audio_included { layers.media.push("\"master\":\"master.mov\"") }
+    if b.audio_included {
+        layers.clips.push("{\"id\":\"sound\",\"src\":\"master\",\"track\":33,\"at\":0,\"in\":0,\"duration\":${p.poses.len()},\"video\":false,\"clock\":\"pictures\"}")
+    }
+    let drawn = false
+    for j in 0..b.shots.len() {
+        let shot = b.shots[j]
+        let id = "shot${j+1}"
+        let key = "key${j+1}"
+        cut.footage(id, shot.start, shot.end, b.audio_included)
+        cut.markers.push("\"$id\":{\"clip\":\"$id\"},\"$key\":{\"clip\":\"$id\",\"offset\":${shot.key-shot.start}}")
+        layers.markers.push("\"$id\":${shot.start},\"$key\":${shot.key}")
+        layers.span(p, shot.start, shot.end, false)
+        if shot.frames_traced + shot.frames_hybrid > 0 { drawn = true }
+    }
+    write_new("$dir/edit.json", cut.json(p.clock)?)?
+    if drawn { write_new("$dir/layers.json", layers.json(p.clock)?)? }
+}
+
+/// Two native timelines with identical editable keyframes. The second adds
+/// only the differing pixels above the generators. Hiding that track exposes
+/// the original recovered motion for further editing in Bloodshot.
+pub fn portable_edits(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let edit = Edit {}
+    for j in 0..b.shots.len() {
+        let s = b.shots[j]
+        edit.markers.push("\"shot${j+1}\":${s.start},\"key${j+1}\":${s.key}")
+        edit.span(p, s.start, s.end, true)
+    }
+    write_new("$dir/layers.json", edit.json(p.clock)?)?
+    edit.media.push("\"detail\":\"detail.mov\"")
+    edit.clips.push("{\"id\":\"detail\",\"track\":64,\"src\":\"detail\",\"at\":0,\"in\":0,\"duration\":${p.poses.len()},\"audio\":false,\"clock\":\"pictures\"}")
+    write_new("$dir/finished.json", edit.json(p.clock)?)?
+}
+
+test "native editor keeps fractional rates and reduces linear keys" {
+    let c = Clock { width: 16, height: 16, codec: "raw", format: "rgb24", num: 1, den: 90000,
+        pts: [0,3003,6006], duration: 9009, variable: false }
+    assert edit_rate(c) == "30000/1001"
+    assert curve([0,2,4,6],2).contains("\"at\":3")
+    assert !curve([0,2,4,6],2).contains("\"at\":1")
+    assert curve([0,2,6],2).contains("\"at\":1")
+}

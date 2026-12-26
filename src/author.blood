@@ -4,7 +4,6 @@ namespace rea
 /// pixels. A drawing replaces the geometry but retains any camera keyframes.
 pub fn Project.paint(mut p: Project, i: u64, bg: u32, move shapes: Vec<Shape>) {
     p.poses[i].drawing = .Some(Drawing { background: bg, shapes: move shapes, coverage: 1.0 })
-    p.poses[i].plate = .None
 }
 
 pub fn rect(x: u64, y: u64, width: u64, height: u64, rgb: u32) -> Shape {
@@ -36,9 +35,9 @@ priv fn same_layers(a: Drawing, b: Drawing) -> bool {
     true
 }
 
-priv fn paint_end(p: Project, first: u64, stop: u64, drawing: Drawing) -> u64 {
+pub fn paint_end(p: Project, first: u64, stop: u64, drawing: Drawing) -> u64 {
     let end = first + 1
-    while end < stop && end - first < 240 {
+    while end < stop && end - first < 240 && p.poses[end].plate == p.poses[first].plate {
         if p.poses[end].drawing is .Some(d) && same_layers(drawing, d) { end += 1 }
         else { break }
     }
@@ -120,6 +119,9 @@ pub fn authored(p: Project) -> str {
             }
             if p.poses[i].drawing is .Some(d) {
                 let end = paint_end(p, i, stop, d)
+                if p.poses[i].plate is .Some(key) {
+                    out.push("    p.place($i, $end, $key, 0.0, 0.0, 1.0, 0.0)\n")
+                }
                 emit_paint(p, mut out, i, end, d)
                 statements += d.shapes.len() + 1
                 i = end

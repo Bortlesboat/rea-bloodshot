@@ -112,10 +112,11 @@ pub fn native_verdict(mut v: Verdict, clock: Clock, hashes: Vec<str>, candidate:
     needs { std.sys.Process } fails { bloodshot.Error } {
     if hashes.len() != clock.pts.len() { fail bloodshot.err(.Verify, "invalid native frame count") }
     v.native_format = clock.format.clone()
-    let same = clock.format == output.format && clock.matrix == output.matrix && clock.range == output.range
+    let compatible = clock.format == output.format || native_layout(clock.format) == output.format
+    let same = compatible && clock.matrix == output.matrix && clock.range == output.range
     v.native_metadata_matches = .Some(same)
     let count = 0u64
-    if clock.format == output.format {
+    if compatible {
         let actual = raw_hashes(candidate, clock.format)?
         for i in 0..std.num.max(hashes.len(), actual.hashes.len()) {
             if i < hashes.len() && i < actual.hashes.len() && hashes[i] == actual.hashes[i] { count += 1 }
@@ -147,7 +148,7 @@ pub fn verify_files(source: str, candidate: str, native: Option<bool>) -> Verdic
         let original = local_file(source)?
         let c = probe(original)?
         let v = compare(c, fingerprints(original)?, clock, images)?
-        if native ?? (high_depth(c.format) || (clock.codec == "ffv1" && clock.format == c.format)) {
+        if native ?? (preserve_planes(c.format) || (clock.codec == "ffv1" && clock.format == native_layout(c.format))) {
             let ref = raw_hashes(original, c.format)?
             native_verdict(mut v, c, ref.hashes, path, clock)?
         }

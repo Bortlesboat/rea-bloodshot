@@ -1,0 +1,177 @@
+namespace rea
+
+// Score a proposed foreground against a static key picture. The acceptance
+// decision uses byte errors over the entire image, including untouched pixels.
+priv fn test_drawing(anchor: [u8], raw: [u8], w: u64, d: Drawing) -> (u64,u64,u64) {
+    let rendered = anchor.to_vec()
+    for s in d.shapes {
+        for y in s.y..(s.y+s.height) {
+            let pad = foreground_inset(s,y)
+            for i in (y*w+s.x+pad)..(y*w+s.x+s.width-pad) {
+                rendered[4*i] = (s.rgb & 255u32).to_u8()
+                rendered[4*i+1] = ((s.rgb >> 8) & 255u32).to_u8()
+                rendered[4*i+2] = (s.rgb >> 16).to_u8()
+            }
+        }
+    }
+    let before = 0u64
+    let after = 0u64
+    let matches = 0u64
+    for i in 0..(raw.len()/4) {
+        let a = anchor.load_u32_le(4*i) & 0xffffffu32
+        let b = rendered.view_of().load_u32_le(4*i) & 0xffffffu32
+        let c = raw.load_u32_le(4*i) & 0xffffffu32
+        if a != c { before += delta_rgb(a,c) }
+        if b != c { after += delta_rgb(b,c) } else { matches += 1 }
+    }
+    (before,after,matches)
+}
+
+priv fn stable_roles(a: Drawing, b: Drawing) -> bool {
+    if a.shapes.len()!=b.shapes.len() { return false }
+    for i in 0..a.shapes.len() {
+        if a.shapes[i].rgb!=b.shapes[i].rgb || a.shapes[i].kind!=b.shapes[i].kind { return false }
+    }
+    true
+}
+
+priv fn moving_layer(first: Shape, next: Shape) -> bool {
+    first.x!=next.x || first.y!=next.y || first.width!=next.width || first.height!=next.height
+}
+
+// Keep a stationary shape only if it is part of the moving composition.
+// Isolated glyph strokes, for example, already belong to the background.
+priv fn prune_still(mut drawings: Vec<Drawing>) {
+    let active = Vec.filled(drawings[0].shapes.len(), false)
+    for frame in drawings {
+        for i in 0..active.len() {
+            if moving_layer(drawings[0].shapes[i], frame.shapes[i]) { active[i] = true }
+        }
+    }
+    let keep = active.clone()
+    for frame in drawings {
+        for i in 0..keep.len() {
+            if keep[i] { continue }
+            for j in 0..active.len() {
+                if active[j] && near_bounds(frame.shapes[i],frame.shapes[j],0) { keep[i]=true; break }
+            }
+        }
+    }
+    for frame in mut drawings {
+        let layers: Vec<Shape> = []
+        for i in 0..keep.len() {
+            if keep[i] { layers.push(frame.shapes[i].clone()) }
+        }
+        frame.shapes = move layers
+    }
+}
+
+// Repair an isolated size spike only between two equal-sized circle fits.
+// A real zoom or an intentional step will not meet this condition.
+priv fn bridge_sizes(mut drawings: Vec<Drawing>) {
+    for j in 1..(drawings.len()-1) {
+        for k in 0..drawings[j].shapes.len() {
+            let a = drawings[j-1].shapes[k].clone()
+            let b = drawings[j].shapes[k]
+            let c = drawings[j+1].shapes[k]
+            if b.kind != "circle" || a.width!=c.width || b.width==a.width ||
+                (b.width.to_i64()-a.width.to_i64()).unsigned_abs()*20 > a.width { continue }
+            let x = (a.x+c.x+1)/2
+            let y = (a.y+c.y+1)/2
+            if (x.to_i64()-b.x.to_i64()).unsigned_abs() > a.width/10 ||
+                (y.to_i64()-b.y.to_i64()).unsigned_abs() > a.width/10 { continue }
+            drawings[j].shapes[k].x=x
+            drawings[j].shapes[k].y=y
+            drawings[j].shapes[k].width=a.width
+            drawings[j].shapes[k].height=a.width
+        }
+    }
+}
+
+priv fn cover(d: Drawing, w: u64, h: u64) -> Vec<u8> {
+    let mask = Vec.filled(w*h, 0u8)
+    // A one-pixel margin includes blended edges of the original contours.
+    for s in d.shapes {
+        for y in s.y..(s.y+s.height) {
+            let pad = foreground_inset(s,y)
+            let x0 = std.num.max(1u64,s.x+pad)-1
+            let x1 = std.num.min(w,s.x+s.width-pad+1)
+            for row in (std.num.max(1u64,y)-1)..std.num.min(h,y+2) {
+                for x in x0..x1 { mask[row*w+x]=1 }
+            }
+        }
+    }
+    move mask
+}
+
+// Removing the objects from their initial positions keeps an editable plate
+// from showing two copies of a moving item. Prefer real revealed pixels.
+// Estimate never-visible pixels only on a locally uniform opaque background.
+pub fn reveal_plate(mut anchor: [u8], last: [u8], start: Drawing, end: Drawing, w: u64, h: u64) {
+    let a = cover(start,w,h)
+    let b = cover(end,w,h)
+    let bg = start.background
+    let count = 0u64
+    let flat = 0u64
+    for i in 0..(w*h) {
+        if a[i]!=0 { continue }
+        if (i>=w && a[i-w]!=0) || (i+w<w*h && a[i+w]!=0) ||
+            (i%w>0 && a[i-1]!=0) || (i%w+1<w && a[i+1]!=0) {
+            count+=1
+            if anchor[i*4+3]==255 && delta_rgb(anchor.load_u32_le(i*4) & 0xffffffu32,bg)<=12 { flat+=1 }
+        }
+    }
+    for i in 0..(w*h) {
+        if a[i]==0 { continue }
+        if b[i]==0 {
+            for k in 0..4u64 { anchor[i*4+k]=last[i*4+k] }
+        } else if count>16 && flat*5>=count*4 {
+            anchor[i*4]=(bg & 255u32).to_u8()
+            anchor[i*4+1]=((bg >> 8) & 255u32).to_u8()
+            anchor[i*4+2]=(bg >> 16).to_u8()
+            anchor[i*4+3]=255
+        }
+    }
+}
+
+pub fn extract_foreground(mut p: Project, mut source: bloodshot.VideoSource, key: u64, mut anchor: [u8])
+    -> bool needs { bloodshot.Host } fails { bloodshot.Error } {
+    let first = p.plates[key]
+    let end = first+1
+    while end < p.poses.len() && p.poses[end].plate == .Some(key) { end+=1 }
+    if end-first<3 { return false }
+    let w = p.clock.width
+    let h = p.clock.height
+    let seed = foreground(anchor,w,h,[])
+    if seed.is_empty() { return false }
+    let bg = inks(anchor,w,h)[0]
+    let draws: Vec<Drawing> = [Drawing { background:bg, shapes:move seed, coverage:0.0, fitted:true }]
+    let temp = std.bytes.Bytes.zeroed(anchor.len())
+    let before = 0u64
+    let after = 0u64
+    for i in first..end {
+        let dst = temp.slice_mut(0,anchor.len())
+        if i==first {
+            for j in 0..anchor.len() { dst[j]=anchor[j] }
+        } else {
+            read_frame(mut source,i,mut dst)?
+            let prev = draws.len()-1
+            let shapes = foreground(dst,w,h,draws[prev].shapes)
+            let d = Drawing { background:bg, shapes:move shapes, coverage:0.0, fitted:true }
+            link_shapes(draws[prev],mut d)
+            if !stable_roles(draws[prev],d) { return false }
+            draws.push(move d)
+        }
+        let (original, composed, matches) = test_drawing(anchor,dst,w,draws[i-first])
+        before += original
+        after += composed
+        draws[i-first].coverage = matches.to_f64()/(w*h).to_f64()
+    }
+    if before < w*h || after*2 >= before { return false }
+    bridge_sizes(mut draws)
+    prune_still(mut draws)
+    if draws[0].shapes.is_empty() { return false }
+    reveal_plate(mut anchor, temp.view_of(), draws[0], draws[draws.len()-1], w, h)
+    for i in first..end { p.poses[i].drawing = .Some(draws[i-first].clone()) }
+    true
+}

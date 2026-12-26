@@ -46,7 +46,7 @@ pub struct Breakdown {
 
 pub fn time_digest(clock: Clock) -> str { digest(std.json.encode(clock)) }
 
-priv fn rgb_sample(pixels: [u8], w: u64, h: u64, step: u64) -> Vec<u8> {
+pub fn rgb_sample(pixels: [u8], w: u64, h: u64, step: u64) -> Vec<u8> {
     let rgb = Vec.with_capacity<u8>(3 * ((w + step - 1) / step) * ((h + step - 1) / step))
     let y: u64 = 0
     while y < h {
@@ -89,13 +89,16 @@ priv fn evaluate(dir: str, index: u64, p: Project, base: [u8], source: [u8], has
 
 priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u64, end: u64) -> Shot {
     let traced = 0u64
+    let hybrid = 0u64
     let held = 0u64
     let changed = 0u64
     let bytes = 0u64
     let locked = 0u64
     let far = Motion {}
     for i in start..end {
-        if p.poses[i].drawing.is_some() { traced += 1 }
+        if p.poses[i].drawing.is_some() {
+            if p.poses[i].plate.is_some() { hybrid += 1 } else { traced += 1 }
+        }
         if i > start && frames[i].source_sha256 == frames[i - 1].source_sha256 { held += 1 }
         changed += frames[i].changed_pixels
         bytes += frames[i].detail_bytes
@@ -108,7 +111,8 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
     }
     let count = end - start
     let method = if traced == count { "Bloodshot shapes" }
-        else if traced > 0 { "Shapes and tracked plates" }
+        else if hybrid == count { "Shapes over a still" }
+        else if traced + hybrid > 0 { "Shapes and plates" }
         else if held + 1 == count { "Still plate" }
         else if locked > 0 { "Tracked plate" } else { "Plate and frame detail" }
     let motion = if count == 1 { "One frame" }
@@ -123,6 +127,8 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
         }
     let plan = if traced == count {
         "Adjust fill colors and shape bounds in the drawing poses."
+    } else if hybrid > 0 {
+        "Edit the foreground paths in film.blood or layers.json. The still background retains the original artwork."
     } else {
         "Use the key pictures in plates.mov and adjust the per-frame transform in scene.json."
     }
@@ -133,8 +139,8 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
     }
     Shot {
         start, end, start_ns: p.clock.ns(start), end_ns: p.clock.ns(end), method, motion, plan,
-        frames_traced: traced, changed_pixels: changed, detail_bytes: bytes,
-        evidence: "$traced of $count frames traced. ${look.evidence}",
+        frames_traced: traced, frames_hybrid: hybrid, changed_pixels: changed, detail_bytes: bytes,
+        evidence: "$traced of $count frames fully traced. $hybrid with foreground layers. ${look.evidence}",
         lighting: look.lighting.clone(), color: std.text.join(look.palette, ", ")
     }
 }
@@ -204,6 +210,14 @@ pub fn check_pair(p: Project, b: Breakdown) fails { bloodshot.Error } {
     if p.poses.len() != b.frames.len() || p.clock.width != b.width || p.clock.height != b.height ||
         time_digest(p.clock) != b.clock_sha256 {
         fail bloodshot.err(.Verify, "the project clock or dimensions changed")
+    }
+    if b.shots.len() != p.cuts.len() { fail bloodshot.err(.Verify, "shot count differs from the project") }
+    for j in 0..p.cuts.len() {
+        let shot = b.shots[j]
+        if shot.start!=p.cuts[j] || shot.end!=(p.cuts.get_cloned(j+1) ?? p.poses.len()) ||
+            shot.key<shot.start || shot.key>=shot.end {
+            fail bloodshot.err(.Verify, "inconsistent shot boundaries or key at shot ${j+1}")
+        }
     }
 }
 

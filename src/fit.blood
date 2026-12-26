@@ -6,7 +6,7 @@ namespace rea
 @derive(Copy)
 priv struct PaintBin { rgb: u32 = 0, votes: u64 = 0, count: u64 = 0 }
 
-priv fn delta_rgb(a: u32, b: u32) -> u64 {
+pub fn delta_rgb(a: u32, b: u32) -> u64 {
     let x = (a & 255u32).to_i64() - (b & 255u32).to_i64()
     let y = ((a >> 8) & 255u32).to_i64() - ((b >> 8) & 255u32).to_i64()
     let z = (a >> 16).to_i64() - (b >> 16).to_i64()
@@ -18,7 +18,7 @@ priv fn slot(rgb: u32) -> u64 {
     (((rgb >> 12) & 3840u32) | ((rgb >> 8) & 240u32) | ((rgb >> 4) & 15u32)).to_u64()
 }
 
-priv fn inks(px: [u8], w: u64, h: u64) -> Vec<u32> {
+pub fn inks(px: [u8], w: u64, h: u64) -> Vec<u32> {
     let step = (std.num.max(w, h) + 127) / 128
     let bins = Vec.filled(4096, PaintBin {})
     let cells = 0u64
@@ -188,13 +188,24 @@ priv fn apertures(move mask: Vec<u8>, w: u64, h: u64, colors: Vec<u32>) -> Optio
     .Some(move d)
 }
 
-priv fn near_bounds(a: Shape, b: Shape, gap: u64) -> bool {
+pub fn near_bounds(a: Shape, b: Shape, gap: u64) -> bool {
     a.x + a.width + gap > b.x && b.x + b.width + gap > a.x &&
         a.y + a.height + gap > b.y && b.y + b.height + gap > a.y
 }
 
+// Disk bounding boxes may overlap at the corners while the actual ink
+// remains separated. Doubled centers also cover odd pixel diameters.
+priv fn touches(a: Shape, b: Shape) -> bool {
+    if !near_bounds(a,b,0) { return false }
+    if a.kind!="circle" || b.kind!="circle" { return true }
+    let dx = (2*a.x+a.width).to_i64() - (2*b.x+b.width).to_i64()
+    let dy = (2*a.y+a.height).to_i64() - (2*b.y+b.height).to_i64()
+    let radii = (a.width+b.width+2).to_i64()
+    dx*dx+dy*dy <= radii*radii
+}
+
 /// Preserve an object's index across scanline order changes. Reordering is
-/// permitted only across disjoint bounds or equal fills to retain paint order.
+/// permitted only across disjoint shapes or equal fills to retain paint order.
 pub fn link_shapes(prev: Drawing, mut d: Drawing) {
     for i in 0..std.num.min(prev.shapes.len(), d.shapes.len()) {
         let a = prev.shapes[i]
@@ -209,7 +220,7 @@ pub fn link_shapes(prev: Drawing, mut d: Drawing) {
         }
         if best == i { continue }
         let can_move = for k in i..best {
-            if d.shapes[best].rgb != d.shapes[k].rgb && near_bounds(d.shapes[best], d.shapes[k], 0) { break false }
+            if d.shapes[best].rgb != d.shapes[k].rgb && touches(d.shapes[best], d.shapes[k]) { break false }
         } else { true }
         if can_move {
             while best > i {

@@ -1,0 +1,335 @@
+namespace rea
+
+// When an entire frame cannot be explained by primitives, search boundaries
+// between two inks. A partially hidden disk still identifies a circle, even
+// when its visible bounding box and center are unrelated to the original.
+@derive(Copy)
+priv struct EdgePoint {
+    x: f64, y: f64, before: u64, after: u64, horizontal: bool
+}
+
+@derive(Copy)
+priv struct Arc { x: f64, y: f64, r: f64 }
+
+priv fn center(a: EdgePoint, b: EdgePoint, c: EdgePoint) -> Option<Arc> {
+    let u = b.x-a.x
+    let v = b.y-a.y
+    let s = c.x-a.x
+    let t = c.y-a.y
+    let det = 2.0*(u*t-s*v)
+    if det.abs() < 1.0 { return .None }
+    let x = ((u*u+v*v)*t - (s*s+t*t)*v) / det
+    let y = ((s*s+t*t)*u - (u*u+v*v)*s) / det
+    .Some(Arc { x: a.x+x, y: a.y+y, r: (x*x+y*y).sqrt() })
+}
+
+// Reject the opposite side of the same ink boundary. This distinguishes a
+// round cutout from a foreground disk with an otherwise identical contour.
+priv fn supports(p: EdgePoint, arc: Arc, inside: u64) -> bool {
+    let x = p.x - arc.x
+    let y = p.y - arc.y
+    let side = if (if p.horizontal { x } else { y }) > 0.0 { p.before } else { p.after }
+    side == inside && (x*x+y*y-arc.r*arc.r).abs() <= arc.r * 2.1
+}
+
+priv fn refine_arc(points: Vec<EdgePoint>, arc: Arc, ink: u64) -> Arc {
+    let n: f64 = 0.0
+    let sx = 0.0
+    let sy = 0.0
+    let sq = 0.0
+    let sx2 = 0.0
+    let sy2 = 0.0
+    let sxy = 0.0
+    let sxq = 0.0
+    let syq = 0.0
+    for p in points {
+        if !supports(p, arc, ink) { continue }
+        let x = p.x-arc.x
+        let y = p.y-arc.y
+        let q = x*x+y*y
+        sx += x; sy += y; sq += q; n += 1.0
+        sx2 += x*x; sy2 += y*y; sxy += x*y
+        sxq += x*q; syq += y*q
+    }
+    if n < 12.0 { return arc }
+    let a = sx2-sx*sx/n
+    let b = sxy-sx*sy/n
+    let c = sy2-sy*sy/n
+    let d = (sxq-sx*sq/n)*0.5
+    let e = (syq-sy*sq/n)*0.5
+    let det = a*c-b*b
+    if det < 1.0 { return arc }
+    let x = (d*c-e*b)/det
+    let y = (e*a-d*b)/det
+    let rr = (sq - 2.0*x*sx - 2.0*y*sy)/n + x*x + y*y
+    if rr <= 0.0 { return arc }
+    Arc { x: arc.x+x, y: arc.y+y, r: rr.sqrt() }
+}
+
+priv fn arc_candidate(points: Vec<EdgePoint>, ink: u64, rgb: u32, w: u64, h: u64) -> Option<Shape> {
+    let n = points.len()
+    if n < 24 { return .None }
+    let best = Arc { x: 0.0, y: 0.0, r: 0.0 }
+    let votes = 0u64
+    // Deterministic, distributed triplets give the same answer on every run.
+    for i in 0..256u64 {
+        let k = i*n/256
+        let a = points[k]
+        let stride = std.num.max(3u64, n/(6+(i%5)*3))
+        let b = points[if i%2==0 { (k+stride)%n } else { ((i*17+31)%257)*n/257 }]
+        let c = points[if i%2==0 { (k+2*stride)%n } else { ((i*41+62)%251)*n/251 }]
+        let .Some(arc) = center(a,b,c) else { continue }
+        if arc.r < 6.0 || arc.r*2.0 > std.num.min(w,h).to_f64()+2.0 ||
+            arc.x-arc.r < -1.0 || arc.y-arc.r < -1.0 ||
+            arc.x+arc.r > w.to_f64()+1.0 || arc.y+arc.r > h.to_f64()+1.0 { continue }
+        let count = 0u64
+        for p in points { if supports(p,arc,ink) { count += 1 } }
+        if count > votes && count.to_f64() > 1.7*arc.r { votes = count; best = arc }
+    }
+    if votes < 24 { return .None }
+    let arc = refine_arc(points, best, ink)
+    let d = (arc.r * 2.0).round()
+    let x = (arc.x - d*0.5).round()
+    let y = (arc.y - d*0.5).round()
+    if d < 10.0 || x < 0.0 || y < 0.0 || x+d > w.to_f64() || y+d > h.to_f64() { return .None }
+    .Some(Shape { kind: "circle", x: x.to_u64(), y: y.to_u64(), width: d.to_u64(), height: d.to_u64(),
+        rgb, confidence: std.num.min(1.0, votes.to_f64()/(4.0*d)) })
+}
+
+priv fn arc_points(mask: [u8], w: u64, h: u64) -> Vec<EdgePoint> {
+    let out: Vec<EdgePoint> = []
+    for y in 0..h {
+        for x in 0..w {
+            let i = y*w+x
+            let here = mask[i].to_u64()
+            if x >= 2 && x+1<w && mask[i-1] != mask[i] && mask[i-2]==mask[i-1] && mask[i]==mask[i+1] {
+                out.push(EdgePoint { x: x.to_f64(), y: y.to_f64()+0.5, before: mask[i-1].to_u64(), after: here, horizontal: true })
+            }
+            if y >= 2 && y+1<h && mask[i-w] != mask[i] && mask[i-2*w]==mask[i-w] && mask[i]==mask[i+w] {
+                out.push(EdgePoint { x: x.to_f64()+0.5, y: y.to_f64(), before: mask[i-w].to_u64(), after: here, horizontal: false })
+            }
+            if out.len() > 65536 { return [] }
+        }
+    }
+    move out
+}
+
+priv fn motion_mask(px: [u8], palette: Vec<u32>) -> Vec<u8> {
+    let mask = Vec.with_capacity<u8>(px.len()/4)
+    for i in 0..(px.len()/4) {
+        let rgb = px.load_u32_le(4*i) & 0xffffffu32
+        let nearest = 0u64
+        let error = delta_rgb(rgb,palette[0])
+        for j in 1..palette.len() {
+            if error == 0 { break }
+            let cost = delta_rgb(rgb,palette[j])
+            if cost < error { nearest = j; error = cost }
+        }
+        mask.push(nearest.to_u8())
+    }
+    move mask
+}
+
+priv fn arcs(mask: [u8], palette: Vec<u32>, w: u64, h: u64) -> Vec<Shape> {
+    let points = arc_points(mask,w,h)
+    if points.is_empty() { return [] }
+    let out: Vec<Shape> = []
+    for i in 0..palette.len() {
+        for j in (i+1)..palette.len() {
+            let pair: Vec<EdgePoint> = []
+            for p in points {
+                if (p.before==i && p.after==j) || (p.before==j && p.after==i) { pair.push(p) }
+            }
+            for ink in [i,j] {
+                let remaining = pair.clone()
+                for pass in 0..3u64 {
+                    let .Some(s) = arc_candidate(remaining, ink, palette[ink], w,h) else { break }
+                    let r = s.width.to_f64()*0.5
+                    let arc = Arc { x: s.x.to_f64()+r, y: s.y.to_f64()+r, r }
+                    let rest: Vec<EdgePoint> = []
+                    for p in remaining { if !supports(p,arc,ink) { rest.push(p) } }
+                    out.push(s.clone())
+                    if rest.len()+12 > remaining.len() { break }
+                    remaining = move rest
+                }
+            }
+        }
+    }
+    move out
+}
+
+// Region interiors can also reveal an isolated panel or progress bar. Ignore
+// the ragged strips of a curved contour by requiring a constant run of rows.
+priv fn panels(mask: [u8], colors: Vec<u32>, w: u64, h: u64, mut out: Vec<Shape>) {
+    let open: Vec<Shape> = []
+    for y in 0..=h {
+        let next: Vec<Shape> = []
+        let x = 0u64
+        while x < w && y < h {
+            let a = x
+            let color = mask[y*w+x]
+            while x < w && mask[y*w+x] == color { x += 1 }
+            if color == 0 || x-a < 6 { continue }
+            let s = rect(a,y,x-a,1,colors[color.to_u64()])
+            for j in 0..open.len() {
+                if open[j].x==a && open[j].width==s.width && open[j].rgb==s.rgb {
+                    s.y = open[j].y
+                    s.height = 1+open[j].height
+                    open[j].height = 0
+                    break
+                }
+            }
+            next.push(move s)
+            if next.len() > 80 { return }
+        }
+        for s in open {
+            if s.height >= 4 && s.width*s.height >= std.num.max(36u64, w*h/6000) {
+                let touching = 0u64
+                for col in s.x..(s.x+s.width) {
+                    if s.y>0 && colors[mask[(s.y-1)*w+col].to_u64()] == s.rgb { touching += 1 }
+                    if y<h && colors[mask[y*w+col].to_u64()] == s.rgb { touching += 1 }
+                }
+                if touching * 5 > s.width { continue }
+                out.push(s.clone())
+                if out.len() > 40 { return }
+            }
+        }
+        open = move next
+    }
+}
+
+pub fn foreground_inset(s: Shape, y: u64) -> u64 {
+    if s.kind == "rect" { return 0 }
+    let d = s.width
+    let dy = d-1 - 2*std.num.min(y-s.y, s.y+d-1-y)
+    (d - (d*d-dy*dy).isqrt())/2
+}
+
+// Fit front to back. Once a foreground item is accounted for, do not count
+// anything it hides as evidence against an underlying layer.
+priv fn visible_fit(s: Shape, mask: [u8], palette: Vec<u32>, w: u64) -> f64 {
+    let count = 0u64
+    let hits = 0u64
+    for y in s.y..(s.y+s.height) {
+        let pad = foreground_inset(s,y)
+        for i in (y*w+s.x+pad)..(y*w+s.x+s.width-pad) {
+            if mask[i] == 255 { continue }
+            count += 1
+            if palette[mask[i].to_u64()]==s.rgb { hits += 1 }
+        }
+    }
+    if count*24 < s.width*s.height { return 0.0 }
+    hits.to_f64()/std.num.max(1u64,count).to_f64()
+}
+
+// A tiny isolated dot can share its color with dozens of glyphs. Fit the
+// connected component itself, so a much longer unrelated arc cannot win.
+priv fn add_neighbor(mut remains: Vec<u8>, mut q: Vec<u64>, pos: u64, ink: u8) {
+    if remains[pos] == ink { q.push(pos); remains[pos]=0 }
+}
+
+priv fn small_disks(px: [u8], mask: [u8], colors: Vec<u32>, w: u64, h: u64, mut out: Vec<Shape>) {
+    let remains = mask.to_vec()
+    for i in 0..(w*h) {
+        if remains[i]!=0 && delta_rgb(px.load_u32_le(4*i) & 0xffffffu32,colors[remains[i].to_u64()])>50 { remains[i]=0 }
+    }
+    let q: Vec<u64> = []
+    for i in 0..(w*h) {
+        let ink = remains[i]
+        if ink==0 { continue }
+        q.clear()
+        add_neighbor(mut remains, mut q, i, ink)
+        let left = i%w
+        let right = left
+        let top = i/w
+        let bottom = top
+        let sx = 0u64
+        let sy = 0u64
+        let j = 0u64
+        while j < q.len() {
+            let p = q[j]
+            j+=1
+            let x=p%w
+            let y=p/w
+            sx+=x; sy+=y
+            left=std.num.min(left,x)
+            right=std.num.max(right,x)
+            bottom=std.num.max(bottom,y)
+            if x>0 { add_neighbor(mut remains, mut q, p-1, ink) }
+            if x+1<w { add_neighbor(mut remains, mut q, p+1, ink) }
+            if y>0 { add_neighbor(mut remains, mut q, p-w, ink) }
+            if y+1<h { add_neighbor(mut remains, mut q, p+w, ink) }
+            // Discard visited entries while bounding the queue for large fills.
+            if j>=4096 {
+                let tail = q.view_of()[j..q.len()].to_vec()
+                q=move tail
+                j=0
+            }
+        }
+        let dx = right-left+1
+        let dy = bottom-top+1
+        if dx<7 || dx>40 || dy+1<dx || dx+1<dy || 100*j < 60*dx*dy || 100*j > 95*dx*dy { continue }
+        let d = (j.to_f64()*1.273239545).sqrt().round().to_u64()
+        for shift in 0..=1u64 {
+            let diam = d+1-shift
+            if 2*sx+2*j<diam*j || 2*sy+2*j<diam*j { continue }
+            let x=(2*sx+2*j-diam*j)/(2*j)
+            let y=(2*sy+2*j-diam*j)/(2*j)
+            if x+diam>w || y+diam>h { continue }
+            let s = disk(x,y,diam,diam,colors[ink.to_u64()])
+            if visible_fit(s,mask,colors,w)>=0.91 { out.push(move s); break }
+        }
+        if out.len()>40 { return }
+    }
+}
+
+priv fn stabilize(s: Shape, previous: [Shape], w: u64, h: u64) -> Shape {
+    if s.kind != "circle" { return s.clone() }
+    let best = s.clone()
+    let nearest = std.u64.MAX
+    for old in previous {
+        if old.kind != s.kind || old.rgb != s.rgb || (old.width.to_i64()-s.width.to_i64()).unsigned_abs()!=1 { continue }
+        let dx = (old.x.to_i64()-s.x.to_i64()).unsigned_abs()
+        let dy = (old.y.to_i64()-s.y.to_i64()).unsigned_abs()
+        if dx+dy >= nearest || dx+dy > s.width/3 { continue }
+        nearest = dx+dy
+        let x = if dx<=1 { old.x } else { s.x }
+        let y = if dy<=1 { old.y } else { s.y }
+        if x+old.width <= w && y+old.height <= h {
+            best.x=x; best.y=y; best.width=old.width; best.height=old.height
+        }
+    }
+    move best
+}
+
+pub fn foreground(px: [u8], w: u64, h: u64, previous: [Shape]) -> Vec<Shape> {
+    if w < 24 || h < 24 || w > 7680 || h > 7680 || px.len()!=4*w*h { return [] }
+    let palette = inks(px,w,h)
+    if palette.len() < 2 { return [] }
+    let mask = motion_mask(px,palette)
+    let candidates = arcs(mask,palette,w,h)
+    panels(mask,palette,w,h,mut candidates)
+    small_disks(px,mask,palette,w,h,mut candidates)
+    if candidates.is_empty() || candidates.len()>32 { return [] }
+    let layers: Vec<Shape> = []
+    while !candidates.is_empty() && layers.len() < 16 {
+        let high: f64 = 0.90
+        let best = 0u64
+        for j in 0..candidates.len() {
+            let v = visible_fit(candidates[j],mask,palette,w)
+            if v > high { best=j; high=v }
+        }
+        if high <= 0.90 { break }
+        let chosen = candidates.swap_remove(best) catch { std.NotFound { .. } => break }
+        let s = stabilize(chosen,previous,w,h)
+        s.confidence = visible_fit(s,mask,palette,w)
+        if s.confidence < 0.89 { continue }
+        for y in s.y..(s.y+s.height) {
+            let pad = foreground_inset(s,y)
+            for i in (y*w+s.x+pad)..(y*w+s.x+s.width-pad) { mask[i] = 255 }
+        }
+        layers.push(move s)
+    }
+    layers.reverse()
+    move layers
+}

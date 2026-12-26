@@ -38,6 +38,10 @@ priv fn push_residual(mut out: Vec<u8>, a: [u8], b: [u8]) {
 /// One Zstd stream. The LE u32 frame byte count has bit 0 set for sparse
 /// spans (LE u32 byte offset, byte count, deltas). Dense deltas omit spans.
 pub fn detail(prediction: [u8], target: [u8]) -> Detail fails { DetailError } {
+    delta_stats(prediction, target, true)?
+}
+
+pub fn delta_stats(prediction: [u8], target: [u8], pack: bool) -> Detail fails { DetailError } {
     let n = prediction.len()
     if n != target.len() { fail DetailError { detail: "BGRA8 frame sizes differ" } }
     detail_size(n)?
@@ -62,6 +66,9 @@ pub fn detail(prediction: [u8], target: [u8]) -> Detail fails { DetailError } {
     }
     if changed == 0 {
         return Detail { payload: [], changed_pixels: 0, max_error: 0, mae: 0.0 }
+    }
+    if !pack {
+        return Detail { payload: [], changed_pixels: changed, max_error: peak, mae: total.to_f64() / n.to_f64() }
     }
     let raw: Vec<u8> = Vec.with_capacity(4 + std.num.min(n, sparse_size))
     if sparse_size < n {

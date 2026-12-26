@@ -143,14 +143,16 @@ priv fn track_run(mut p: Project, mut video: bloodshot.VideoSource, key: u64, mu
     }
 }
 
-priv fn key_pictures(mut p: Project, mut src: bloodshot.VideoSource, mut encoder: bloodshot.Encoder, spec: bloodshot.CanvasSpec)
-    needs { std.sys.Process, std.sys.Stdio, bloodshot.Host } fails { bloodshot.Error } {
+priv fn key_pictures(mut p: Project, mut src: bloodshot.VideoSource, mut encoder: bloodshot.Encoder, spec: bloodshot.CanvasSpec, dir: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, bloodshot.Host } fails { bloodshot.Error } {
     let raw = std.bytes.Bytes.zeroed(src.info.frame_bytes())
     let padded = Vec.filled(spec.frame_bytes(), 255u8)
     let row = p.clock.width * 4
     for j in 0..p.plates.len() {
         let dst = raw.slice_mut(0, raw.len())
         read_frame(mut src, p.plates[j], mut dst)?
+        let hybrid = extract_foreground(mut p, mut src, j, mut dst)?
+        if hybrid { still(dir, j, "plate", p.clock.width, p.clock.height, dst)? }
         if spec.frame_bytes() == raw.len() {
             encoder.write_frame(raw.view_of())?
         } else {
@@ -159,19 +161,21 @@ priv fn key_pictures(mut p: Project, mut src: bloodshot.VideoSource, mut encoder
             }
             encoder.write_frame(padded.view_of())?
         }
-        track_run(mut p, mut src, j, mut raw)?
+        if !hybrid {
+            track_run(mut p, mut src, j, mut raw)?
+        }
     }
 }
 
 /// The reel stores only selected anchors. It is absent for fully traced clips.
-pub fn bake_plates(mut p: Project, mut src: bloodshot.VideoSource, path: str)
+pub fn bake_plates(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, bloodshot.Host } fails { bloodshot.Error } {
     if p.plates.is_empty() { return }
     let spec = canvas(p.clock.width, p.clock.height)?
     let opts = bloodshot.RenderOptions { format: .MovLosslessRgb, backend: .Ffmpeg }
-    let encoder = bloodshot.Encoder.open(path, spec, [], opts)?
+    let encoder = bloodshot.Encoder.open("$dir/plates.mov", spec, [], opts)?
     try {
-        key_pictures(mut p, mut src, mut encoder, spec)?
+        key_pictures(mut p, mut src, mut encoder, spec, dir)?
     } catch {
         e => { encoder.abort(); fail e }
     }

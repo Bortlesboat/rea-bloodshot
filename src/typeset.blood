@@ -1,0 +1,90 @@
+namespace rea
+
+// Captions become visible at the first presentation on or after the cue and
+// expire at its exclusive end. No nominal FPS enters this calculation.
+pub fn lower_frame(c: Clock, time_ns: u64) -> u64 {
+    let lo = 0u64
+    let hi = c.pts.len()
+    while lo < hi {
+        let i = lo + (hi - lo) / 2
+        if c.ns(i) < time_ns { lo = i + 1 } else { hi = i }
+    }
+    lo
+}
+
+priv fn advance(line: str, size: f64) -> f64 needs { bloodshot.TextHost } {
+    bloodshot.exact_advance(line, size.to_f32(), ui.FACE_MEDIUM).to_f64()
+}
+
+// Leave explicit line breaks intact. Wrap at word boundaries using the same
+// host glyph advances as the painter. Scale an unbreakable run as a unit.
+priv fn lines_for(cue: Cue, limit: f64, size: f64) -> Vec<str> needs { bloodshot.TextHost } {
+    let lines: Vec<str> = []
+    for row in cue.text.lines() {
+        let line = ""
+        for word in row.split(" ") {
+            if word.is_empty() { continue }
+            if line.is_empty() { line = word.clone(); continue }
+            let joined = "$line $word"
+            if advance(joined, size) <= limit { line = move joined }
+            else { lines.push(move line); line = word.clone() }
+        }
+        if !line.is_empty() { lines.push(move line) }
+    }
+    move lines
+}
+
+pub fn add_captions(mut p: Project, cues: Vec<Cue>) needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let w = p.clock.width.to_f64()
+    let h = p.clock.height.to_f64()
+    let limit = 0.84 * w
+    let nominal = std.num.max(6.0, std.num.min(0.055 * h, 0.058 * w))
+    let boxes: Vec<Overlay> = []
+    for cue in cues {
+        let start = lower_frame(p.clock, cue.start_ns)
+        let end = lower_frame(p.clock, cue.end_ns)
+        if start == end { continue }
+        if cue.text.len() > 4096 { fail bloodshot.err(.Cli, "caption exceeds 4096 bytes at frame $start") }
+        let lines = lines_for(cue, limit, nominal)
+        if lines.is_empty() { continue }
+        let size = std.num.min(nominal, 0.65 * h / (1.35 * lines.len().to_f64() + 0.5))
+        for line in lines {
+            let length = advance(line, size)
+            if length > limit { size *= limit / length }
+        }
+        if size < 1.0 { fail bloodshot.err(.Cli, "caption does not fit at frame $start") }
+        let longest: f64 = 0.0
+        for line in lines { longest = std.num.max(longest, advance(line, size)) }
+        let step = size * 1.35
+        let width = std.num.min(w, longest + size)
+        let height = step * lines.len().to_f64() + 0.5 * size
+        let bottom = h * 0.92
+        // Leave space above earlier captions that are still on screen.
+        for prev in boxes {
+            if prev.start < end && prev.end > start { bottom = std.num.min(bottom, prev.y - size * 0.2) }
+        }
+        let y = bottom - height
+        if y < 0.0 { fail bloodshot.err(.Cli, "overlapping captions exceed the canvas at frame $start") }
+        let box = Overlay { kind: "rect", start, end, x: (w-width)/2.0, y, width, height, rgb: 0x0b1020, opacity: 0.84 }
+        boxes.push(box.clone())
+        p.overlays.push(move box)
+        for j in 0..lines.len() {
+            let x = (w - advance(lines[j], size)) * 0.5
+            p.overlays.push(Overlay { kind: "text", start, end, x, y: y + 0.25 * size + step * j.to_f64(),
+                size, text: lines[j].clone() })
+        }
+        if p.overlays.len() > 4096 { fail bloodshot.err(.Cli, "caption render exceeds the overlay limit") }
+    }
+    if boxes.is_empty() { fail bloodshot.err(.Cli, "no captions fall on the presentation timeline") }
+}
+
+test "cue timing respects held frames and exclusive ends" {
+    let c = Clock { width: 80, height: 48, codec: "raw", format: "rgb24", num: 1, den: 1000,
+        pts: [-18, 12, 340, 366], duration: 420, variable: true }
+    assert lower_frame(c, 0) == 0
+    assert lower_frame(c, 30000000) == 1
+    assert lower_frame(c, 30000001) == 2
+    assert lower_frame(c, 358000000) == 2
+    assert lower_frame(c, 384000000) == 3
+    assert lower_frame(c, 390000000) == 4
+}

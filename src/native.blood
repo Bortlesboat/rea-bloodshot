@@ -10,12 +10,34 @@ pub struct Native {
     pub detail_bytes: Vec<u64>
 }
 
-pub fn high_depth(fmt: str) -> bool {
-    fmt.ends_with("9le") || fmt.ends_with("10le") || fmt.ends_with("12le") ||
-    fmt.ends_with("14le") || fmt.ends_with("16le") || fmt == "rgb48le" || fmt == "rgba64le"
+/// FFV1 may choose a planar layout even for a packed input. This mapping
+/// changes order or byte order only. Verification requests the original layout.
+pub fn native_layout(input: str) -> str {
+    let fmt = if input.ends_with("be") { "${input[0..input.len()-2]}le" } else { input.clone() }
+    match fmt {
+        "rgb24" | "bgr24" | "gbrp" => "bgr0"
+        "rgba" | "abgr" | "argb" | "gbrap" => "bgra"
+        "rgb48le" | "bgr48le" => "gbrp16le"
+        "rgba64le" | "bgra64le" => "gbrap16le"
+        "nv12" | "nv21" | "yuvj420p" => "yuv420p"
+        "yuyv422" | "uyvy422" | "yuvj422p" => "yuv422p"
+        "yuvj444p" => "yuv444p"
+        "p010le" => "yuv420p10le"
+        "p016le" => "yuv420p16le"
+        "p210le" => "yuv422p10le"
+        "p216le" => "yuv422p16le"
+        _ => fmt
+    }
 }
 
-priv fn supported(fmt: str) -> bool {
+pub fn preserve_planes(input: str) -> bool {
+    let fmt = native_layout(input)
+    (fmt.starts_with("yuv") && supported(input)) || fmt.ends_with("9le") || fmt.ends_with("10le") || fmt.ends_with("12le") ||
+        fmt.ends_with("14le") || fmt.ends_with("16le") || fmt.ends_with("32le")
+}
+
+priv fn supported(input: str) -> bool {
+    let fmt = native_layout(input)
     let formats = " yuv420p yuva420p yuva422p yuv444p yuva444p yuv440p yuv422p yuv411p yuv410p bgr0 bgra gray ya8 "
     if fmt.len() < 3 || fmt.len() > 24 || fmt.contains(" ") { return false }
     if formats.contains(" $fmt ") { return true }
@@ -26,8 +48,15 @@ priv fn supported(fmt: str) -> bool {
             }
         }
     }
-    fmt == "rgb48le" || fmt == "rgba64le" || fmt == "yuv440p10le" || fmt == "yuv440p12le" ||
+    fmt == "gbrpf32le" || fmt == "yuv440p10le" || fmt == "yuv440p12le" ||
     fmt == "gbrap10le" || fmt == "gbrap12le" || fmt == "gbrap14le" || fmt == "gbrap16le"
+}
+
+test "preserve native planes when display conversion can discard chroma or depth" {
+    for fmt in ["yuv420p","nv12","yuvj422p","p010le","yuva444p10le","rgb48be","gbrpf32le"] {
+        assert preserve_planes(fmt)
+    }
+    for fmt in ["rgb24","bgr24","rgba","bgra"] { assert !preserve_planes(fmt) }
 }
 
 priv fn planes_size(file: str, format: str) -> u64 needs { std.sys.Process } fails { bloodshot.Error } {
@@ -39,14 +68,14 @@ priv fn planes_size(file: str, format: str) -> u64 needs { std.sys.Process } fai
             let fields = line.split(",")
             if fields.len() == 6 {
                 let n = std.num.parse_u64(fields[4].trim()) ?? 0
-                if n > 0 && n <= 8 * 35389440 { return n }
+                if n > 0 && n <= 12 * 35389440 { return n }
             }
         }
     }
     fail bloodshot.err(.Verify, "could not measure native sample size")
 }
 
-priv fn plane_reader(file: str, format: str, predict: bool) -> std.sys.IoChild
+pub fn plane_reader(file: str, format: str, predict: bool) -> std.sys.IoChild
     needs { std.sys.Process } fails { bloodshot.Error } {
     let cmd = std.sys.command("ffmpeg")
     cmd.args = ["-nostdin", "-v", "error", "-xerror", "-filter_threads", "1", "-protocol_whitelist", "file",
@@ -64,7 +93,7 @@ priv fn plane_reader(file: str, format: str, predict: bool) -> std.sys.IoChild
     }
 }
 
-priv fn read_planes(mut pipe: std.sys.IoChild, mut pending: std.bytes.Bytes, n: u64) -> Vec<u8>
+pub fn read_planes(mut pipe: std.sys.IoChild, mut pending: std.bytes.Bytes, n: u64) -> Vec<u8>
     fails { bloodshot.Error } {
     while pending.len() < n {
         let got = pipe.read_stdout_some(mut pending) catch { e => fail bloodshot.err(.Io, "native sample read failed") }
@@ -76,12 +105,12 @@ priv fn read_planes(mut pipe: std.sys.IoChild, mut pending: std.bytes.Bytes, n: 
     move pixels
 }
 
-priv fn check_reader(mut pipe: std.sys.IoChild, mut pending: std.bytes.Bytes) fails { bloodshot.Error } {
+pub fn check_reader(mut pipe: std.sys.IoChild, mut pending: std.bytes.Bytes) fails { bloodshot.Error } {
     let got = pipe.read_stdout_some(mut pending) catch { e => fail bloodshot.err(.Io, "native sample read failed") }
     if got != 0 || pending.len() != 0 { fail bloodshot.err(.Verify, "extra native samples") }
 }
 
-priv fn finish_reader(move pipe: std.sys.IoChild) needs { std.sys.Process } fails { bloodshot.Error } {
+pub fn finish_reader(move pipe: std.sys.IoChild) needs { std.sys.Process } fails { bloodshot.Error } {
     let exit = pipe.close() catch { e => fail bloodshot.err(.Io, "native reader failed") }
     if !(exit.status is .Code { code: 0u8 }) { fail bloodshot.err(.Verify, "native video decoding failed") }
 }
@@ -133,6 +162,8 @@ priv fn recover_planes(dir: str, i: u64, track: Native, mut pixels: Vec<u8>) nee
 
 priv fn native_encoder(file: str, c: Clock) -> std.sys.PipeChild needs { std.sys.Process } fails { bloodshot.Error } {
     let cmd = std.sys.command("ffmpeg")
+    let storage = native_layout(c.format)
+    let level = if storage == "gbrpf32le" { "4" } else { "3" }
     let range = match c.range {
         "tv" => "1", "pc" => "2", _ => if c.format.starts_with("yuv") { "1" } else { "2" }
     }
@@ -147,8 +178,8 @@ priv fn native_encoder(file: str, c: Clock) -> std.sys.PipeChild needs { std.sys
     cmd.args = ["-nostdin", "-n", "-v", "error", "-xerror", "-f", "rawvideo", "-pixel_format", c.format.clone(),
         "-video_size", "${c.width}x${c.height}", "-framerate", "30", "-colorspace", matrix.clone(),
         "-color_range", range.clone(), "-color_primaries", "${c.primaries}", "-color_trc", "${c.transfer}", "-i", "-",
-        "-vf", "setsar=${c.aspect_x}/${c.aspect_y}:max=2147483647,setparams=range=${range}:color_primaries=${c.primaries}:color_trc=${c.transfer}:colorspace=${matrix}", "-an", "-c:v", "ffv1", "-g", "1",
-        "-level", "3", "-slicecrc", "1", "-pix_fmt", "+${c.format}", "-threads:v", "2", "-color_primaries",
+        "-filter_threads", "1", "-vf", "format=$storage,setsar=${c.aspect_x}/${c.aspect_y}:max=2147483647,setparams=range=${range}:color_primaries=${c.primaries}:color_trc=${c.transfer}:colorspace=${matrix}", "-an", "-c:v", "ffv1", "-g", "1",
+        "-level", level, "-strict", "experimental", "-slicecrc", "1", "-pix_fmt", storage, "-threads:v", "2", "-color_primaries",
         "${c.primaries}", "-color_trc", "${c.transfer}", "-colorspace", matrix.clone(), "-color_range", range.clone(),
         "-movflags", "write_colr", "-brand", "qt  ", "-f", container, file.clone()]
     std.sys.spawn_stdin(cmd) catch { e => fail bloodshot.err(.Encode, "cannot launch FFV1 encoder") }
@@ -203,7 +234,7 @@ pub fn native_master(dir: str, temp: str, movie: str, c: Clock, track: Native) -
     needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
     let encoded = "$temp/encoded.mov"
     let dest = "$temp/native.mov"
-    if !supported(track.format) || track.format != c.format || track.bytes < 1 || track.bytes > c.width * c.height * 8 ||
+    if !supported(track.format) || track.format != c.format || track.bytes < 1 || track.bytes > c.width * c.height * 12 ||
         track.hashes.len() != c.pts.len() || track.detail_bytes.len() != c.pts.len() {
         fail bloodshot.err(.Verify, "invalid native track")
     }

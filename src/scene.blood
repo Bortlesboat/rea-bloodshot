@@ -64,9 +64,9 @@ pub fn Project.validate(p: Project) fails { bloodshot.Error } {
     }
     for i in 0..n {
         let pose = p.poses[i]
-        if pose.drawing.is_some() == pose.plate.is_some() ||
+        if (pose.drawing.is_none() && pose.plate.is_none()) ||
             (pose.plate.is_some() && (pose.plate ?? 0) >= p.plates.len()) {
-            fail bloodshot.err(.Timeline, "frame $i needs one drawing or one valid plate index")
+            fail bloodshot.err(.Timeline, "frame $i needs a drawing or a valid plate index")
         }
         let m = pose.motion
         if !(m.zoom > 0.0 && m.zoom <= 100.0 && m.x.abs() <= 65536.0 && m.y.abs() <= 65536.0 && m.angle.abs() <= 36000.0) {
@@ -121,6 +121,7 @@ pub struct Rig {
     pub project: Project
     pub plates: Option<bloodshot.VideoPlate>
     pub matte: Option<u32> = .None
+    pub show_overlays: bool = false
 }
 
 priv fn shape(mut v: ui.View<bloodshot.PreviewMsg>, key: str, r: ui.Rect, kind: str, fill: ui.Color) {
@@ -177,15 +178,17 @@ impl bloodshot.Painter for Rig {
         v.stack("root", ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
             let m = pose.motion
             let moved = m.x != 0.0 || m.y != 0.0 || m.zoom != 1.0 || m.angle != 0.0
-            if moved {
-                let transform = bloodshot.gpu.LayerTransform.about(sample.vw_pt * 0.5, sample.vh_pt * 0.5)
-                    .scaled(m.zoom.to_f32()).rotated(m.angle.to_f32()).moved(m.x.to_f32(), m.y.to_f32())
-                stage.layer_begin(v, transform)
-            }
+            let transform = bloodshot.gpu.LayerTransform.about(sample.vw_pt * 0.5, sample.vh_pt * 0.5)
+                .scaled(m.zoom.to_f32()).rotated(m.angle.to_f32()).moved(m.x.to_f32(), m.y.to_f32())
+            if moved { stage.layer_begin(v, transform) }
+            let separate = pose.plate.is_some() && pose.drawing.is_some()
             if pose.plate is .Some(index) && rig.plates is .Some(video) {
                 let t = bloodshot.frame_to_ns(index, bloodshot.Fps(30u32))
                 stage.video(video, t, ui.Rect.new(0.0, 0.0, sample.vw_pt, sample.vh_pt), 1.0)
             }
+            // Bloodshot composites images after panels within a layer. Seal
+            // the image before opening a distinct foreground pre-composition.
+            if separate { stage.layer_begin(v, transform) }
             if pose.drawing is .Some(d) {
                 for j in 0..d.shapes.len() {
                     let s = d.shapes[j]
@@ -193,7 +196,8 @@ impl bloodshot.Painter for Rig {
                     shape(mut v, "shape$j", r, s.kind, ui.Color.from_rgb(s.rgb, 1.0))
                 }
             }
-            if moved { stage.layer_end(v) }
+            if moved || separate { stage.layer_end(v) }
+            if rig.show_overlays { overlays(rig, frame, mut stage, mut v) }
         }
     }
 }
@@ -204,6 +208,11 @@ pub fn scene(move project: Project, plate: Option<bloodshot.VideoPlate>) -> bloo
     project.validate()?
     if !project.plates.is_empty() && plate.is_none() { fail bloodshot.err(.Io, "missing plate reel") }
     let spec = canvas(project.clock.width, project.clock.height)?
+    let span = project.clock.ns(project.poses.len())
+    if span > 0 {
+        let rate = (project.poses.len().to_f64() * 1.0e9 / span.to_f64()).round().to_u32()
+        if rate >= 1u32 && rate <= 240u32 { spec.fps = bloodshot.Fps(rate) }
+    }
     let seq = bloodshot.Seq.new()
     let marks: Vec<u64> = []
     for i in 0..project.cuts.len() {

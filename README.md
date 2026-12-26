@@ -1,6 +1,6 @@
-# Rea · Bloodshot
+# Rea for Bloodshot
 
-Turn a local reference video into editable Blood source, a shot breakdown and an independently checked lossless master. The analysis, painter, tracking, corrections, timeline and replay logic run in Blood. FFmpeg handles media interchange and an independent decode. No account, model download or hosted inference is needed to process footage.
+Reconstruct a local video as editable [Bloodshot](https://github.com/anomalyco/bloodshot) scenes, inspect the shots, and check the result against every decoded frame. Rea runs locally in Blood. FFmpeg handles codecs and an independent decode. There is no service account, inference API, model download or background daemon.
 
 ```sh
 ./rea setup
@@ -9,57 +9,85 @@ Turn a local reference video into editable Blood source, a shot breakdown and an
 ./rea frame take 0 -o first.png
 ```
 
-Use a new destination for each command. The importer leaves the original untouched. Files inside a take can contain recoverable source pixels, captions and sound. Treat the whole folder as private.
+Open `take/report.html` to play the reference, see the uncorrected Bloodshot reconstruction, and inspect amplified differences. Click a shot or the peak correction count. Large films use a smaller set of previews. The measurements cover every frame at full resolution.
 
-## What gets reconstructed
+Use a new output path each time. Keep the entire take private. Its key pictures, differences, previews, captions and optional sound can reproduce source material.
 
-1. Probe every video presentation timestamp, including holds. Normalize rotation into display pixels. The temporary lossless decode uses a fixed ordinal clock for random access through Bloodshot. The exported master uses the original rational presentation intervals.
-2. Estimate cuts, fit editable geometry and track the remaining imagery. A shot can mix panels and disks with moving key pictures. Bloodshot supplies the timeline, anchors, video plates, painter, GPU capture, layout checks and image measurements.
-3. Render and compare the scene at every frame. Store compressed differences only where the prediction missed pixels. Complex footage can need substantial image data. The breakdown records how much came from drawing, key pictures and corrections.
-4. Publish a MOV of independent PNG samples after decoding it again. Compare every BGRA8 channel including alpha, frame count, size, relative timestamps, final duration, sample aspect ratio, transfer function and primaries. One changed pixel or tick fails the exact export.
+## Take it into Bloodshot
 
-A rendered movie cannot uniquely identify its original objects, layers, fonts or offscreen content. The generated scene is an editable reconstruction. The verified contract covers decoded BGRA8 video in the specified FFmpeg environment. It excludes original encoded bytes, higher-depth native samples, transport offsets, dynamic HDR metadata and the original production process.
+```sh
+./rea timeline take -o editor
+./rea project validate editor/finished.json
+./rea project still editor/finished.json --engine vulkan --at @key1 -o key.png
+./rea project render editor/finished.json --engine vulkan --frame-hashes -o preview.mp4
+```
 
-## Work with a take
+`timeline` creates a portable, silent project from a saved take without opening the original video or master. It uses native solid generators, animated transforms, shot markers and still backgrounds. Use **layers.json** to change the artwork. **finished.json** adds a transparent track that replaces just the pixels where the native renderer differed. Hide or remove that track before changing the recovered layers. A correction is valid for the original composition.
 
-| Command | Purpose |
+On export Rea renders the timeline in Vulkan, compares Bloodshot’s pre-encoder BGRA8 hashes against every reference frame and writes `proof.json`. The proof lists the number of corrected pixels per frame. The example MP4 above is a lossy viewing copy. The exact video with original timing is `take/master.mov`.
+
+A take also includes **edit.json** after a successful remake. It cuts the checked master into one picture-addressed clip per shot. If Rea found drawable geometry, **take/layers.json** substitutes native generators for those portions. These quick projects can reference the master. The separate `editor` folder above is self-contained.
+
+## What exact means
+
+* Rea compares every BGRA8 channel including alpha, dimensions, sample aspect ratio, color primaries and transfer, relative presentation times, frame count and end time. It publishes the lossless MOV only after a second decode succeeds. A single different pixel or presentation tick fails exact verification.
+* Supported YUV and high-depth inputs default to native sample preservation. Use `--native` to request the same check for other supported sources. Rea stores a second set of differences and checks the original sample layout, range and matrix using a lossless FFV1 master. Some packed and big-endian inputs use equivalent planar or little-endian storage. Use `--bgra` to request display-only PNG samples, including when verifying a display-only export of YUV or high-depth input.
+* A flattened movie cannot uniquely identify its original objects, layers, fonts, occluded pixels or production method. Rea estimates geometry and motion, then stores compressed corrections. A simple animation can need none. Textured or rapidly changing footage can need corrections across most pixels. The report exposes those costs.
+* The guarantee is per successful check in the same rendering and decoding environment. Encoded bytes, container metadata, original start offsets, dynamic HDR metadata, secondary video streams and the original editor file are outside it.
+
+## Review and edit
+
+| Action | Command |
 | --- | --- |
-| `./rea decompose in.mov -o take` | Analyze without exporting a master |
-| `./rea remake in.mov -o take --cuts 0,45,120` | Supply zero-based shot starts instead of detection |
-| `./rea remake in.mov -o take --threshold 0.09` | Tune the cut detector |
-| `./rea summary take` | Print compact measured totals |
-| `./rea render take -o replay.mov` | Rebuild from the take without the original or master |
-| `./rea render take --base -o geometry.mov` | Inspect raw geometry and tracked plates |
-| `./rea film take --edit -o revised.mov` | Compile an edited, trusted `film.blood` |
-| `./rea frame take 12 --edit -o check.png` | Inspect the thirteenth frame from `scene.json` |
-| `./rea verify take revised.mov` | Get an explicit verdict and the first mismatches |
+| Inspect the presentation clock | `./rea probe input.mp4` |
+| Survey cuts and create a storyboard | `./rea survey input.mp4 -o survey` |
+| Use revised shot starts, keys and notes | `./rea remake input.mp4 -o reviewed --review survey/review.json` |
+| Supply zero-based starts | `./rea remake input.mp4 -o manual --cuts 0,45,120` |
+| Adjust cut sensitivity | `./rea decompose input.mp4 -o analysis --threshold 0.09` |
+| Print measured totals | `./rea summary take` |
+| Rebuild a master from the take | `./rea render take -o replay.mov` |
+| Inspect geometry before corrections | `./rea render take --base -o base.mov` |
+| Measure two videos and show the worst frame | `./rea compare input.mp4 base.mov -o diff` |
+| Export data-only edits | `./rea render take --edit -o revised.mov` |
+| Compile trusted Blood edits | `./rea film take --edit -o authored.mov` |
+| Check the recovered rig with Bloodshot | `./rea stage take --lint --json` |
+| Adjust a shot in one still | `./rea stage take --still look.png --at f12 --set shot=1 --set zoom=1.1` |
 
-`scene.json` is the data-only edit path. `film.blood` compacts linear shape runs into loops and exposes tracked plate placement. Only the explicit `film` command loads executable code from the take. Inspect that file before compiling third-party projects. The generated code applies after scene loading. Use `render` to use only the JSON edits.
+`decompose` builds the take without a master. Use `review.json` from a survey or **Save review** in the report. Reviews are bound to a source digest. Shot starts must increase from zero. Keys must fall inside the shot. Omit a key to let Rea select one. Read `VIDEO.md`, `video/shots/`, `breakdown.json` and `bloodshot-qa.json` for shot plans, palette, light, motion, cues and measured defects.
 
-For example, append the following object to `overlays` in `scene.json` for a clip with at least 24 frames. Render with `--edit`. Motion uses the source clock. The last included frame reaches the final position.
+Edit `scene.json` for a data-only workflow. Frame numbers begin at zero and end bounds are exclusive. To add a moving panel, append this object to `overlays` for a clip of at least 24 frames.
 
 ```json
 {"kind":"rect","start":0,"end":24,"x":16,"y":20,"width":32,"height":32,"dx":48,"rgb":16753920}
 ```
 
-Overlays accept `rect`, `circle` and `text`. Text uses `text` and `size`. Bounds and motion use pixels, colors are packed 24-bit RGB, opacity is 0 to 1 and ranges exclude the end. Overlays composite after the restored image. If the underlying drawing or camera transform changes, edit mode skips the old correction for that frame. Exact mode rejects changed pixels. Inspect both the edited frame and its neighbors.
+Overlays support `rect`, `circle` and `text`. Positions and sizes use pixels, colors use packed RGB and opacity runs from 0 to 1. Text accepts `text` and `size`. In `--edit` mode, overlays composite after correction. If a drawing or camera transform changes, that frame skips its old correction. Edits and stills use display precision.
 
-Read `VIDEO.md`, the shot notes, `breakdown.json`, `bloodshot-qa.json` and `verification.json` together. A visual quality warning can coexist with exact reconstruction of a source that contains the original defect. Verification compares the first video stream. Exit codes are 0 for success, 1 for failed verification or processing, and 2 for CLI errors.
+Only `film` compiles the take’s `film.blood`. Review third-party code first. It supplies loops, motion paths, colors and plate placement over the saved poses. Large irregular runs can remain data-driven. Use `./rea film take --stage --lint --json` to inspect authored geometry. Stage controls include `shot`, `zoom`, `pan.x`, `pan.y` and `roll`. Prefix frame positions with `f`.
 
-Sound delivery defaults to silent. Add `--sound` only for supplied speech or sound effects. The first audio stream becomes time-aligned PCM24 with a checked sample hash. Gaps become silence. Use `--silent` on a later export to omit sound. The first supported embedded text track or an explicit `--srt FILE` produces timed SRT and ASS sidecars. No transcription or visual recognition service is called.
+Sound delivery is opt-in. Use `--sound` for supplied speech or effects. The first audio stream becomes time-aligned PCM24 with a checked sample hash. Use `--silent` to omit sound on replay. An embedded text track or `--srt FILE` supplies timed SRT and ASS files. Edit `captions.srt` and run `./rea render take --edit --burn-captions -o titled.mov` to typeset the cues with Bloodshot.
 
-## Build and test
+## Installation and limits
 
-The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, unzip, xz, APT indexes including Universe, GCC host libraries, the usual X11/Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. A Vulkan software device works. Use `jq` for end-to-end tests. Setup stages Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1 shared and development headers under `target/`. The release archives are checksum-checked. The pinned [Bloodshot](https://github.com/anomalyco/bloodshot) checkout supplies Blood 0.0.23 and its packages. Setup needs network access and performs no system installation.
+The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, unzip, xz, APT indexes including Universe, GCC host libraries, the usual X11, Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. Software Vulkan works. Setup downloads Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1.4 shared, fonts and headers below `target/`. The release archives have pinned checksums. The [pinned Bloodshot revision](https://github.com/anomalyco/bloodshot/commit/d3585dc2473cb2bb86b89c405bec1aa82001fc01) supplies Blood 0.0.23 and its packages. Setup needs a network connection and does no system installation. The first project or film command can compile additional local tools.
+
+Use `BLOODSHOT_ROOT` for a matching checkout. See `scripts/environment` for runtime overrides and `./rea engine help` for the upstream CLI. No source changes to Bloodshot are required.
+
+The input must be a decodable local file with a consistent first video stream, usable durations and strictly increasing presentation timestamps. The canvas limit is 7,680 pixels per axis and 35,389,440 pixels in total. Provide disk space for a temporary lossless decode, key pictures, corrections and the master. Unsupported clocks, formats and altered evidence fail explicitly.
+
+Bloodshot’s stage uses a whole-number frame rate. Native projects use a fixed rational picture grid and retain frame order. The standalone timeline stores `clock.json` for reference and requires opaque, even-sized pictures of at least 16 × 16 and at most 100,000 frames. Use `render` for exact variable timing, odd dimensions, alpha, high-depth samples and audio. The native proof may require a separate compositor still for each differing frame.
+
+## Reproduce the checks
 
 ```sh
-./rea build
+./rea demo --render Transit.rgb.mov --backend ffmpeg
+./rea remake Transit.rgb.mov -o Transit
+./rea timeline Transit -o Editor
 ./rea check
+./rea lint
+./rea test
 ./rea test --release
-./rea e2e --film
-REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep
+REA_TEST_CODECS=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film
 ```
 
-The last command also checks each generated package against videomd 1.2.0 using uv. All fixtures are generated locally. To supply compatible paths, see `scripts/environment`. The default driver uses `target/bloodshot` pinned by `scripts/BLOODSHOT_REV`. A matching checkout can be selected with `BLOODSHOT_ROOT`. Run `./rea engine help` for upstream commands.
-
-The engine limits the canvas to 7,680 pixels per axis and 35,389,440 pixels in area. Media must have a decodable first video stream, usable dimensions and strictly increasing timestamps. Unsupported or inconsistent inputs fail explicitly. Leave room on disk for a temporary lossless decode, any plate reel, corrections and the PNG master. Keep the same rendering environment for deterministic replay.
+The end-to-end suite uses `jq` and generates its own footage locally. `REA_TEST_CODECS=1` exercises the additional encoders in the pinned Linux toolchain. The optional package validator uses `uvx videomd==1.2.0`. Verification returns 0 for a match and 1 for a mismatch or processing failure. Invalid CLI arguments return 2. `compare` writes diagnostics even when videos differ. See [verification results](docs/verification.md) for the tested scope and upstream failures.

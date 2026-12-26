@@ -75,6 +75,15 @@ check() {
     test -s "$id/film.blood"
     test -s "$id/report.html"
     test -s "$id/storyboard.png"
+    test -s "$id/edit.json"
+    if ((film)); then
+        "$root/rea" project validate "$id/edit.json" >validated.json 2>>log
+        assert validated.json ".ok and .frames==$n and .markers.shot1==0"
+        if [[ -f "$id/layers.json" ]]; then
+            "$root/rea" project validate "$id/layers.json" >validated.json 2>>log
+            assert validated.json ".ok and .frames==$n"
+        fi
+    fi
     test -s "$id/frames/1-key.png"
     assert "$id/review.json" '.shots | length > 0'
     grep -Fq 'application/json' "$id/report.html"
@@ -102,7 +111,27 @@ test ! -e motion/plates.mov
 grep -Fq 'rect(20 + 3 * i' motion/film.blood
 "$rea" render motion -o shapes.mov --base >>log
 pair "moving block.mov" shapes.mov
+"$rea" compare "moving block.mov" shapes.mov -o identical >match.json
+assert match.json '.verdict.exact and .compared==24 and .worst.mae==0'
+assert identical/rgb.json '.max_err==0 and .mae==0'
 if ((film)); then
+    "$rea" stage motion --lint --json >lint.json
+    assert lint.json '.clean and .frames==24'
+    "$rea" stage motion --stills recovered --at f0,f11,f23 >>log 2>&1
+    for index in 0 11 23; do
+        test "$(digest "recovered/f$index.png")" = "$(sed -n "$((index+1))p" reference.sum)"
+    done
+    "$rea" stage motion --still moved.png --at f11 --set shot=1 --set pan.x=7 >>log 2>&1
+    test "$(digest moved.png)" != "$(digest recovered/f11.png)"
+    for kind in edit layers; do
+        "$root/rea" project render "motion/$kind.json" --engine vulkan --frame-hashes -o "$kind.mp4" >gpu.json 2>>log
+        assert gpu.json '.ok and .frame_hashes.format=="bgra8" and .frames==24'
+        jq -r '.frame_hashes.sha256[]' gpu.json >gpu.sum
+        cmp reference.sum gpu.sum
+    done
+    "$rea" timeline motion -o native-motion >summary.json 2>>log
+    assert native-motion/proof.json '.matched_frames==24 and .corrected_pixels==0 and .matched_before_detail==24'
+    echo 'PASS  native stage, shot-specific camera override and Vulkan timeline clips and generators'
     "$root/rea" film motion -o compiled.mov >>log 2>&1
     pair "moving block.mov" compiled.mov
     cp -R motion recolor
@@ -116,6 +145,12 @@ fi
 
 ff -i 'moving block.mov' -c:v libx264 -pix_fmt yuv420p -crf 18 -threads 1 compressed.mp4
 check compressed compressed.mp4
+assert compressed/summary.json '.native_format=="yuv420p"'
+"$rea" remake compressed.mp4 --bgra -o display >>log 2>&1
+"$rea" verify compressed.mp4 display/master.mov --bgra >screen.json
+assert screen.json '.exact and .matched_native_frames==null'
+reject 1 verify compressed.mp4 display/master.mov
+assert rejected.out '.matched_frames==24 and .matched_native_frames==0'
 assert compressed/scene.json 'all(.poses[]; (.drawing.shapes|length)==1)'
 ff -f lavfi -i "color=0xfacb44:s=120x80:r=20:d=0.3,format=rgb24" \
     -f lavfi -i "color=0x0c162c:s=120x80:r=20:d=0.3,format=rgb24" \
@@ -157,6 +192,9 @@ ff -f lavfi -i 'testsrc2=s=128x82:r=15:d=0.4' -c:v libvpx-vp9 -deadline realtime
 check web vp9.webm
 ff -f lavfi -i 'testsrc=s=9x7:r=5' -frames:v 1 -c:v png -threads:v 1 single.mov
 check tiny single.mov
+"$rea" compare single.mov tiny/master.mov -o small >>log
+assert small/comparison.json '.compared==1 and .verdict.exact'
+test -s small/compare.png && test -s small/heatmap.png
 pattern="nullsrc=s=64x48:r=25:d=0.48,geq=lum='16+mod(X*3+Y+N*5,220)':cb='90+Y':cr='150-X'"
 ff -f lavfi -i "$pattern" -vf "settb=1/1000,setpts='40*N+if(gte(N,8),400,0)'" -enc_time_base 1/1000 \
     -fps_mode passthrough -video_track_timescale 1000 -c:v libx264 -threads 1 -bf 3 -x264-params b-adapt=0 vfr.mp4
@@ -172,6 +210,13 @@ for pix in yuv444p12le gbrp16le gray16le yuva444p10le; do
     ff -f lavfi -i 'testsrc=s=93x61:r=19:d=0.27' -vf "format=$pix" -threads:v 1 -pix_fmt "$pix" -c:v ffv1 -level 3 "$pix.mkv"
     check "$pix" "$pix.mkv"
 done
+ff -f lavfi -i "nullsrc=s=127x79:r=12:d=0.25,format=gbrp16le,geq=r='mod(29*X+311*Y+N*9,65535)':g='11*X':b='5*Y+4'" \
+    -threads 1 -c:v png -pix_fmt rgb48be packed.mov
+check packed packed.mov
+assert packed/summary.json '.native_format=="rgb48be" and .native_detail_bytes>0'
+ff -f lavfi -i "testsrc=s=95x57:d=0.25:r=12,format=gbrpf32le" -c:v ffv1 -threads 1 -level 4 -strict experimental float.mkv
+check float float.mkv
+assert float/summary.json '.native_format=="gbrpf32le"'
 for y in 30000 30001; do
     ff -f lavfi -i "nullsrc=s=48x32:r=4:d=1,format=gray16le,geq=lum=$y" -threads 1 -level 3 -c ffv1 "$y.mkv"
 done
@@ -197,6 +242,11 @@ cmp actual.rgba expected.rgba
 "$rea" frame edit 1 --edit -o edited.png
 ff -i edited.png -pix_fmt rgba -f rawvideo seek.rgba
 cmp actual.rgba seek.rgba
+"$rea" compare alpha.mov edit.mov -o edits >difference.json
+assert difference.json '(.verdict.exact|not) and .compared==7 and .worst.frame==1 and .worst.changed_pixels==16'
+assert edits/frames.json 'length==7 and ([.[].changed_pixels]|add)==16'
+assert edits/rgb.json '.max_err>0 and .ssim<1'
+test -s edits/frames/error-6x.png
 echo 'PASS  isolated 4x4 overlay on alpha and exact random access'
 
 # No songs, speech or people. PCM impulses mark both sides of a 400 ms gap.
@@ -233,6 +283,15 @@ grep -q 'Δx = 3' embedded/captions.ass
 check sidecar cuts.mov --srt titles.srt
 grep -q 'A &amp; B' sidecar/captions.srt
 assert sidecar/breakdown.json '.cues[0].text == "A & B"'
+reject 2 render sidecar --burn-captions -o refused.mov
+"$rea" render sidecar --edit --burn-captions -o titled.mov >titled.json
+assert titled.json '.matched_frames==12 and .timing_errors==0 and .first_pixel_mismatch==0'
+digest titled.mov >captions.sum
+paste reference.sum captions.sum | awk '($1!=$2){print NR-1}' >titled.indices
+cmp <(printf '%s\n' 0 1 2 4 5 6) titled.indices
+"$rea" frame sidecar 5 --edit --burn-captions -o caption.png
+test "$(digest caption.png)" = "$(sed -n '6p' captions.sum)"
+echo 'PASS  typeset captions stay within half-open presentation intervals'
 
 # A moved project works offline, without the reference or master. No original
 # filename, remux, playback cache, or externally compiled program is needed.
@@ -246,6 +305,69 @@ for number in 23 0 11 1; do
     test "$(digest "$number.png")" = "$(sed -n "$((number+1))p" reference.sum)"
 done
 echo 'PASS  independent rerender and random frame order without source or master'
+
+if ((film)); then
+    # An independently authored Bloodshot film with text, occlusion and cuts.
+    "$root/rea" demo --render sample.rgb.mov --backend ffmpeg >>log 2>&1
+    check transit sample.rgb.mov
+    assert transit/summary.json '.frames==96 and .shots==4 and .traced==72 and .hybrid==24 and .plates==1'
+    assert transit/bloodshot-qa.json '.clean'
+    test -s transit/frames/0-plate.png
+    assert transit/layers.json '(.media|has("master")|not) and .media.canvas_0=="frames/0-plate.png"'
+    "$rea" render transit --base -o raw.mov >>log
+    "$rea" compare sample.rgb.mov raw.mov -o raw >>log
+    assert raw/comparison.json '.compared==96 and .worst.mae<1'
+    assert raw/frames.json '.[23].mae<0.4 and .[23].changed_pixels<1500'
+    "$root/rea" film transit -o authored.mov >>log 2>&1
+    pair sample.rgb.mov authored.mov
+    "$root/rea" project render transit/edit.json --engine vulkan --frame-hashes -o sample.mp4 >gpu.json 2>>log
+    jq -r '.frame_hashes.sha256[]' gpu.json >gpu.sum
+    cmp reference.sum gpu.sum
+    mv transit/master.mov aside.mov
+    "$root/rea" project render transit/layers.json --engine vulkan --frame-hashes -o layers-sample.mp4 >gpu.json 2>>log
+    assert gpu.json '.ok and .frames==96 and (.frame_hashes.sha256 | unique | length) >=90'
+    mv sample.rgb.mov sample-hidden
+    "$rea" timeline transit -o native-transit >timeline.json 2>>log
+    assert timeline.json '.matched_frames==96'
+    assert native-transit/proof.json '.matched_frames==96 and .corrected_pixels>0 and .corrected_pixels<.frames*.pixels_per_frame*0.02'
+    assert native-transit/finished.json '(.media|has("master")|not) and .media.detail=="detail.mov" and .clips[-1].id=="detail"'
+    jq -r '.sha256[]' native-transit/proof.json >gpu.sum
+    cmp reference.sum gpu.sum
+    mv native-transit 'timeline moved'
+    "$root/rea" project still 'timeline moved/finished.json' --engine vulkan --at f23 -o native-still.png >gpu.json 2>>log
+    test "$(digest native-still.png)" = "$(sed -n '24p' reference.sum)"
+    mv sample-hidden sample.rgb.mov
+    mv aside.mov transit/master.mov
+    echo 'PASS  96 authored and native pictures, overlay motion, independent layer timeline and compiled reconstruction'
+fi
+
+# Extra encoders shipped with the pinned Linux toolchain. Other supported
+# installations may omit one or more of these encoders.
+if [[ "${REA_TEST_CODECS:-0}" = 1 ]]; then
+    variety() {
+        local name=$1 pattern=$2
+        shift 2
+        ff -f lavfi -i "$pattern" -frames:v 5 -threads 1 "$@" "$name" 2>>log
+        check "${name%.*}" "$name" --native
+    }
+    bars="testsrc2=size=320x192:r=30000/1001"
+    variety av1.mkv "$bars" -c:v libaom-av1 -cpu-used 8 -crf 34 -g 8
+    variety hevc.mp4 "$bars" -pix_fmt yuv420p10le -c:v libx265 -x265-params pools=none:frame-threads=1:log-level=error -tag:v hvc1
+    variety prores.mov "$bars" -pix_fmt yuv422p10le -c:v prores_ks -profile:v 2
+    variety prores4.mov "testsrc=s=284x170:r=12,format=yuva444p10le,geq=lum='X+Y':cb=688:cr=220:a='2*X+16*N'" \
+        -pix_fmt yuva444p10le -c:v prores_ks -profile:v 4
+    variety mjpg.avi "$bars" -pix_fmt yuvj422p -c:v mjpeg
+    variety colors.gif 'testsrc=size=191x97:r=12' -c:v gif
+    variety apng.png 'testsrc=size=191x97:r=10' -pix_fmt rgba -c:v apng -f apng
+    variety transport.ts "$bars" -c:v mpeg2video
+    variety fractal.mkv "mandelbrot=size=320x180:rate=24" -pix_fmt yuv444p -c:v ffv1 -level 3
+    variety rgba.mov "testsrc=s=96x48:r=10,format=rgba,geq=r='X+Y':g=22:b=10:a='2*X+16*N'" -pix_fmt rgba -c:v png
+    if ((film)); then
+        reject 1 timeline rgba -o transparent-project
+        grep -Fq 'require opaque input' rejected.err
+        test ! -e transparent-project
+    fi
+fi
 
 # Failure tests check exit codes and that no partial output is published.
 "$rea" render ntsc --base -o approximation.mov >>log
@@ -265,6 +387,9 @@ file=$(find damaged/detail -name '*.zst' -print -quit)
 printf 'corrupt' >"$file"
 reject 1 render damaged -o corrupt.mov
 test ! -e corrupt.mov
+jq '.shots[0].end=999' ntsc/breakdown.json >damaged/breakdown.json
+reject 1 summary damaged
+cp ntsc/breakdown.json damaged/breakdown.json
 jq '.clock.pts[2] += 1' ntsc/scene.json >damaged/scene.json
 reject 1 summary damaged
 printf 'retained' >keep.mov

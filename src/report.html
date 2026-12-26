@@ -33,7 +33,9 @@ nav button{border:0;font-size:13px;border-radius:6px;color:#bfcbdc;padding:7px 1
 nav button[aria-pressed=true]{background:#ebf1fa;color:var(--ink)}
 nav button:hover{background:#344358}
 #view{min-height:140px;display:grid;place-items:center;position:relative;flex:1}
-#picture{display:block;width:min(100%,calc(var(--dar,1.7778) * min(53vh,615px)));aspect-ratio:var(--dar,1.7778);object-fit:fill}
+#picture,#errorMap{display:block;width:min(100%,calc(var(--dar,1.7778) * min(53vh,615px)));aspect-ratio:var(--dar,1.7778);object-fit:fill}
+#errorMap{height:auto;min-width:0;max-width:100%}
+nav{flex-wrap:wrap}
 #picture:not([src]){visibility:hidden}
 #counter{color:#ebf1fa;white-space:nowrap;font-size:13px}
 .controls{gap:10px;justify-content:space-between;font-size:13px}
@@ -72,6 +74,9 @@ dd{overflow-wrap:anywhere;font-weight:525}
 #shots img{width:100%;object-fit:contain;background:var(--well);border-radius:4px;aspect-ratio:16/9}
 #shots .row{width:100%;padding:0 3px}
 section.frame{background:white;border:1px solid var(--rule);padding:19px 23px 17px;border-radius:14px}
+.frame .row{flex-wrap:wrap}
+.frame h3{margin-right:auto}
+#peak{font-size:13px;min-height:32px;color:var(--blue);padding:5px 10px}
 #graph{position:relative;height:74px;margin:17px 0 10px}
 #chart{width:100%;height:100%;position:absolute;inset:0;cursor:crosshair}
 #needle{position:absolute;width:2px;background:var(--blue);height:100%;pointer-events:none}
@@ -89,7 +94,7 @@ details p,details dl{margin:10px 0;font-size:14px;max-width:90ch}
 svg{flex:none}
 [hidden]{display:none!important}
 @media(max-width:960px){body{padding-inline:18px}main{grid-template-columns:minmax(0,1.4fr) minmax(295px,1fr)}aside{gap:13px}figure{padding:15px}.meta{gap:10px}header{gap:13px}.title{padding-left:14px}}
-@media(max-width:775px){main{display:block}header{flex-wrap:wrap;padding:17px 0;gap:12px}figure{gap:12px}#picture{width:min(100%,calc(var(--dar,1.7778) * 46vh))}.title{min-width:52%;padding-left:12px}.identity{font-size:23px}#print{margin-left:auto}#view{min-height:95px}h1{font-size:15px}.meta{font-size:12px;gap:0 12px}aside{padding:20px}.row{flex-wrap:wrap}.frame .small{line-height:1.4}.strip{margin:19px 0 12px}section.frame{padding:15px}.swatches span{height:22px}#shots button{flex-basis:120px}}
+@media(max-width:775px){main{display:block}header{flex-wrap:wrap;padding:17px 0;gap:12px}figure{gap:12px}#picture,#errorMap{width:min(100%,calc(var(--dar,1.7778) * 46vh))}.title{min-width:52%;padding-left:12px}.identity{font-size:23px}#print{margin-left:auto}#view{min-height:95px}h1{font-size:15px}.meta{font-size:12px;gap:0 12px}aside{padding:20px}.row{flex-wrap:wrap}.frame .small{line-height:1.4}.strip{margin:19px 0 12px}section.frame{padding:15px}.swatches span{height:22px}#shots button{flex-basis:120px}}
 @media(max-width:420px){body{padding-inline:11px}.identity svg{width:25px}nav button{padding:6px 7px}nav{gap:4px}.controls{gap:6px}time{min-width:71px}aside{padding:15px}#counter{font-size:12px}.controls button{padding:7px}dl{gap:6px 11px}}
 @media print{body{padding:0;max-width:none;font-size:11pt}main,.strip,.frame,button,#print{display:none}#printout{display:block}#printout article{display:grid;grid-template-columns:30% 1fr;gap:18px;margin:21px 0;break-inside:avoid}#printout img{width:100%;max-height:180px;object-fit:contain}article p{font-size:10pt}details>*{display:block}summary{list-style:none}footer{margin-top:0}}
 </style>
@@ -102,8 +107,8 @@ svg{flex:none}
 </header>
 <main>
 <figure>
-<nav aria-label="Compare renders"><div><button id="ref" aria-pressed="true">Source</button><button id="base" aria-pressed="false">Bloodshot base</button></div><span id="counter"></span></nav>
-<div id="view"><img id="picture" alt=""></div>
+<nav aria-label="Compare renders"><div><button id="ref" aria-pressed="true">Source</button><button id="base" aria-pressed="false">Bloodshot base</button><button id="errors" title="Difference between the two previews, amplified six times" aria-pressed="false">Diff ×6</button></div><span id="counter"></span></nav>
+<div id="view"><img id="picture" alt=""><canvas id="errorMap" role="img" hidden></canvas></div>
 <div class="controls">
 <button id="play" aria-label="Play previews" title="Play previews">▶</button>
 <button id="back" aria-label="Previous preview" title="Previous preview (left arrow)">‹</button>
@@ -129,14 +134,14 @@ svg{flex:none}
 </main>
 <section class="strip"><div class="row"><h3 id="count">Shot sequence</h3><span class="small" id="sampling"></span></div><div id="shots"></div></section>
 <section class="frame">
-<div class="row"><h3>Pixels corrected per frame</h3><span class="small" id="matches"></span></div>
+<div class="row"><h3>Pixels corrected per frame</h3><span class="small" id="matches"></span><button id="peak" hidden></button></div>
 <div id="graph" title="Select a frame to see its measurements and nearest earlier preview"><canvas id="chart" role="slider" tabindex="0" aria-label="Frame measurements" aria-valuemin="0"></canvas><div id="needle"></div></div>
 <div id="stats" aria-live="off"></div>
 </section>
 <footer>
 <details open><summary>Reconstruction evidence</summary>
 <dl><dt>Picture</dt><dd id="verdict"></dd><dt>Scene</dt><dd id="scene"></dd><dt>Layout</dt><dd id="layout"></dd><dt>Audio</dt><dd id="audio"></dd><dt>Source SHA-256</dt><dd id="hash"></dd></dl>
-<p class="small">Measurements cover the displayed BGRA8 channels, relative frame times and final duration. Base previews show the geometry and tracked images before pixel corrections. Preview images may be reduced. Frame numbers start at zero.</p>
+<p class="small">Measurements cover the displayed BGRA8 channels, relative frame times and final duration. Base previews show the geometry and tracked images before pixel corrections. Diff ×6 shows amplified differences between the two previews. Preview images may be reduced. Frame numbers start at zero.</p>
 </details>
 <details id="captions" hidden><summary>Timed captions</summary><div id="cueList"></div></details>
 </footer>
@@ -154,7 +159,7 @@ const size=n=>n>=1048576?(n/1048576).toFixed(2)+' MiB':n>=1024?(n/1024).toFixed(
 const url=x=>'data:image/png;base64,'+x;
 const byIndex=new Map(p.map((item,i)=>[item.index,i]));
 const picture=$('picture'),slider=$('scrub'),chart=$('chart');
-let index=0,shot=-1,showBase=false,inspected=0;
+let index=0,shot=-1,view='ref',serial=0,inspected=0;
 document.title=b.source+' · Rea';
 write('name',b.source);
 write('size',s.width+' × '+s.height);
@@ -164,10 +169,18 @@ write('count',s.shots===1?'One shot':num(s.shots)+' shots');
 write('status',v?.exact?num(v.matched_frames)+' / '+num(v.frame_count)+' frames verified':'Analysis only');
 $('status').classList.toggle('partial',!v?.exact);
 write('matches',num(s.exact_before_detail)+' of '+num(s.frames)+' frames matched before correction');
+const peak=b.frames.reduce((best,f,i)=>f.changed_pixels>b.frames[best].changed_pixels?i:best,0);
+const ceiling=b.frames[peak].changed_pixels;
+if(ceiling){
+    $('peak').hidden=false;
+    write('peak','Peak '+num(ceiling)+' px · Frame '+num(peak)+' ↗');
+    $('peak').title='Jump to the largest corrected area. The chart scales to this frame.';
+    $('peak').onclick=()=>{pause();jump(peak)};
+}
 write('sampling',p.length===s.frames?'All frames previewed':num(p.length)+' previews, every frame measured');
 write('verdict',v?.exact?'All decoded frames, aspect, color tags, presentation intervals and duration matched at export.'+
     (v.native_format?' Every '+v.native_format+' sample also matched.':''):'No exported master was checked.');
-write('scene',num(s.traced)+' traced frames, '+num(s.plates)+(s.plates===1?' key picture, ':' key pictures, ')+size(s.detail_bytes)+' of display corrections.'+(s.native_detail_bytes?' Native planes used '+size(s.native_detail_bytes)+' more.':''));
+write('scene',num(s.traced)+' fully traced frames, '+num(s.hybrid)+' traced foregrounds, '+num(s.plates)+(s.plates===1?' key picture, ':' key pictures, ')+size(s.detail_bytes)+' of display corrections.'+(s.native_detail_bytes?' Native planes used '+size(s.native_detail_bytes)+' more.':''));
 write('layout',b.verified_layout?'Bloodshot found no layout issues.':'Review bloodshot-qa.json for flagged frames.');
 write('audio',!b.audio_present?'No audio stream.':(b.audio_included?'PCM24 included.':'Silent export.')+(b.integrated_lufs!=null?' '+b.integrated_lufs.toFixed(1)+' LUFS.':''));
 write('hash',b.source_sha256);
@@ -193,12 +206,35 @@ function inspect(i){
         node('span','Max error '+f.max_error+'/255'),node('span','Sampled SSIM '+f.sampled_ssim.toFixed(4)),node('span',size(f.detail_bytes)));
     chart.setAttribute('aria-valuenow',inspected);chart.setAttribute('aria-valuetext','Frame '+inspected+', '+text);
 }
+// Compare the embedded previews locally. The numeric chart uses full-resolution measurements.
+async function previewDiff(f,ticket){
+    const map=$('errorMap');
+    const load=async s=>{const image=new Image();image.src=url(s);await image.decode();return image};
+    const [a,b]=await Promise.all([load(f.reference),f.base?load(f.base):null]);
+    if(ticket!==serial||view!=='errors')return;
+    map.width=a.naturalWidth;map.height=a.naturalHeight;
+    map.setAttribute('aria-label','Amplified preview difference for frame '+f.index);
+    const ctx=map.getContext('2d',{willReadFrequently:true});
+    if(!b){ctx.fillStyle='#000';ctx.fillRect(0,0,map.width,map.height);return}
+    const read=img=>{ctx.clearRect(0,0,map.width,map.height);ctx.drawImage(img,0,0);return ctx.getImageData(0,0,map.width,map.height)};
+    const out=read(a),x=out.data,y=read(b).data;
+    for(let i=0;i<x.length;i+=4){
+        const alpha=Math.abs(x[i+3]-y[i+3]);
+        for(let k=i;k<i+3;k++)x[k]=6*Math.max(alpha,Math.abs(x[k]-y[k]));
+        x[i+3]=255;
+    }
+    ctx.putImageData(out,0,0);
+}
 function select(k){
     index=Math.max(0,Math.min(p.length-1,k));const f=p[index],i=f.index;
     slider.value=index;slider.setAttribute('aria-valuetext','Frame '+i+' at '+time(b.frames[i].time_ns));
-    picture.src=url(showBase&&f.base?f.base:f.reference);
-    picture.alt=(showBase?'Bloodshot base':'Source')+' frame '+i;
-    picture.style.setProperty('--dar',String(s.width*aspect/s.height));
+    serial++;picture.hidden=view==='errors';$('errorMap').hidden=!picture.hidden;
+    $('view').style.setProperty('--dar',String(s.width*aspect/s.height));
+    if(picture.hidden)previewDiff(f,serial);
+    else{
+        picture.src=url(view==='base'&&f.base?f.base:f.reference);
+        picture.alt=(view==='base'?'Bloodshot base':'Source')+' frame '+i;
+    }
     write('clock',time(b.frames[i].time_ns));write('counter','Frame '+num(i));
     $('back').disabled=index===0;$('forward').disabled=index===p.length-1;
     inspect(i);
@@ -215,7 +251,7 @@ function select(k){
     $('key').min=a.start;$('key').max=a.end-1;$('key').value=mark.key;
     titleShot();write('method',a.method);
     write('timing',time(a.start_ns)+' – '+time(a.end_ns)+' · '+(a.end-a.start)+' frames');
-    write('motion',a.motion);write('light',a.lighting);write('trace',a.frames_traced+' of '+(a.end-a.start)+' frames');
+    write('motion',a.motion);write('light',a.lighting);write('trace',a.frames_hybrid?(a.frames_traced? a.frames_traced+' full frames, ':'')+a.frames_hybrid+' foregrounds':a.frames_traced+' of '+(a.end-a.start)+' frames');
     write('plan',a.plan);
     $('swatches').replaceChildren();
     for(const hex of b.looks[j].palette){
@@ -264,8 +300,8 @@ function play(){
 $('play').onclick=play;$('play').disabled=p.length<2;
 document.addEventListener('pointerdown',e=>{if(e.target.closest('button,input,textarea,canvas,summary')&&!e.target.closest('#play'))pause()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
-function mode(base){showBase=base;pressed($('ref'),!base);pressed($('base'),base);select(index)}
-$('ref').onclick=()=>mode(false);$('base').onclick=()=>mode(true);
+const modes=['ref','base','errors'];
+for(const id of modes)$(id).onclick=()=>{view=id;for(const other of modes)pressed($(other),id===other);select(index)};
 $('prev').onclick=()=>select(byIndex.get(b.shots[shot-1].start));
 $('next').onclick=()=>select(byIndex.get(b.shots[shot+1].start));
 $('back').onclick=()=>select(index-1);$('forward').onclick=()=>select(index+1);
@@ -280,11 +316,11 @@ function graph(){
     const ratio=window.devicePixelRatio||1;
     const W=chart.width=Math.max(1,Math.floor(chart.clientWidth*ratio)),H=chart.height=Math.max(1,Math.floor(chart.clientHeight*ratio));
     const ctx=chart.getContext('2d');ctx.fillStyle='#eff3f9';ctx.fillRect(0,0,W,H);
-    const n=Math.min(W,s.frames),area=s.width*s.height;
+    const n=Math.min(W,s.frames);
     for(let j=0;j<n;j++){
         const start=Math.floor(j*s.frames/n),end=Math.floor((j+1)*s.frames/n);
         let max=0;for(let i=start;i<end;i++)max=Math.max(max,b.frames[i].changed_pixels);
-        const h=Math.max(3*ratio,Math.round(max/area*H));
+        const h=max?Math.max(4*ratio,Math.round(max/ceiling*H)):2*ratio;
         ctx.fillStyle=max?'#7994db':'#439578';
         ctx.fillRect(Math.floor(j*W/n),H-h,Math.ceil(W/n)-(W/n>4?1:0),h);
     }

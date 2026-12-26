@@ -17,6 +17,7 @@ pub struct Shot {
     pub color: str,
     pub plan: str,
     pub frames_traced: u64,
+    pub frames_hybrid: u64 = 0
     pub changed_pixels: u64,
     pub detail_bytes: u64,
 }
@@ -89,7 +90,7 @@ priv fn video_detail(n: u64, shot: Shot) -> str {
     - Lighting — ${video_line(shot.lighting)}
     - Color — ${video_line(shot.color)}
 
-    Frames [${shot.start}, ${shot.end}). Traced ${shot.frames_traced} frames, ${shot.changed_pixels} changed pixels, ${shot.detail_bytes} detail bytes.
+    Frames [${shot.start}, ${shot.end}). Traced ${shot.frames_traced} complete frames and ${shot.frames_hybrid} foregrounds. ${shot.changed_pixels} changed pixels, ${shot.detail_bytes} detail bytes.
 
     ## Proposed reconstruction
 
@@ -188,7 +189,7 @@ pub fn write_videomd(dir: str, filename: str, sha256: str, shots: Vec<Shot>)
         ```videomd-map
         video/timeline.md | $size | Find a shot by time, motion or proposed technique
         video/shots/*.md | ${total / count} | Review measurements, evidence and plan for one shot
-        frames/ | - | Compare first and last stills
+        frames/ | - | Compare the opening, key and closing stills
         ```
 
         Times are seconds from the start. Frame ranges start at zero and exclude the end.

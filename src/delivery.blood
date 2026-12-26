@@ -6,6 +6,7 @@ pub struct Render {
     pub mode: Mode = .Exact
     pub still: Option<u64> = .None
     pub silent: bool = false
+    pub captions: bool = false
 }
 
 pub fn exposure(c: Clock, index: u64) -> u64 fails { bloodshot.Error } {
@@ -118,7 +119,7 @@ pub fn publish(src: str, dst: str) needs { std.os.Libc } fails { bloodshot.Error
 }
 
 pub fn render(job: Render) -> Option<Verdict>
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process, bloodshot.Host, bloodshot.TextHost, ui.WindowHost } fails { bloodshot.Error } {
     if job.still.is_some() && !job.out.ends_with(".png") { fail bloodshot.err(.Cli, "a still needs a .png destination") }
     if job.still.is_none() && !job.out.ends_with(".mov") { fail bloodshot.err(.Cli, "the lossless master needs a .mov destination") }
     let parent = output_parent(job.out)?
@@ -126,9 +127,15 @@ pub fn render(job: Render) -> Option<Verdict>
     defer { std.sys.Fs.remove_tree(tmp) ?? () }
     let project = load_project(job.dir)?
     direct_scene(mut project)
-    project.validate()?
     let b = load_breakdown(job.dir)?
     check_pair(project, b)?
+    if job.captions {
+        if !(job.mode is .Edit) { fail bloodshot.err(.Cli, "add --edit to burn captions into an edited copy") }
+        let srt_text = bloodshot.read_text_file(local_file("${job.dir}/captions.srt")?)?
+        let captions = parse_captions(srt_text) catch { e => fail bloodshot.err(.Cli, e.detail) }
+        add_captions(mut project, captions)?
+    }
+    project.validate()?
     let track = "$tmp/image.mov"
     let clock = project.clock.clone()
     if project.plates.is_empty() {

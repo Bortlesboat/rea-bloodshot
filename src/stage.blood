@@ -1,0 +1,42 @@
+namespace rea
+
+/// Expose the recovered rig through Bloodshot's own workbench. Its frame grid
+/// is integral. The independent delivery path always writes the source clock.
+pub fn workbench(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} fails { bloodshot.Error } {
+    let flags: Vec<str> = []
+    for i in 2..args.len() { flags.push(args[i].clone()) }
+    let params = bloodshot.FilmParams.parse(flags) catch { e => return cli.report(e) }
+    params.apply_cli_overrides()?
+    let p = load_project(args[1])?
+    direct_scene(mut p)
+    p.validate()?
+    let shot = params.integer(bloodshot.IntParam { name: "shot", initial: 0, min: 0, max: p.cuts.len().to_i64(),
+        help: "Select a shot by number. Zero selects the entire film." })?.to_u64()
+    let zoom = params.float(bloodshot.FloatParam { name: "zoom", initial: 1.0, min: 0.05, max: 20.0 })?
+    let x = params.float(bloodshot.FloatParam { name: "pan.x", initial: 0.0, min: -7680.0, max: 7680.0 })?
+    let y = params.float(bloodshot.FloatParam { name: "pan.y", initial: 0.0, min: -7680.0, max: 7680.0 })?
+    let roll = params.float(bloodshot.FloatParam { name: "roll", initial: 0.0, min: -360.0, max: 360.0, unit: "deg" })?
+    let .Some(opts) = params.finish()? else { return 0 }
+    let start = if shot == 0 { 0 } else { p.cuts[shot-1] }
+    let end = if shot == 0 { p.poses.len() } else { p.cuts.get_cloned(shot) ?? p.poses.len() }
+    for i in start..end {
+        p.poses[i].motion.x += x
+        p.poses[i].motion.y += y
+        p.poses[i].motion.zoom *= zoom
+        p.poses[i].motion.angle += roll
+    }
+    if p.plates.is_empty() {
+        let film = scene(move p, .None)?
+        film.rig.show_overlays = true
+        bloodshot.run_scene_cli(film, move opts)
+    } else {
+        let plates = open_plates(args[1], p)?
+        defer plates.close()
+        let film = scene(move p, .Some(plates.plate()))?
+        film.rig.show_overlays = true
+        bloodshot.run_scene_cli(film, move opts)
+    }
+}

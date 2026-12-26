@@ -1,0 +1,110 @@
+namespace rea
+
+@derive(Copy, std.Json)
+pub struct Difference {
+    pub frame: u64
+    pub changed_pixels: u64
+    pub max_error: u64
+    pub mae: f64
+    pub sampled_ssim: f64
+}
+
+@derive(std.Json)
+pub struct Comparison {
+    pub verdict: Verdict
+    pub compared: u64 = 0
+    pub worst: Option<Difference> = .None
+}
+
+priv fn colors(raw: [u8], w: u64, h: u64) -> bloodshot.measure.RgbImage {
+    bloodshot.measure.RgbImage { width: w.to_u32(), height: h.to_u32(), rgb: rgb_sample(raw, w, h, 1) }
+}
+
+// Bloodshot's perceptual measures work in RGB. The unflattened reference,
+// candidate and opaque error map separately preserve evidence of alpha errors.
+priv fn visualize(dir: str, w: u64, h: u64, a: [u8], b: [u8]) needs { std.sys.Fs } fails { bloodshot.Error } {
+    write_new("$dir/frames/reference.png", png(a,w,h))?
+    write_new("$dir/frames/candidate.png", png(b,w,h))?
+    let delta = Vec.filled(a.len(), 255u8)
+    for i in 0..(w*h) {
+        let base = i * 4
+        let alpha = (a[base+3].to_i64() - b[base+3].to_i64()).unsigned_abs()
+        for j in 0..3u64 {
+            let off = base + j
+            let diff = (a[off].to_i64() - b[off].to_i64()).unsigned_abs()
+            delta[off] = std.num.min(255u64, std.num.max(diff, alpha) * 6).to_u8()
+        }
+    }
+    write_new("$dir/frames/error-6x.png", png(delta, w, h))?
+    let source = colors(a, w, h)
+    let target = colors(b, w, h)
+    let config = bloodshot.measure.CompareOptions { tiles_x: std.num.min(8u32, w.to_u32()), tiles_y: std.num.min(8u32, h.to_u32()) }
+    let rep = bloodshot.measure.compare_images(source, target, config)
+    let pm = bloodshot.compute_perceptual_metrics(source, target)
+    let metrics = bloodshot.compare_report_json(rep, .None, .Some(pm))
+    bloodshot.write_text_file("$dir/rgb.json", metrics)?
+    let sheet = bloodshot.measure.render_compare_sheet(source, target, rep, 6.0, 480u32, false)
+    bloodshot.save_rgb_png("$dir/compare.png", sheet)?
+    let heat = bloodshot.measure.render_heatmap(source, target, rep, 6.0, 640u32)
+    bloodshot.save_rgb_png("$dir/heatmap.png", heat)?
+}
+
+priv fn differences(dir: str, mut a: std.sys.IoChild, mut b: std.sys.IoChild, w: u64, h: u64,
+    mut result: Comparison) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let raw: Vec<Difference> = []
+    let best_a: Vec<u8> = []
+    let best_b: Vec<u8> = []
+    let n = w * h * 4
+    let first = std.bytes.Bytes.with_capacity(n)
+    let second = std.bytes.Bytes.with_capacity(n)
+    let total = result.verdict.frame_count
+    let other = result.verdict.candidate_frames
+    let scored = std.num.min(total, other)
+    for i in 0..std.num.max(total, other) {
+        if i >= total { let _ = read_planes(mut b, mut second, n)?; continue }
+        if i >= other { let _ = read_planes(mut a, mut first, n)?; continue }
+        let x = read_planes(mut a, mut first, n)?
+        let y = read_planes(mut b, mut second, n)?
+        let stats = delta_stats(x, y, false) catch { e => fail bloodshot.err(.Verify, e.detail) }
+        let d = Difference { frame: i, changed_pixels: stats.changed_pixels, max_error: stats.max_error,
+            mae: stats.mae, sampled_ssim: if stats.changed_pixels == 0 { 1.0 } else { similarity(x,y,w,h) } }
+        let worse = if result.worst is .Some(old) {
+            d.mae > old.mae || (d.mae == old.mae && d.max_error > old.max_error)
+        } else { true }
+        if worse {
+            result.worst = .Some(d)
+            best_a = move x
+            best_b = move y
+        }
+        raw.push(move d)
+    }
+    check_reader(mut a, mut first)?
+    check_reader(mut b, mut second)?
+    bloodshot.write_text_file("$dir/frames.json", std.json.encode(raw))?
+    if scored > 0 { visualize(dir, w,h, best_a, best_b)? }
+    result.compared = scored
+}
+
+/// Diagnose an export or a deliberate edit by ordinal. The strict verdict
+/// remains independent of the visual metrics and includes sync and color.
+pub fn inspect_difference(first: str, second: str, output: str) -> Comparison
+    needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    let x = local_file(first)?
+    let y = local_file(second)?
+    let c = probe(x)?
+    checked_clock(c)?
+    let result = Comparison { verdict: verify_files(x, y, .None)? }
+    let dir = prepare(output)?
+    errdefer { std.sys.Fs.remove_tree(dir) ?? () }
+    if result.verdict.dimensions_match {
+        let a = plane_reader(x, "bgra", false)?
+        let b = plane_reader(y, "bgra", false) catch { e => { a.abort(); fail e } }
+        differences(dir, mut a, mut b, c.width, c.height, mut result) catch {
+            e => { a.abort(); b.abort(); fail e }
+        }
+        finish_reader(move a) catch { e => { b.abort(); fail e } }
+        finish_reader(move b)?
+    }
+    bloodshot.write_text_file("$dir/comparison.json", std.json.encode_pretty(result))?
+    move result
+}

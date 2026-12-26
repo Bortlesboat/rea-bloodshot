@@ -14,6 +14,7 @@ pub struct Summary {
     pub frames: u64
     pub shots: u64
     pub traced: u64
+    pub hybrid: u64
     pub plates: u64
     pub exact_before_detail: u64
     pub detail_bytes: u64
@@ -40,9 +41,10 @@ pub fn summarize(p: Project, b: Breakdown) -> Summary {
         if frame.changed_pixels == 0 { exact += 1 }
         bytes += frame.detail_bytes
     }
-    for shot in b.shots { traced += shot.frames_traced }
+    let hybrid = 0u64
+    for shot in b.shots { traced += shot.frames_traced; hybrid += shot.frames_hybrid }
     Summary {
-        frames: b.frames.len(), shots: b.shots.len(), traced, plates: p.plates.len(),
+        frames: b.frames.len(), shots: b.shots.len(), traced, hybrid, plates: p.plates.len(),
         exact_before_detail: exact, detail_bytes: bytes, native_detail_bytes: native_bytes, native_format,
         width: b.width, height: b.height, duration_ns: b.duration_ns,
         audio_included: b.audio_included, captions: b.cues.len()
@@ -68,14 +70,14 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
     let check = compare(project.clock, base, project.clock, fingerprints(src)?)?
     insist(check)?
     std.sys.Stdio.eprintln("${project.cuts.len()} shots, ${project.plates.len()} key pictures")
-    bake_plates(mut project, mut video, "$dir/plates.mov")?
+    bake_plates(mut project, mut video, dir)?
     project.validate()?
     let report = Breakdown {
         source: filename.clone(), source_sha256: hash.clone(), clock_sha256: time_digest(project.clock),
         width: project.clock.width, height: project.clock.height, duration_ns: project.clock.ns(n),
         variable: project.clock.variable, shots: [], frames: [], looks: [], threshold: options.threshold, review: review.clone()
     }
-    if options.native ?? high_depth(project.clock.format) {
+    if options.native ?? preserve_planes(project.clock.format) {
         std.sys.Stdio.eprintln("Preserving native ${project.clock.format} samples")
         report.native = .Some(collect_native(dir, src, take, project.clock)?)
     }

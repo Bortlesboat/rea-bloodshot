@@ -199,3 +199,52 @@ test "fit recovers the diameter of a disk behind repeated shutters" {
     assert d.shapes[0].width >= 118 && d.shapes[0].width <= 122
     assert traceMatches(d, px, 240, 150) >= 35640
 }
+
+test "foreground identifies three overlapping disks including a cutout" {
+    let pixels = traceFrame(320, 180, { x, y =>
+        let a = x.to_f64() - 171.5
+        let b = x.to_f64() - 196.5
+        let c = x.to_f64() - 212.5
+        let dy = y.to_f64() - 89.5
+        if c*c+dy*dy < 38.0*38.0 { 0x112033 }
+        else if b*b+dy*dy < 44.0*44.0 { 0xf04a33 }
+        else if a*a+dy*dy < 53.0*53.0 { 0xffc830 }
+        else { 0x112033 }
+    })
+    let layers = foreground(pixels,320,180,[])
+    assert layers.len()==3
+    assert layers[0].rgb==0xffc830 && layers[1].rgb==0xf04a33 && layers[2].rgb==0x112033
+    assert layers[0].kind=="circle" && layers[1].kind=="circle" && layers[2].kind=="circle"
+    let d = Drawing { background:0x112033, shapes:move layers, coverage:0.0 }
+    assert traceMatches(d,pixels,320,180)>56800
+}
+
+test "preserve layer identities when only the corners of disk bounds intersect" {
+    let large = disk(10,10,100,100,0x55aa44)
+    let dot = disk(100,100,10,10,0xf04433)
+    let a = Drawing { background:0, shapes:[large.clone(),dot.clone()], coverage:1.0 }
+    let b = Drawing { background:0, shapes:[dot.clone(),large.clone()], coverage:1.0 }
+    link_shapes(a,mut b)
+    assert b.shapes[0].rgb == large.rgb
+    let overlap = Drawing { background:0, shapes:[disk(82,82,10,10,dot.rgb),large.clone()], coverage:1.0 }
+    link_shapes(a,mut overlap)
+    assert overlap.shapes[0].rgb == dot.rgb
+}
+
+test "a moving rectangle reveals an occluded line without burning in another copy" {
+    let first = traceFrame(96, 72, { x,y =>
+        if x>=12 && x<36 && y>=8 && y<60 { 0xff5533 }
+        else if y==40 { 0xfdee22 } else { 0x112233 }
+    })
+    let last = traceFrame(96, 72, { x,y =>
+        if x>=50 && x<74 && y>=8 && y<60 { 0xff5533 }
+        else if y==40 { 0xfdee22 } else { 0x112233 }
+    })
+    let a = Drawing { background:0x112233, shapes:[rect(12,8,24,52,0xff5533)], coverage:1.0 }
+    let b = Drawing { background:0x112233, shapes:[rect(50,8,24,52,0xff5533)], coverage:1.0 }
+    let view = first.items.slice_mut(0,first.len())
+    reveal_plate(mut view,last,a,b,96,72)
+    for i in 0..(96*72u64) {
+        assert view.load_u32_le(i*4) == (if i/96==40 { 0xfffdee22u32 } else { 0xff112233u32 })
+    }
+}

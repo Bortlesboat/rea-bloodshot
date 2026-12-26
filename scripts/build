@@ -31,6 +31,10 @@ if [[ ! -x "$BLOOD_BIN" || ! -d "$engine/pkg/ui" ]]; then
     (cd "$engine" && ./scripts/bloodshot setup)
 fi
 if [[ "$mode" == engine ]]; then cd "$engine"; exec ./scripts/bloodshot "$@"; fi
+if [[ "$mode" == project ]]; then
+    exec 9>&-
+    exec "$engine/scripts/bloodshot" project "$@"
+fi
 for cmd in ffprobe ffmpeg; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd. See the build guide." >&2; exit 1; }
 done
@@ -98,7 +102,12 @@ case "$mode" in
         trap 'rm -f -- "$bin"' EXIT
         cd "$caller"
         exec 9>&-
-        "$bin" render "$project" "$@"
+        if [[ "${1:-}" == --stage ]]; then
+            shift
+            "$bin" stage "$project" "$@"
+        else
+            "$bin" render "$project" "$@"
+        fi
         ;;
     test|lint|check) exec "$BLOOD_BIN" "$mode" rea "$@" ;;
 esac
