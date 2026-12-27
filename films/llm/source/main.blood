@@ -1,0 +1,115 @@
+namespace film
+
+pub const FRAMES: u64 = 4693
+pub fn stamp(frame: u64) -> u64 {bloodshot.frame_to_ns(frame,bloodshot.Fps(60u32))}
+pub struct Machine {pub bold:Type, pub body:Type, pub tile:u64=4}
+
+impl bloodshot.Painter for Machine {
+    fn draw(rig: Machine, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let paper=v.style(ui.Style {bg:.Some(hue(DEEP))})
+        v.stack("root",ui.Box{style:paper,w:.Fill,h:.Fill}) {mut v =>
+            stage.layered_tri_limit=.Some(32768)
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform{})
+            let buf=std.mem.take(mut stage.tris)
+            let gate=stage.canvas.w.to_f64()/1080.0
+            let p=Pen.start(gate,move buf)
+            p.viewport(gate,rig.tile)
+            let t=sample.t_ns.to_f64()/1000000000.0
+            picture(mut p,rig,t,sample.t_ns)
+            if !p.stack.is_empty() {stage.record_dropped(1)}
+            p.viewport(gate,rig.tile)
+            subtitle(mut p,rig,sample.frame.to_f64()/60.0)
+            if p.tris.len()>32768 || !p.stack.is_empty() {stage.record_dropped(1)}
+            stage.tris=std.mem.take(mut p.tris)
+            stage.layer_end(v)
+        }
+    }
+}
+pub fn mainspec()->bloodshot.CanvasSpec {
+    bloodshot.CanvasSpec{width_px:bloodshot.EvenPx(1080u32),height_px:bloodshot.EvenPx(1920u32),scale:.OneX,
+        fps:bloodshot.Fps(60u32),shutter_samples:bloodshot.SubSamples(1u8),shutter_deg:bloodshot.ShutterDeg(0u16)}
+}
+pub fn build_scene()->bloodshot.Scene<Machine> needs {bloodshot.TextHost} fails {bloodshot.Error} {
+    let seq=bloodshot.Seq.new()
+    let _=seq.beat("Wings")
+    seq.seek(stamp(194))
+    let _=seq.beat("Bloop")
+    seq.seek(stamp(342))
+    let _=seq.beat("The stadium")
+    seq.seek(stamp(546))
+    let _=seq.beat("Finish it")
+    seq.seek(stamp(704))
+    let _=seq.beat("Bet on flew")
+    seq.seek(stamp(921))
+    let _=seq.beat("The cave")
+    seq.seek(stamp(1247))
+    let _=seq.beat("How does an LLM work")
+    seq.seek(stamp(1342))
+    let _=seq.beat("Token cutter")
+    seq.seek(stamp(1499))
+    let _=seq.beat("Token")
+    seq.seek(stamp(1704))
+    let _=seq.beat("One dot")
+    seq.seek(stamp(1817))
+    let _=seq.beat("Embedding")
+    seq.seek(stamp(1981))
+    let _=seq.beat("Nine hundred sixty")
+    seq.seek(stamp(2162))
+    let _=seq.beat("Graphics processor")
+    seq.seek(stamp(2438))
+    let _=seq.beat("Identical")
+    seq.seek(stamp(2672))
+    let _=seq.beat("Attention")
+    seq.seek(stamp(2841))
+    let _=seq.beat("Earlier clues")
+    seq.seek(stamp(3090))
+    let _=seq.beat("Thirty two layers")
+    seq.seek(stamp(3315))
+    let _=seq.beat("Who taught it")
+    seq.seek(stamp(3405))
+    let _=seq.beat("Training")
+    seq.seek(stamp(3612))
+    let _=seq.beat("Prediction error")
+    seq.seek(stamp(3741))
+    let _=seq.beat("Dial it in")
+    seq.seek(stamp(3866))
+    let _=seq.beat("Last scores")
+    seq.seek(stamp(4043))
+    let _=seq.beat("Probability")
+    seq.seek(stamp(4164))
+    let _=seq.beat("Add and repeat")
+    seq.seek(stamp(4310))
+    let _=seq.beat("Did I win")
+    seq.seek(stamp(4414))
+    let _=seq.beat("Nope")
+    seq.seek(stamp(4454))
+    let _=seq.beat("Second place")
+    seq.seek(stamp(4629))
+    let _=seq.beat("The favorite")
+    seq.seek(stamp(FRAMES))
+    let bold=Type.load("fonts/Round.ttf",16u8)?
+    let body=Type.load("fonts/Body600.ttf",17u8)?
+    bloodshot.Scene<Machine> {title:"How does an LLM work?",spec:mainspec(),duration_ns:stamp(FRAMES),tl:seq.compile_timeline()?,
+        rig:Machine {bold:move bold,body:move body},cuts:[stamp(194),stamp(342),stamp(704),stamp(921),stamp(1247),stamp(1499),stamp(1817),stamp(2162),stamp(2438),stamp(2672),stamp(2841),stamp(3090),stamp(3315),stamp(3405),stamp(3741),stamp(3866),stamp(4310),stamp(4454)],audio:[bloodshot.AudioClip.single("../audio/master.wav")]}
+}
+pub fn main()->u8 {
+    provide {bloodshot.FilmHost} {
+        try {
+            let args=std.os.args()
+            if args.len()==1 && args[0]=="--mix" {return soundtrack()?}
+            if args.len()>0 && (args[0]=="--sweep" || args[0]=="--master" || args[0]=="--rushes" || args[0]=="--pair") {
+                let check=args[0]=="--sweep"
+                let pair=args[0]=="--pair"
+                let k=if check {1u64} else if pair {3u64} else {2u64}
+                if args.len()!=k && args.len()!=k+2 {fail bloodshot.err(.Cli,"Specify an output path for video and optionally a range of two frame numbers")}
+                let first=if args.len()>k {index_arg(args[k])?} else {0u64}
+                let end=if args.len()>k {index_arg(args[k+1])?} else {FRAMES}
+                if end>FRAMES || end<=first {fail bloodshot.err(.Cli,"Frame interval is outside this film")}
+                if check {return sweep(first,end)?}
+                return print_film(args[1],first,end,args[0]=="--rushes",if pair {args[2]} else {""})?
+            }
+            bloodshot.run_cli(build_scene()?)
+        } catch {e => {std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}
+test "one second equals sixty frames" { assert stamp(60)==1000000000 }

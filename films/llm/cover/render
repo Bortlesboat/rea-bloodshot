@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Run in a disposable copy of the source so the film stays unchanged.
+set -euo pipefail
+umask 077
+source_dir="$(cd -- "$(dirname -- "$0")/../source" && pwd -P)"
+rea="${REA:-$HOME/.agents/skills/rea/scripts/rea}"
+if [[ $# != 1 || ! -x "$rea" || -e "$1" || "$1" != *.png ]]; then
+    echo 'Set REA to an executable launcher and pass a new .png output path.' >&2
+    exit 2
+fi
+out="$(cd -- "$(dirname -- "$1")" && pwd -P)/$(basename -- "$1")"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cp -R "$source_dir/fonts" "$work/"
+for file in "$source_dir"/*.blood; do
+    case "${file##*/}" in main.blood|story.blood|subtitles.blood) continue;; esac
+    cp "$file" "$work/"
+done
+sed '/^pub fn main()/,$d' "$source_dir/main.blood" > "$work/main.blood"
+cp "$source_dir/../cover/plate.blood" "$work/plate.blood"
+"$rea" direct "$work" --cover "$out"

@@ -1,0 +1,309 @@
+namespace film
+
+// Planar components share screw positions, so the exploded view can open up
+// without the boards drifting apart. Fan blades turn around their own shafts.
+priv fn screw(mut p:Pen,x:f64,y:f64,size:f64) {
+    p.dot(x,y,size*1.45,0x060e29)
+    p.ball(x,y-1.0,size,size,0xa9c8ff,0x314778)
+    p.bar(x-size*0.58,y+size*0.31,x+size*0.58,y-size*0.31,size*0.39,0x20224a)
+}
+
+priv fn turbine(mut p:Pen,x:f64,y:f64,spin:f64,phase:f64,lhs:bool) {
+    p.xy(x,y)
+    let rgb=if lhs {0x1cdef2u32} else {0xb35affu32}
+    let inner=if lhs {0x70fff9u32} else {0xf58affu32}
+    p.ball(0.0,0.0,222.0,222.0,0x08091f,0x7593d9)
+    p.dot(0.0,0.0,214.0,0x070d28)
+    p.ring(0.0,0.0,207.0,7.0,0x1c4372)
+    for j in 0..3 {
+        let a=phase*0.6+TAU*j.to_f64()/3.0
+        p.arc(0.0,0.0,208.0,208.0,a,a+1.92,6.5,rgb)
+        p.arc(0.0,0.0,208.0,208.0,a,a+0.64,4.0,inner)
+        p.arc(0.0,0.0,200.0,200.0,a+0.14,a+0.5,1.6,ICE)
+    }
+    p.soft(0.0,0.0,196.0,196.0,hue(0x06051a),hue(0x242755),60)
+    for i in 0..11 {
+        let theta=spin+i.to_f64()*TAU/11.0
+        p.turn(0.0,0.0,1.0,theta)
+        let spec=cos(theta+0.25)
+        let edge=if spec>0.45 {0x748de0u32} else if spec> -0.3 {0x425897u32} else {0x253660u32}
+        let col=if lhs {0x10285au32} else {0x271e56u32}
+        let u=[pt(7.0,-43.0),pt(24.0,-105.0),pt(-31.0,-154.0),pt(-98.0,-159.0)]
+        let v=[pt(30.0,-28.0),pt(70.0,-81.0),pt(65.0,-159.0),pt(-10.0,-190.0)]
+        p.ribbon(u,v,edge,col,15)
+        p.ribbon([u[0],u[1],u[2],pt(-99.0,-158.0)],[u[0],pt(47.0,-92.0),pt(14.0,-142.0),pt(-82.0,-167.0)],0x121d42,0x323962,10)
+        p.ribbon([pt(-99.0,-158.0),pt(-81.0,-170.0),pt(-33.0,-188.0),pt(-10.0,-190.0)],
+            [pt(-99.0,-158.0),pt(-73.0,-129.0),pt(-31.0,-140.0),pt(-10.0,-190.0)],edge,0x2a3366,9)
+        p.ray(pt(-91.0,-161.0),pt(-16.0,-187.0),5.5,1.6,inner,0.63+0.36*spec,0.18)
+        p.ray(pt(21.0,-61.0),pt(23.0,-116.0),3.5,0.2,rgb,0.44,0.2)
+        p.back()
+    }
+    p.glow(0.0,0.0,230.0,230.0,rgb,0.19)
+    p.dot(0.0,0.0,68.0,0x0b112f)
+    p.ball(0.0,-2.0,61.0,61.0,0x92a9fb,0x192445)
+    p.ball(0.0,-4.0,57.0,56.0,0x17204f,0x39427e)
+    p.ring(0.0,-3.0,48.0,2.0,0x6f8cd4)
+    p.marker(0.0,-1.0,1.05,inner)
+    let hit=polar(phase*0.6,208.0)
+    p.glint(hit.x,hit.y,13.5,rgb)
+    p.back()
+}
+
+priv fn heat_sink(mut p:Pen,y:f64) {
+    p.xy(0.0,y)
+    p.hexbox(-556.0,-239.0,1112.0,494.0,43.0,0x191842,0x39205f)
+    for i in 0..84 {
+        let x=i.to_f64()*12.6-524.0
+        p.grad(x,-221.0,7.8,464.0,0x5378a6,0x161833)
+        p.bar(x+3.0,148.0,x+3.0,239.0,2.7,0x617bb9)
+    }
+    for j in 0..3 {
+        let k=14.0*j.to_f64()
+        p.line(-488.0,230.0-k,479.0,230.0-k,13.0,0xb84139)
+        p.bar(-490.0,227.0-k,482.0,227.0-k,5.0,0xffaf4d)
+    }
+    p.back()
+}
+
+pub fn shroud(mut p:Pen,m:Machine,t:f64,angle:f64) {
+    p.hexbox(-566.0,-246.0,1132.0,510.0,47.0,0x294778,0x182049)
+    p.hexbox(-561.0,-233.0,1122.0,496.0,51.0,0x161c38,0x555093)
+    p.hexbox(-568.0,-252.0,1136.0,502.0,47.0,0xaacaff,0x434cb9)
+    p.hexbox(-568.0,-246.0,1136.0,492.0,47.0,0x5456a5,0x202958)
+    p.hexbox(-553.0,-233.0,1106.0,467.0,49.0,0x343b7c,0x111732)
+    for j in 0..2 {
+        let side=if j==0 {-1.0} else {1.0}
+        p.at(0.0,0.0,side,1.0,0.0)
+        p.poly([pt(30.0,-246.0),pt(222.0,-246.0),pt(82.0,-107.0),pt(0.0,-170.0)],0x768cd9)
+        p.poly([pt(371.0,-246.0),pt(512.0,-246.0),pt(563.0,-195.0),pt(561.0,-85.0)],0x697bca)
+        p.poly([pt(335.0,241.0),pt(555.0,67.0),pt(555.0,190.0),pt(507.0,241.0)],0x41417d)
+        p.poly([pt(0.0,143.0),pt(98.0,121.0),pt(234.0,248.0),pt(48.0,248.0)],0x353573)
+        for i in 0..7 {
+            let x=417.0+11.0*i.to_f64()
+            p.bar(x,-233.0,x+49.0,-184.0,6.0,0x1f2257)
+            p.bar(x,221.0,x+52.0,169.0,6.0,0x0b152f)
+        }
+        p.line(19.0,-183.0,78.0,-242.0,7.0,ICE)
+        p.line(78.0,-242.0,346.0,-242.0,7.0,if j==0 {MINT} else {0x86dcff})
+        p.line(132.0,233.0,388.0,233.0,6.0,if j==0 {0x46bdff} else {0xd777ff})
+        p.line(386.0,233.0,537.0,92.0,6.0,if j==0 {0x68f2ef} else {0xfb8ee9})
+        screw(mut p,523.0,190.0,9.0)
+        screw(mut p,523.0,-196.0,9.0)
+        p.back()
+    }
+    p.hexbox(-37.0,-209.0,74.0,407.0,33.0,0x1a2047,0x7483bf)
+    p.turn(1.0,1.0,1.0,PI*0.5)
+    p.rr(-164.0,-28.0,328.0,56.0,22.0,0x111737)
+    p.say(m.bold,"bloop",0.0,-1.0,42.0,ICE)
+    for i in 0..4 {
+        let col=if i==((t*13.0).to_u64()%4) {WHITE}else{MINT}
+        p.bar(-143.0+12.0*i.to_f64(),9.0,-134.0+12.0*i.to_f64(),-9.0,5.0,col)
+        p.bar(99.0+12.0*i.to_f64(),9.0,108.0+12.0*i.to_f64(),-9.0,5.0,col)
+    }
+    p.back()
+    turbine(mut p,-274.0,0.0,angle,t,true)
+    turbine(mut p,274.0,0.0,angle+0.27,t+0.77,false)
+    p.line(-410.0,253.0,360.0,253.0,8.0,0x161334)
+    let light=fract(t*0.64)
+    p.ray(pt(-401.0,253.0),pt(-400.0+760.0*light,253.0),3.0,6.0,0x20ccff,0.27,1.0)
+    p.glint(-400.0+760.0*light,253.0,22.0,0x4ccfff)
+}
+
+pub fn silicon(mut p:Pen,t:f64,lit:f64) {
+    p.hexbox(-171.0,-171.0,342.0,342.0,18.0,0x040f24,0x132a52)
+    p.hexbox(-167.0,-167.0,334.0,334.0,13.0,0x2e62ac,0x39316a)
+    for i in 0..4 {
+        p.turn(0.0,0.0,1.0,PI*0.5*i.to_f64())
+        for j in 0..21 {
+            let x=j.to_f64()*13.0-130.0
+            p.box(x-3.0,-163.0,7.0,26.0,0x0e2852)
+            p.box(x-2.0,-160.0,5.0,12.0,if j%4==0 {GOLD} else {0xe7825d})
+        }
+        p.back()
+    }
+    p.hexbox(-143.0,-143.0,286.0,286.0,17.0,0xddf4ff,0x7461df)
+    p.hexbox(-137.0,-137.0,274.0,274.0,11.0,0x173781,0x170f35)
+    p.rbox(-131.0,-131.0,262.0,262.0,8.0,0x141847,0x312179)
+    for j in 0..12 {
+        for i in 0..12 {
+            let k=(i+12*j).to_f64()
+            let x= -127.0+i.to_f64()*21.4
+            let y= -127.0+j.to_f64()*21.4
+            let light=0.5+0.5*sin(t*3.0+x*0.020+y*0.016)
+            let base=if j%3==0 {0x6162b3u32}else{0x204498u32}
+            p.box(x,y,18.0,18.0,base)
+            let a=if i%3==1 {0x40edffu32} else if i%3==2 {0xff7abfu32} else {0x9186ffu32}
+            p.veil(x,y,18.0,18.0,a,0.09+0.46*lit*light+0.08*hash(k))
+            if i%3==1 {p.box(x+1.0,y+2.0,13.0,2.0,0x68d6e9)}
+        }
+    }
+    p.glow(0.0,0.0,255.0,255.0,0x49b3ff,0.4*lit)
+}
+pub fn pcb(mut p:Pen,t:f64) {
+    p.hexbox(-560.0,-223.0,1115.0,484.0,31.0,0x07214e,0x0f1f4b)
+    p.hexbox(-558.0,-225.0,1113.0,473.0,31.0,0x075c76,0x10375e)
+    p.hexbox(-551.0,-218.0,1099.0,460.0,28.0,0x118081,0x094169)
+    for j in 0..2 {
+        let side=if j==0 {1.0} else {-1.0}
+        p.at(0.0,0.0,side,1.0,0.0)
+        for i in 0..22 {
+            let y=i.to_f64()*18.0-188.0
+            let v=if i<11 {1.0}else{-1.0}
+            let q=207.0+(i%5).to_f64()*14.0
+            let c=if i%3==0 {0x51ccafu32}else{0x239899u32}
+            p.bar(143.0,y+42.0*v,q,y+42.0*v,4.0,c)
+            p.bar(q,y+42.0*v,q+42.0,y,4.0,c)
+            p.bar(q+42.0,y,511.0,y,4.0,c)
+            p.dot(505.0,y,5.0,ICE)
+            p.dot(505.0,y,3.0,0x122750)
+            let u=fract(t*1.2+hash(i.to_f64()))
+            let xx=510.0-u*350.0
+            let yy=y+v*min(42.0,max(0.0,q+42.0-xx))
+            p.ray(pt(xx+44.0,yy),pt(xx,yy),4.0,7.0,MINT,0.0,1.0)
+            p.dot(xx,yy,3.5,WHITE)
+        }
+        for i in 0..4 {
+            let k= -192.0+i.to_f64()*99.0
+            p.rr(307.0,k,95.0,81.0,6.0,0x011b3e)
+            p.rr(312.0,k,85.0,75.0,5.0,0x162a53)
+            p.box(317.0,k+9.0,26.0,4.0,0xb579df)
+            for c in 0..7 {
+                let y=k+5.0+c.to_f64()*10.4
+                p.box(301.0,y,9.0,6.0,ICE)
+                p.box(398.0,y,9.0,6.0,ICE)
+            }
+        }
+        for i in 0..5 {
+            let y= -173.0+i.to_f64()*88.0
+            p.ball(458.0,y+8.0,25.0,25.0,0x123268,0x070e28)
+            p.ball(458.0,y,23.5,23.5,0xbdd9ff,0x3c6db2)
+            p.bar(441.0,y,475.0,y,4.0,0x2e466b)
+        }
+        screw(mut p,515.0,-200.0,10.0)
+        screw(mut p,515.0,218.0,10.0)
+        p.back()
+    }
+    p.box(-473.0,237.0,699.0,47.0,0x122346)
+    for i in 0..58 {
+        let x= -470.0+i.to_f64()*12.0
+        if i==11 {continue}
+        p.grad(x,247.0,9.0,40.0,0xffae38,0xffe487)
+    }
+    p.rr(-605.0,-307.0,44.0,556.0,7.0,0x899fce)
+    p.rr(-610.0,-297.0,22.0,542.0,6.0,0x425a8c)
+    p.box(-605.0,-306.0,85.0,16.0,0xcbdcff)
+    for j in 0..4 {
+        let y= -175.0+j.to_f64()*94.0
+        p.hexbox(-628.0,y,66.0,72.0,10.0,0x8896bc,0x474576)
+        p.hexbox(-623.0,y+5.0,17.0,62.0,5.0,0x100c2c,0x0c1233)
+        p.box(-619.0,y+11.0,6.0,49.0,0xefad55)
+    }
+}
+
+pub fn gpu(mut p:Pen,m:Machine,t:f64,px:f64,py:f64,size:f64,spin:f64,pitch:f64,opening:f64) {
+    let sep=opening
+    let sx=sin(pitch)
+    let sy=cos(pitch)
+    p.turn(px,py,size,spin)
+    p.at(0.0,64.0*sx,1.0,sy,0.0)
+    pcb(mut p,t)
+    // Let the traces fall out of focus before the die fills the frame.
+    // During the push, retain the silhouette and one clear path of light.
+    let focus=intensity(t,1.72,2.12)*(1.0-intensity(t,2.76,3.14))
+    if focus>0.0 {
+        p.veil(-556.0,-222.0,1110.0,468.0,0x0f3d69,0.81*focus)
+        p.veil(-473.0,235.0,700.0,57.0,0x785754,0.85*focus)
+        p.ray(pt(-486.0,-41.0),pt(-158.0,-41.0),2.0,8.0,MINT,0.0,0.62*focus)
+        p.ray(pt(481.0,45.0),pt(158.0,45.0),2.0,8.0,MINT,0.0,0.62*focus)
+    }
+    silicon(mut p,t,sep)
+    if focus>0.0 {
+        p.veil(-170.0,-170.0,340.0,340.0,0x182554,0.68*focus)
+        p.glow(0.0,0.0,226.0,237.0,0x4eafff,0.48*focus)
+    }
+    p.back()
+    let y= -25.0*sx-180.0*sep
+    p.at(0.0,y,1.0,sy,0.0)
+    p.fade(1.0-intensity(sep,0.05,0.37))
+    if sep<0.37 {heat_sink(mut p,0.0)}
+    p.back()
+    p.at(0.0,-76.0*sx-sep*562.0,1.0,sy,0.0)
+    p.fade(1.0-intensity(sep,0.55,1.0))
+    if sep<1.0 {shroud(mut p,m,t,t*3.35+0.91*t*t+0.15*sin(2.4*t))}
+    p.back()
+    p.back()
+}
+
+pub fn hardware(mut p:Pen,m:Machine,t:f64) {
+    p.lights(t,0x06051c,0x232167,0x0b0d35)
+    p.glow(620.0,842.0,960.0,985.0,0x1628aa,0.39)
+    p.glow(140.0,1083.0,687.0,747.0,0x7e23c7,0.36)
+    let z=travel(t,1.32,3.04)
+    let o=dolly(t,1.32,2.74)
+    let s=0.795+0.22*travel(t,0.66,1.89)+z*z*3.3
+    let angle=package_angle(t)
+    let y=849.0+14.0*sin(t*3.0)
+    p.at(540.0,814.0,1.0,0.67,-0.73+t*0.16)
+    p.ring(0.0,0.0,669.0,1.8,0x4058aa)
+    p.arc(0.0,0.0,705.0,705.0,t,t+1.26,5.0,0x3cdced)
+    p.arc(0.0,0.0,705.0,705.0,t+3.31,t+4.33,5.0,0xfe67bb)
+    p.ticks(0.0,0.0,667.0,120,30.0,0x448fda,t*0.16)
+    p.back()
+    p.glow(540.0,815.0,550.0,675.0,0x22ecff,0.36)
+    p.zoom(540.0,264.0-travel(t,1.06,1.54)*455.0,pop(t,0.0,0.21))
+    p.say(m.bold,"GPU",0.0,15.0,172.0,0x403394)
+    p.glyphs(m.bold,"GPU",0.0,0.0,172.0,WHITE,0x48f7ff)
+    p.back()
+    gpu(mut p,m,t,530.0+12.0*sin(t*1.7),y,s,angle,(0.54+0.26*cos(t*2.24))*(1.0-z),o)
+    p.glow(531.0,810.0,670.0,620.0,0x44f8ff,intensity(t,2.33,2.93)*0.37)
+    inside(mut p,t)
+}
+
+// A cooler lift exposes the die. The camera crosses the package once the
+// fans clear and then follows a wave of concurrent multiply-adds.
+priv fn package_angle(t:f64)->f64 {
+    -1.08+0.23*min(t,3.0)+0.41*travel(t,1.32,3.04)+0.035*travel(t,3.01,4.62)
+}
+pub fn inside(mut p:Pen,t:f64) {
+    if t<2.78 {return}
+    let in0=travel(t,2.78,3.24)
+    let flare=bump(t,3.27,0.76)
+    let go=travel(t,4.13,4.66)
+    p.turn(530.0+12.0*sin(t*1.7),849.0+14.0*sin(t*3.0),1.015+3.30*travel(t,1.32,3.04)*travel(t,1.32,3.04),package_angle(t))
+    for j in 0..12 {
+        for i in 0..12 {
+            let u=i.to_f64()
+            let v=j.to_f64()
+            let pos=pt(-118.0+21.4*u,-118.0+21.4*v)
+            let tt=(t-2.81)*0.91
+            let z=fract(tt-(u+v)*0.027)
+            let c=if i%2==0 {MINT} else {0xff56a9u32}
+            p.veil(pos.x-9.0,pos.y-9.0,18.0,18.0,0x160838,in0*0.53)
+            p.veil(pos.x-9.0,pos.y-9.0,18.0,18.0,c,(1.0-intensity(z,0.10,0.67))*in0*0.74)
+            let a=3.17*in0
+            if (i+j)%2==0 {
+                p.bar(pos.x-a,pos.y-a,pos.x+a,pos.y+a,1.27*in0,WHITE)
+                p.bar(pos.x+a,pos.y-a,pos.x-a,pos.y+a,1.27*in0,WHITE)
+            }else{
+                p.bar(pos.x,pos.y-a,pos.x,pos.y+a,1.27*in0,ICE)
+                p.bar(pos.x-a,pos.y,pos.x+a,pos.y,1.27*in0,ICE)
+            }
+        }
+    }
+    for i in 0..12 {
+        let k=i.to_f64()
+        let speed=0.84*(t-2.81)-k*0.053
+        let u=fract(speed)
+        let x= -127.0+21.4*k+19.8
+        let y= -127.0+u*254.0
+        p.ray(pt(x,y-74.0),pt(x,y),0.0,1.78,MINT,0.0,in0)
+        p.ray(pt(y-74.0,x),pt(y,x),0.0,1.78,CORAL,0.0,in0)
+        p.glow(x,y,11.0,16.0,MINT,in0)
+        p.glow(y,x,16.0,11.0,CORAL,in0)
+        p.veil(x-1.2,y-1.2,2.4,2.4,WHITE,in0)
+        p.veil(y-1.2,x-1.2,2.4,2.4,WHITE,in0)
+    }
+    p.back()
+    p.glow(520.0,817.0,807.0,829.0,0x75c3ff,0.25*flare)
+    p.veil(0.0,0.0,1080.0,1920.0,0x111c56,go*0.85)
+}

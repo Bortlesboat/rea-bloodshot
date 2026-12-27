@@ -1,0 +1,160 @@
+namespace film
+
+priv fn entrance(mut p:Pen,m:Machine,t:f64,start:f64,x:f64,y:f64,s:str,ink:u32) {
+    if t<start {return}
+    p.xy(x,y+37.0*(1.0-out(t,start,start+0.225)))
+    p.fade(out(t,start,start+0.17))
+    p.say(m.bold,s,0.0,8.0,92.0,0x0d3d8f)
+    p.say(m.bold,s,0.0,0.0,92.0,ink)
+    p.back()
+}
+pub fn fieldplay(mut p:Pen,m:Machine,t:f64) {
+    let dim=travel(t,8.98,9.27)
+    ballpark(mut p,t)
+    p.flash(t,5.68,0.33,0x1f6db3,0.88)
+    p.veil(0.0,0.0,1080.0,1920.0,0x091149,dim*0.69)
+    let h=0.9+0.09*out(t,5.55,6.37)-0.16*dim
+    p.zoom(540.0,346.0-14.0*dim,h)
+    p.glow(0.0,102.0,693.0,396.0,0x023487,0.72)
+    entrance(mut p,m,t,5.68,-203.0,-36.0,"I walked",WHITE)
+    entrance(mut p,m,t,6.20,202.0,-36.0,"into the",WHITE)
+    if t>6.74 {
+        p.turn(0.0,96.0,pop(t,6.74,0.375),-0.042+0.034*sin(3.3*t))
+        marquee(mut p,m,"stadium",0.0,0.0,161.0,648.0,0xfffa84,0xffb525,0xb4343e)
+        p.back()
+    }
+    entrance(mut p,m,t,7.68,-141.0,248.0,"and saw",WHITE)
+    entrance(mut p,m,t,8.15,202.0,248.0,"a bat.",WHITE)
+    p.back()
+    // A distant dot comes off the mound, then zips past camera.
+    let u=ramp(t,6.81,8.10)
+    if u>0.0 && u<1.0 {
+        let f=0.15+u*u*1.59
+        let a=pt(540.0+679.0*u*u*u*u,1158.0-354.0*sin(PI*u)-241.0*u)
+        p.ray(a.minus(pt(244.0*u,-88.0)),a,1.0,151.0*f,WHITE,0.0,0.64*u)
+        baseball(mut p,a.x,a.y,f,1.89+u*PI*2.12)
+    }
+    if t<8.12 {return}
+    let lo=pop(t,8.12,0.43)
+    let a= -0.48+0.065*sin(3.72*t)+2.15*(lo-1.0)
+    let x=540.0+287.0*dim
+    let y=945.0+15.0*cos(4.77*t)-114.0*dim
+    p.glow(x,y,434.0,289.0,0xfca036,0.39*(1.0-dim))
+    p.oval(x,y+255.0,292.0*(1.0-dim),31.0*(1.0-dim),0x058367)
+    p.turn(x,y,lo*(1.08-0.64*dim),a-0.29*dim)
+    slugger(mut p,m,0.0,0.0,1.0,0.0)
+    p.back()
+    if dim>0.0 {
+        p.turn(541.0,783.0+78.0*(1.0-dim),dim,0.0)
+        p.glow(-30.0,40.0,460.0,260.0,0x000020,0.5)
+        marquee(mut p,m,"The bat", -96.0,0.0,148.0,561.0,WHITE,0xb4f8ff,0x3556b9)
+        p.back()
+        if t>9.63 {
+            let drop=pop(t,9.63,0.26)
+            p.zoom(531.0,1073.0,drop)
+            p.rr(-333.0,-105.0,666.0,210.0,63.0,0x09143f)
+            p.rr(-322.0,-94.0,644.0,188.0,53.0,0x11305c)
+            if t<10.36 {
+                for i in 0..3 {
+                    let k=i.to_f64()
+                    p.dot((k-1.0)*76.0,9.0-22.0*sin(t*10.4-k*1.78),22.0,ICE)
+                }
+            }else{
+                let wait=ramp(t,10.35,11.73)
+                let cursor= -258.0+516.0*wait
+                p.rr(-263.0,69.0,526.0,11.0,5.5,0x060e32)
+                p.rr(-263.0,69.0,max(11.0,526.0*wait),11.0,5.5,GOLD)
+                signal(mut p,cursor,74.5,9.0,GOLD)
+                p.turn(0.0,-14.0+13.0*sin(9.1*t),pop(t,10.34,0.38),0.18*sin(7.5*t))
+                p.glow(0.0,0.0,148.0,113.0,GOLD,0.43)
+                p.say(m.bold,"?",0.0,0.0,155.0,GOLD)
+                p.back()
+            }
+            p.back()
+        }
+    }
+}
+priv fn meter(mut p:Pen,m:Machine,t:f64,flew:bool) {
+    // The lamp track runs from zero to ten percent. Keep the numerals at
+    // their actual measured values, even while the lamps catch up.
+    let start=if flew {16.95} else {12.63}
+    let ratio=if flew {0.9906815} else {0.059541}
+    p.rbox(-401.0,-200.0,802.0,409.0,59.0,0xffdb67,0xca5a36)
+    p.rbox(-389.0,-187.0,778.0,376.0,47.0,0x132256,0x080d2e)
+    for i in 0..17 {
+        let z=i.to_f64()
+        p.dot(-352.0+z*44.0,-193.0,4.0,WHITE)
+        p.dot(-352.0+z*44.0,194.0,4.0,WHITE)
+    }
+    p.say(m.bold,"flew",0.0,-110.0,87.0,WHITE)
+    let on=pop(t,start,0.36)
+    if t<start {
+        for i in 0..3 {p.dot((i.to_f64()-1.0)*61.0,12.0,13.0+4.0*sin(t*11.0-i.to_f64()*2.2),ICE)}
+    }else{
+        let tint=if flew {MINT} else {GOLD}
+        p.glow(0.0,7.0,298.0,127.0,tint,0.25)
+        p.say(m.bold,if flew {"9.91%"} else {"0.60%"},0.0,8.0,154.0*on,tint)
+    }
+    p.say(m.bold,"0",-306.0,128.0,40.0,ICE)
+    p.say(m.bold,"10%",301.0,128.0,37.0,ICE)
+    for j in 0..32 {
+        let z=j.to_f64()
+        let live=(z+0.5)/32.0<ratio*out(t,start,start+0.67)
+        let c=if live {if flew {MINT} else {GOLD}} else {0x222b58u32}
+        p.rr(-253.0+z*15.0,110.0,11.0,36.0,5.0,c)
+    }
+}
+pub fn odds(mut p:Pen,m:Machine,t:f64) {
+    let now=t>=15.35
+    let batty=t>=15.85
+    let rise=out(t,15.97,16.95)
+    if now {grotto(mut p,t)}
+    else {
+        ballpark(mut p,t)
+        p.veil(0.0,0.0,1080.0,1920.0,0x060d3a,0.55)
+    }
+    let retreat=dolly(t,20.12,20.61)
+    let u=out(t,11.70,12.13)
+    let d=1.0+0.03*sin(t*4.3)
+    let flip=cap(std.f64.abs(1.0-2.0*travel(t,15.12,15.58)))
+    let bob= -24.0*bump(t,14.01,0.71)
+    p.at(534.0,375.0+bob-85.0*rise-601.0*retreat-642.0*(1.0-u),d,flip*d,-0.032*sin(t*3.76))
+    marquee(mut p,m,if now {"cave"} else {"stadium"},0.0,0.0,151.0+21.0*rise,788.0,if now {WHITE} else {0xfff696},if now {MINT} else {GOLD},if now {0x1067a5u32} else {0xb43649u32})
+    p.back()
+    let s=0.88+0.13*u+0.04*sin(t*4.47)-0.25*rise
+    p.turn(540.0,826.0+(1.0-u)*552.0+208.0*rise+1186.0*retreat,s,-0.29*(1.0-u))
+    meter(mut p,m,t,now)
+    p.back()
+    if !batty {
+        let a=out(t,13.88,14.39)
+        if a>0.0 {
+            p.turn(540.0,1184.0,a,0.0)
+            let k=pop(t,15.04,0.34)
+            p.rr(-205.0,-84.0,410.0,169.0,85.0,0x23184f)
+            p.rbox(-187.0,-65.0,374.0,129.0,65.0,0x060d33,0x2d265f)
+            let x0= -119.0+238.0*k
+            p.rbox(-178.0,-53.0,178.0+x0,106.0,53.0,0x16b78b,0x14f0d2)
+            p.dot(x0,3.0,77.0,0x131036)
+            p.ball(x0,-5.0,73.0,73.0,WHITE,0xa67ff1)
+            p.oval(x0-16.0,-31.0,37.0,24.0,WHITE)
+            p.back()
+        }
+    } else {
+        let a=pop(t,15.85,0.68)
+        let b=travel(t,18.29,18.62)
+        let c=travel(t,20.31,20.84)
+        let center=pt(505.0+66.0*sin(t*3.22),mix(660.0,636.0,b)+196.0*retreat+42.0*sin(t*4.1))
+        p.glow(center.x,center.y,344.0,307.0,0xf569bf,0.51)
+        p.burst(center.x,center.y,ramp(t,16.32,17.08),491.0,19,ICE,GOLD)
+        bat(mut p,t,center.x,center.y,(0.68+0.25*bump(t,16.32,0.78)+0.24*bump(t,19.17,0.78))*a+c*1.30,
+            (1.0-a)*PI+sin(t*4.1)*0.082,1.0,cos(t*3.3)*0.8,0.66,if t<20.37 {1.0}else{-1.0})
+        if t>=18.15 {
+            p.turn(513.0,1263.0+1168.0*retreat,pop(t,18.15,0.4),-0.033+0.021*cos(6.38*t))
+            p.glow(0.0,0.0,370.0,137.0,0x942851,0.68)
+            marquee(mut p,m,"16.6x",0.0,0.0,152.0,535.0,0xfffbae,GOLD,0xbf3267)
+            p.back()
+        }
+    }
+    p.flash(t,15.34,0.31,ICE,0.84)
+    p.veil(0.0,0.0,1080.0,1920.0,0x33215d,intensity(t,20.34,20.79)*0.96)
+}

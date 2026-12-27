@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Build a separate Bloodshot scene from a copy of the approved cast and pen.
+set -euo pipefail
+umask 077
+here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+base="$(dirname -- "$here")"
+rea="${REA:-$HOME/.agents/skills/rea/scripts/rea}"
+[[ -x "$rea" ]] || { echo 'Set REA to the absolute path of the rea launcher.' >&2; exit 2; }
+if [[ $# != 3 || ! "$1" =~ ^(youtube|instagram)$ || ! "$2" =~ ^(check|preview|native|pair)$ ]]; then
+    echo "Usage: $0 {youtube|instagram} {check|preview|native|pair} NEW_DIRECTORY" >&2
+    exit 2
+fi
+follow=false
+if [[ "$1" == instagram ]]; then follow=true; fi
+mode="$2"
+mkdir -- "$3"
+out="$(cd -- "$3" && pwd -P)"
+printf '%s\n' "$1" > "$out/platform"
+mkdir "$out/source" "$out/review" "$out/audio"
+cp -R "$base/source/fonts" "$out/source/"
+for name in ink tools type cave; do cp "$base/source/$name.blood" "$out/source/"; done
+# Reuse the film's actual geometry and renderer, without the rest of the lesson.
+slice() { sed "$2" "$base/source/$1.blood" > "$out/source/$1.blood"; }
+slice proof '/^pub fn index_arg(/,$d'
+slice lab '/^pub fn lab(/,$d'
+slice players '/^pub fn slugger(/,$d'
+slice hook '/^\/\/ The ball meets/,$d'
+slice finish 's/^priv fn crown(/pub fn crown(/'
+slice mix '/^priv fn voice(/,/^}/d; /^priv fn narrate(/,/^}/d; s/^priv fn cue(/pub fn cue(/; /^priv fn foley(/,$d'
+{
+    sed -e '/^pub fn build_scene()/,$d' -e 's/FRAMES: u64 = 4693/FRAMES: u64 = 203/' "$base/source/main.blood"
+    printf 'pub const FOLLOW: bool = %s\n' "$follow"
+} > "$out/source/main.blood"
+cp "$here/driver.blood" "$here/finale.blood" "$out/source/"
+cp "$base"/audio/{bites,motion,electrons}.wav "$here/invitations.wav" "$out/audio/"
+cp "$base/audio/master.wav" "$out/audio/base.wav"
+shot() { "$rea" direct "$out/source" "$@"; }
+shot --check
+shot --lint
+shot --test
+shot --mix > "$out/mix.json"
+shot --sweep
+shot -- --lint --json > "$out/scene.json"
+uv run --no-project python - "$out" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+mix = json.loads((root / "mix.json").read_text())
+scene = json.loads((root / "scene.json").read_text())
+if not (mix["passed"] and scene["clean"] and scene["frames"] == 203 and scene["audio_qa"]["passed"]):
+    sys.exit("Failed preflight. Inspect scene.json and mix.json.")
+PY
+(cd "$out/source"; sha256sum *.blood fonts/*.ttf ../audio/*.wav > ../inputs.sha256)
+if [[ "$mode" == preview ]]; then
+    shot --render "$out/review/preview.mp4" --size 540x960 --shutter-samples 1 --shutter-deg 0 --preset print --crf 10 --no-dither --backend ffmpeg
+elif [[ "$mode" == native ]]; then
+    shot --render "$out/review/1080p.mp4" --size 1080x1920 --shutter-samples 1 --shutter-deg 0 --preset print --crf 12 --frame-hashes --no-dither --backend ffmpeg > "$out/preview.log" 2>&1
+elif [[ "$mode" == pair ]]; then
+    shot --pair "$out/review/1080p.mp4" "$out/review/4K.mp4"
+fi
+(cd "$out/source"; sha256sum --quiet -c ../inputs.sha256)
+printf 'Finished in %s\n' "$out"

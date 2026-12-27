@@ -1,0 +1,79 @@
+namespace film
+
+// A separate cover using the same painter, costumes and linear-light resolve.
+pub fn subtitle(mut p:Pen,m:Machine,t:f64) {}
+pub fn picture(mut p:Pen,m:Machine,t:f64,ns:u64) {
+    let time=4.27
+    p.lights(time,0x060621,0x302278,0x08071f)
+    p.glow(716.0,616.0,819.0,796.0,0x8826e0,0.52)
+    p.glow(370.0,1152.0,790.0,852.0,0x0088ff,0.65)
+    p.glow(845.0,1140.0,571.0,628.0,0xf408a3,0.50)
+    p.glow(265.0,740.0,495.0,470.0,0xf6179f,0.28)
+    motion_streaks(mut p,3.66,pt(537.0,1035.0),0.26,0x9286fe)
+    p.stars(0.08,112,0.0)
+    p.glow(472.0,587.0,712.0,466.0,0xe40f9e,0.28)
+    p.glint(119.0,391.0,22.0,ICE)
+    p.glint(926.0,217.0,14.0,GOLD)
+    p.glint(941.0,723.0,23.0,WHITE)
+    p.glint(113.0,822.0,11.0,WHITE)
+    p.glint(228.0,1600.0,19.0,WHITE)
+    p.glint(845.0,1540.0,14.0,ICE)
+    p.turn(539.0,620.0,0.959,-0.033)
+    p.say(m.bold,"How does an",0.0,-261.0,118.0,0x22114a)
+    p.say(m.bold,"How does an",0.0,-269.0,118.0,WHITE)
+    marquee(mut p,m,"LLM",0.0,-39.0,371.0,790.0,0xffff97,0xffaf17,0xd13560)
+    marquee(mut p,m,"work?",0.0,222.0,175.0,624.0,WHITE,0x32fbe0,0x1968c1)
+    p.back()
+    p.glint(238.0,505.0,27.0,WHITE)
+    p.glint(888.0,641.0,22.0,WHITE)
+    for j in 0..2 {
+        let k=if j==0 {-1.0} else {1.0}
+        p.spark(540.0+486.0*k,1162.0+149.0*k,27.0,ICE)
+        p.spark(540.0+422.0*k,1624.0-77.0*k,21.0,GOLD)
+        p.spark(540.0+361.0*k,1706.0+57.0*k,16.0,WHITE)
+        for z in 0..8 {
+            let u=z.to_f64()
+            let v=hash(u*3.71+k*5.52)
+            let a=0.6+v*1.7
+            let x=if z>=5 {85.0+127.0*(u-5.0)+v*74.0} else {421.0+v*91.0}
+            let y=if z>=5 {1741.0+102.0*hash(u-0.3*k)} else {857.0+u*158.0+128.0*hash(3.69*u-k)}
+            p.turn(540.0+k*x,y,0.4+v*0.6,a*k)
+            p.rr(-22.0,-6.0,44.0,12.0,3.0,if z%2==0 {ICE}else{GOLD})
+            p.back()
+        }
+    }
+    p.turn(544.0,1275.0,0.82,0.048)
+    crt(mut p,m,time,0.0,0.0,1.0,-0.38,1.0,0.0)
+    p.back()
+    sprout(mut p,time,255.0,1426.0,0.87,-0.14,0.6,1.0,0.0)
+    bat(mut p,0.148,768.0,1068.0,0.592,0.107,0.92,-0.55,0.31,0.84)
+}
+pub fn poster(path:str)->u8
+    needs {std.sys.Fs,bloodshot.Host,bloodshot.TextHost,ui.WindowHost} fails {bloodshot.Error} {
+    let scene=build_scene()?
+    let gate=master_gate()
+    let rd=bloodshot.SceneReader.open(scene,gate)?
+    defer rd.close()
+    let raw=std.bytes.Bytes.zeroed(gate.frame_bytes())
+    let full=std.bytes.Bytes.zeroed(gate.frame_bytes())
+    let small=std.bytes.Bytes.zeroed(mainspec().frame_bytes())
+    let a=raw.slice_mut(0,raw.len())
+    let b=full.slice_mut(0,full.len())
+    let c=small.slice_mut(0,small.len())
+    capture(mut scene,mut rd,0,Transfer.new(),mut a,mut b,mut c,false)?
+    let colors:Vec<u8>=Vec.with_capacity(2160*3840*3)
+    for j in 0..8294400u64 {
+        colors.push(b[j*4+2]);colors.push(b[j*4+1]);colors.push(b[j*4])
+    }
+    bloodshot.save_rgb_png(path,bloodshot.measure.RgbImage{width:2160u32,height:3840u32,rgb:move colors})?
+    0u8
+}
+pub fn main()->u8 {
+    provide {bloodshot.FilmHost} {
+        try {
+            let a=std.os.args()
+            if a.len()==2 && a[0]=="--cover" {return poster(a[1])?}
+            bloodshot.run_cli(build_scene()?)
+        } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}

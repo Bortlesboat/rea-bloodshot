@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "source_sha256": "83917745e06d653c68cea8fa76fb06e305026469078020e31edec1eb99f38779",
+  "shots": [
+    {
+      "start": 0,
+      "key": 60,
+      "label": "A numerical premise",
+      "note": "The title wraps around the subject, with the control entering from below."
+    },
+    {
+      "start": 240,
+      "key": 353,
+      "label": "Change one setting",
+      "note": "The same character stays centered as a slider shows the scale of the change."
+    },
+    {
+      "start": 480,
+      "key": 600,
+      "label": "A second gauge",
+      "note": "Exchange the slider for a dial. Color, needle movement and acting reinforce one quantity."
+    },
+    {
+      "start": 706,
+      "key": 870,
+      "label": "Into the light",
+      "note": "Wavy paths leave a bright rim. Reduce the number and variety of traces as the premise changes."
+    },
+    {
+      "start": 1035,
+      "key": 1141,
+      "label": "A visual comparison",
+      "note": "A pale background and sliding split let two states occupy the same position."
+    },
+    {
+      "start": 1249,
+      "key": 1311,
+      "label": "Everyday effect",
+      "note": "The landscape anchors the scale. A small action is the payoff."
+    },
+    {
+      "start": 1373,
+      "key": 1470,
+      "label": "A leaf reacts",
+      "note": "A close-up and moving light establish the next subject of the causal chain."
+    },
+    {
+      "start": 1530,
+      "key": 1690,
+      "label": "A smaller mechanism",
+      "note": "Dive through the leaf into an enlarged collision diagram."
+    },
+    {
+      "start": 1822,
+      "key": 2028,
+      "label": "Change across a field",
+      "note": "Keep the tiny observer visible while the whole meadow changes."
+    },
+    {
+      "start": 2234,
+      "key": 2354,
+      "label": "A diminishing supply",
+      "note": "A held angle makes each disappearance count."
+    },
+    {
+      "start": 2475,
+      "key": 2541,
+      "label": "Cold room",
+      "note": "A small domestic scene turns an abstract change into one visible reaction."
+    },
+    {
+      "start": 2609,
+      "key": 2723,
+      "label": "Whole planet",
+      "note": "Pull back to distinguish local consequences from a global number."
+    },
+    {
+      "start": 2837,
+      "key": 2940,
+      "label": "Under the ice",
+      "note": "Camera travels into the water. Foreground silhouettes preserve depth."
+    },
+    {
+      "start": 3020,
+      "key": 3130,
+      "label": "Surface reaction",
+      "note": "Cross the waterline to a colder palette with a small recurring cast."
+    },
+    {
+      "start": 3211,
+      "key": 3300,
+      "label": "Polar view",
+      "note": "A full globe sets up a return to the surface."
+    },
+    {
+      "start": 3372,
+      "key": 3660,
+      "label": "Feedback",
+      "note": "An animated surface changes the paths of incoming rays. The repeated direction of travel explains the loop."
+    },
+    {
+      "start": 4002,
+      "key": 4120,
+      "label": "Locate the exception",
+      "note": "An outlined map guides the eye to the last setting."
+    },
+    {
+      "start": 4193,
+      "key": 4510,
+      "label": "Local punchline",
+      "note": "A single bright, warm detail sets up a character payoff against a cold field."
+    }
+  ]
+}

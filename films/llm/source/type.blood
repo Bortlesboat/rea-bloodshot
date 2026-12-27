@@ -1,0 +1,84 @@
+namespace film
+
+// Share the exact same physical outlines between the monitor, circuit legends
+// and kinetic captions. Shape each codepoint once with Bloodshot's TextHost.
+@derive(Copy)
+pub struct FaceTri {pub a: Point, pub b:Point, pub c:Point}
+pub struct Letter {pub advance:f64, pub parts:Vec<FaceTri>}
+pub struct Type {pub letters:Vec<Letter>}
+
+pub fn Type.load(path:str,face:u8)->Type needs {bloodshot.TextHost} fails {bloodshot.Error} {
+    if !bloodshot.register_font_file(path,face) { fail bloodshot.err(.Cli,"Could not register $path") }
+    let font=bloodshot.SfText{ascent:0.0}
+    let board=bloodshot.Stage.new(bloodshot.CompiledTimeline{tracks:[],segs:[],beats:[],duration_ns:1000000000})
+    let t=Type{letters:[]}
+    for i in 32..127 {
+        let letter=std.text.from_utf8([i.to_u8()]) ?? " "
+        let g=font.animator_layout(letter,bloodshot.TypeStyle.new(100.0,face,hue(WHITE))) catch {
+            _e=>fail bloodshot.err(.Cli,"Cannot shape $letter")
+        }
+        board.tris.clear()
+        if board.animated_text(g,0.0,0.0,[],[],0).is_some() {fail bloodshot.err(.Cli,"Cannot outline $letter")}
+        let parts:Vec<FaceTri>=[]
+        for tri in board.tris {
+            let a=std.simd.f32x2.to_array(tri.a)
+            let b=std.simd.f32x2.to_array(tri.b)
+            let c=std.simd.f32x2.to_array(tri.c)
+            parts.push(FaceTri{a:pt(a[0].to_f64(),a[1].to_f64()),b:pt(b[0].to_f64(),b[1].to_f64()),c:pt(c[0].to_f64(),c[1].to_f64())})
+        }
+        t.letters.push(Letter{advance:g.clusters[0].advance.to_f64(),parts:move parts})
+    }
+    t
+}
+pub fn Type.width(f:Type,s:str,size:f64)->f64 {
+    let total=0.0
+    for i in 0..s.len {
+        let c=s.byte(i).to_u64()
+        if c>=32 && c<127 {total+=f.letters[c-32].advance}
+    }
+    total*size/100.0
+}
+pub fn Type.fit(f:Type,s:str,size:f64,width:f64)->f64 {min(size,width/max(0.01,f.width(s,1.0)))}
+pub fn Pen.glyphs(mut p:Pen,f:Type,s:str,x:f64,y:f64,size:f64,top:u32,bot:u32) {
+    if size<0.2 || p.m.alpha<0.003 {return}
+    let w=f.width(s,100.0)
+    let advance= -w*0.5
+    p.zoom(x,y,size/100.0)
+    let hi=hue(top)
+    let lo=hue(bot)
+    for i in 0..s.len {
+        let raw=s.byte(i).to_u64()
+        if raw<32 || raw>=127 {continue}
+        let ch=f.letters[raw-32]
+        p.xy(advance,32.0)
+        for t in ch.parts {
+            if top==bot {p.tri(t.a,t.b,t.c,hi,hi,hi)}
+            else {p.tri(t.a,t.b,t.c,bloodshot.mix_color(lo,hi,cap(-t.a.y/71.0).to_f32()),
+                bloodshot.mix_color(lo,hi,cap(-t.b.y/71.0).to_f32()),bloodshot.mix_color(lo,hi,cap(-t.c.y/71.0).to_f32()))}
+        }
+        p.back()
+        advance+=ch.advance
+    }
+    p.back()
+}
+pub fn Pen.say(mut p:Pen,f:Type,s:str,x:f64,y:f64,size:f64,ink:u32) {p.glyphs(f,s,x,y,size,ink,ink)}
+pub fn Pen.typefit(mut p:Pen,f:Type,s:str,x:f64,y:f64,size:f64,width:f64,ink:u32) {
+    p.say(f,s,x,y,f.fit(s,size,width),ink)
+}
+pub fn Pen.badge(mut p:Pen,f:Type,s:str,x:f64,y:f64,size:f64,fg:u32,bg:u32) {
+    let w=f.width(s,size)+size
+    p.rr(x-w*0.5,y-size*0.73,w,size*1.54,size*0.77,bg)
+    p.say(f,s,x,y,size,fg)
+}
+pub fn Pen.caption(mut p:Pen,f:Type,s:str,ink:u32) {
+    let size=f.fit(s,57.0,806.0)
+    let w=f.width(s,size)
+    let x=521.0
+    let y=1410.0
+    p.glow(x,y,w*0.78+67.0,92.0,0x03081bu32,0.64)
+    for i in 0..5 {
+        let a=i.to_f64()*TAU/5.0
+        p.say(f,s,x+cos(a)*2.3,y+2.3+sin(a)*2.4,size,0x0a0826u32)
+    }
+    p.say(f,s,x,y,size,ink)
+}

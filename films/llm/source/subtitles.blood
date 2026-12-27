@@ -1,0 +1,130 @@
+namespace film
+
+// Captions switch on the same sixty-hertz clock as the action.
+pub fn subtitle(mut p:Pen,m:Machine,t:f64) {
+    let f=(t*60.0).round().to_u64()
+    let s=at_frame(f)
+    if s.len>0 {p.caption(m.body,s,WHITE)}
+}
+priv fn at_frame(f:u64)->str {
+    if f<7 {return ""}
+    if f<40 {return "Can changing"}
+    if f<79 {return "one word"}
+    if f<103 {return "give a"}
+    if f<147 {return "baseball bat"}
+    if f<191 {return "wings?"}
+    if f<226 {return ""}
+    if f<253 {return "I gave a"}
+    if f<293 {return "language model"}
+    if f<326 {return "this."}
+    if f<349 {return ""}
+    if f<379 {return "I walked"}
+    if f<410 {return "into the"}
+    if f<469 {return "stadium"}
+    if f<497 {return "and saw"}
+    if f<533 {return "a bat."}
+    if f<554 {return ""}
+    if f<616 {return "The bat..."}
+    if f<631 {return ""}
+    if f<692 {return "What comes next?"}
+    if f<712 {return ""}
+    if f<738 {return "Watch the"}
+    if f<776 {return "odds of"}
+    if f<830 {return "\"flew.\""}
+    if f<841 {return ""}
+    if f<877 {return "Now swap"}
+    if f<917 {return "\"stadium\""}
+    if f<977 {return "for \"cave.\""}
+    if f<983 {return ""}
+    if f<1031 {return "Whoa!"}
+    if f<1076 {return "\"Flew\" just"}
+    if f<1116 {return "became almost"}
+    if f<1163 {return "seventeen times"}
+    if f<1223 {return "as likely."}
+    if f<1250 {return "How?"}
+    if f<1270 {return ""}
+    if f<1296 {return "A large"}
+    if f<1346 {return "language model"}
+    if f<1390 {return "cuts text"}
+    if f<1435 {return "into pieces"}
+    if f<1498 {return "called tokens."}
+    if f<1523 {return ""}
+    if f<1551 {return "A token"}
+    if f<1622 {return "can be a word,"}
+    if f<1687 {return "or part of one."}
+    if f<1711 {return ""}
+    if f<1762 {return "Even this dot"}
+    if f<1807 {return "gets one."}
+    if f<1832 {return ""}
+    if f<1864 {return "Each token"}
+    if f<1915 {return "becomes a list"}
+    if f<1970 {return "of numbers."}
+    if f<1982 {return ""}
+    if f<2039 {return "In this model,"}
+    if f<2078 {return "nine hundred"}
+    if f<2117 {return "and sixty"}
+    if f<2170 {return "per token."}
+    if f<2181 {return ""}
+    if f<2241 {return "A graphics chip"}
+    if f<2281 {return "like this"}
+    if f<2305 {return "can do"}
+    if f<2340 {return "thousands"}
+    if f<2390 {return "of calculations"}
+    if f<2432 {return "at once."}
+    if f<2449 {return ""}
+    if f<2473 {return "But watch"}
+    if f<2543 {return "these two bats."}
+    if f<2555 {return ""}
+    if f<2585 {return "They start"}
+    if f<2623 {return "with identical"}
+    if f<2673 {return "numbers."}
+    if f<2720 {return "Then something"}
+    if f<2779 {return "called attention"}
+    if f<2837 {return "kicks in."}
+    if f<2853 {return ""}
+    if f<2883 {return "It lets"}
+    if f<2927 {return "each token"}
+    if f<2987 {return "pull in clues"}
+    if f<3027 {return "from earlier"}
+    if f<3080 {return "tokens."}
+    if f<3103 {return ""}
+    if f<3141 {return "So \"cave\""}
+    if f<3175 {return "changes"}
+    if f<3207 {return "the numbers"}
+    if f<3245 {return "for \"bat,\""}
+    if f<3313 {return "layer by layer."}
+    if f<3320 {return ""}
+    if f<3353 {return "Who taught it"}
+    if f<3401 {return "to do that?"}
+    if f<3449 {return "During training,"}
+    if f<3484 {return "it guessed"}
+    if f<3530 {return "the next token"}
+    if f<3614 {return "over and over."}
+    if f<3638 {return "Comparing"}
+    if f<3680 {return "each guess"}
+    if f<3692 {return "with the"}
+    if f<3744 {return "actual text"}
+    if f<3784 {return "helped tune"}
+    if f<3818 {return "its internal"}
+    if f<3872 {return "settings."}
+    if f<3911 {return "Now it gives"}
+    if f<3961 {return "every possible"}
+    if f<3999 {return "next token"}
+    if f<4045 {return "a score."}
+    if f<4088 {return "It turns scores"}
+    if f<4167 {return "into probabilities,"}
+    if f<4217 {return "picks a token,"}
+    if f<4253 {return "adds it,"}
+    if f<4309 {return "and goes again."}
+    if f<4321 {return ""}
+    if f<4354 {return "So, did"}
+    if f<4414 {return "\"flew\" win?"}
+    if f<4454 {return "Nope."}
+    if f<4481 {return "Even in"}
+    if f<4519 {return "the cave,"}
+    if f<4558 {return "the favorite"}
+    if f<4597 {return "was..."}
+    if f<4635 {return ""}
+    if f<4692 {return "\"Was.\""}
+    ""
+}

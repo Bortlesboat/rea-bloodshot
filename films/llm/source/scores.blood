@@ -1,0 +1,135 @@
+namespace film
+
+pub fn scatter(mut p:Pen,t:f64,reveal:f64) {
+    // 192 racks of 256 possible outputs. Show a representative slice
+    // while the full vocabulary count is on the screen.
+    for j in 0..11 {
+        let z=j.to_f64()
+        let x=74.0+93.0*z
+        let y=1042.0+31.0*sin(t*4.8+z)
+        let h=hash(z+0.19)
+        let bar=(221.0+204.0*h+37.0*sin(t*3.58+z))*cap(reveal*1.6-h*0.5)
+        let a=if j%2==0 {0xff3b97u32} else {0x55dfffu32}
+        p.ray(pt(x,y),pt(x,y-bar),51.0,51.0,a,0.03,0.61)
+        for k in 0..12 {
+            let yy=y-bar*(k.to_f64()/12.0)
+            p.veil(x-25.0,yy,51.0,3.0,DEEP,0.73)
+        }
+        p.glow(x,y-bar,77.0,62.0,a,0.62)
+        p.box(x-25.0,y-bar-5.0,51.0,10.0,ICE)
+        p.ray(pt(x,y),pt(544.0,1250.0),3.0,3.0,a,0.85,0.1)
+    }
+    lens(mut p,t,540.0,1228.0,0.37,0.73*cos(t*5.3),-0.51)
+}
+pub fn scores(mut p:Pen,m:Machine,t:f64) {
+    let reveal=out(t,64.43,64.95)
+    let cycle=travel(t,65.43,66.09)
+    let convert=travel(t,67.31,68.13)
+    let select0=pop(t,69.32,0.32)
+    let append=travel(t,69.78,70.28)
+    let turn=pop(t,70.78,0.31)
+    let repeat=travel(t,71.14,71.58)
+    let done=t>=70.69
+    data_room(mut p,t,0.27)
+    if cycle<1.0 {
+        p.turn(540.0,0.0-1422.0*cycle,reveal*0.16+0.84,0.0)
+        p.fade(1.0-intensity(cycle,0.41,0.73))
+        p.glow(0.0,436.0,498.0,323.0,0xb33076,0.41)
+        marquee(mut p,m,"49,152",0.0,376.0,195.0,823.0,WHITE,0xff75ac,0x9d1872)
+        p.say(m.bold,"tokens",0.0,534.0,94.0,ICE)
+        p.xy(-540.0,3.0)
+        scatter(mut p,t,reveal)
+        p.back();p.back()
+    }
+    if cycle<=0.0 {return}
+    p.xy(0.0,124.0*(1.0-cycle))
+    p.fade(intensity(cycle,0.51,0.85))
+    p.xy(557.0,0.0)
+    // The ice cube rocks from row to row as the model weighs its choices.
+    let tick=(t-66.08)*4.4
+    let bob=1.0-append
+    p.turn(-15.0+74.0*sin(tick)*bob,318.0-539.0*append+22.0*cos(2.0*tick)*bob,0.73,0.15*sin(tick))
+    lesson_example(mut p,t,true,false)
+    p.back()
+    let drift= -109.0*append-166.0*repeat
+    let h=513.0-131.0*append+174.0*repeat
+    p.say(m.bold,"Ice is",drift-8.0,h,113.0,WHITE)
+    if append>=1.0 {
+        p.turn(91.0-157.0*repeat,h,0.94,-0.03)
+        tile(mut p,m,"a",0.0,0.0,127.0,122.0,GOLD)
+        p.back()
+    }
+    p.back()
+    let mov=travel(t,70.29,70.69)
+    let off=if !done {73.0*mov} else {92.0*(1.0-turn)}
+    p.xy(0.0,off+65.0*repeat)
+    p.fade((1.0-intensity(repeat,0.0,0.39))*(if done {intensity(turn,0.60,1.0)} else {1.0-intensity(mov,0.0,0.33)}))
+    p.say(m.bold,if t>67.69 {"Probability"} else {"Score"},702.0,687.0-100.0*append,64.0,ICE)
+    p.say(m.bold,"Token",316.0,687.0-100.0*append,64.0,ICE)
+    for j in 0..3 {
+        let a=if done {match j {0=>"very",1=>"solid",_=>"good"}} else {match j {0=>"a",1=>"the",_=>"not"}}
+        let s=match j {0=>"22.83",1=>"22.29",_=>"21.57"}
+        let q=if done {match j {0=>"3.37%",1=>"2.15%",_=>"2.07%"}} else {match j {0=>"15.45%",1=>"8.94%",_=>"4.38%"}}
+        let check=if done {0.0} else {bump(t,66.01+j.to_f64()*0.40,0.48)+bump(t,67.93+j.to_f64()*0.40,0.57)}
+        let y=834.0+178.0*j.to_f64()-117.0*append-8.0*check
+        let choice=if done {j==1} else {j==0}
+        let selected=if done {travel(t,70.99,71.2)} else {select0}
+        let z=if choice {selected} else {0.0}
+        p.glow(540.0,y,506.0,142.0,0x5d6eeb,0.27)
+        p.rbox(114.0,y-78.0,839.0,157.0,39.0,0x383777,0x151545)
+        if check>0.0 {
+            p.glow(701.0,y,265.0,96.0,0x299efc,0.52*check)
+        }
+        if z>0.0 {p.glow(315.0,y,259.0,143.0,GOLD,0.69*z)}
+        // Lengths share a zero and a 16 percent scale. Keep the result
+        // readable while each bar settles under its own probability.
+        let delay=if done {70.69} else {67.77+0.23*j.to_f64()}
+        let growth=travel(t,delay,delay+(if done {0.23} else {0.92}))
+        if growth>0.0 {
+            let chance=if done {match j {0=>3.37,1=>2.15,_=>2.07}} else {match j {0=>15.45,1=>8.94,_=>4.38}}
+            let wide=365.0*chance/16.0*growth
+            p.rr(522.0,y+51.0,365.0,11.0,5.5,0x101331)
+            p.rr(522.0,y+51.0,max(11.0,wide),11.0,5.5,if choice {GOLD} else {MINT})
+            if growth<0.99 {
+                p.glow(522.0+wide,y+55.0,52.0,27.0,ICE,sin(PI*growth)*0.61)
+            }
+        }
+        let origin=pt(312.0,y)
+        let value=if t>67.69 {q} else {s}
+        let morph=if done {1.0} else {max(0.12,std.f64.abs(2.0*travel(convert,0.31,0.69)-1.0))}
+        p.at(701.0,y,1.0,morph,0.0)
+        p.say(m.bold,value,0.0,0.0,86.0,if choice && z>0.0 {GOLD} else {WHITE})
+        p.back()
+        if !choice || (!done && append<1.0) || (done && repeat<1.0) {
+            let f=if choice && !done {append} else if choice {repeat} else {0.0}
+            let width=if done {287.0} else {241.0}
+            if f<0.04 {
+                p.turn(origin.x,origin.y,1.0+0.07*z,0.0)
+                tile(mut p,m,a,0.0,0.0,width,113.0,if z>0.13 {GOLD} else {MINT})
+                p.back()
+            }
+        }
+    }
+    p.back()
+    if append>0.03 && append<1.0 {
+        let u=append
+        let c=cubic(pt(312.0,834.0),pt(233.0,530.0),pt(752.0,645.0),pt(648.0,382.0),u)
+        p.turn(c.x,c.y,1.0-0.06*u,sin(PI*u)*0.24)
+        tile(mut p,m,"a",0.0,0.0,241.0-114.0*u,113.0+9.0*u,GOLD)
+        p.back()
+    }
+    if repeat>0.03 {
+        let u=repeat
+        let a=cubic(pt(312.0,895.0),pt(285.0,604.0),pt(896.0,873.0),pt(738.0,556.0),u)
+        p.turn(a.x,a.y,1.0,-0.066*u)
+        tile(mut p,m,"solid",0.0,0.0,287.0,113.0,GOLD)
+        p.back()
+    }
+    if repeat>0.37 {
+        p.turn(533.0,962.0,1.09*pop(t,71.28,0.36),0.13*sin(t*6.3))
+        lesson_example(mut p,t,true,false)
+        p.back()
+        p.burst(534.0,961.0,ramp(t,71.34,71.93),422.0,15,MINT,ICE)
+    }
+    p.back()
+}

@@ -1,0 +1,39 @@
+namespace film
+pub fn picture(mut p:Pen,m:Machine,t:f64,ns:u64) {
+    if ns<stamp(194) {hook(mut p,m,t)}
+    else if ns<stamp(342) {study(mut p,m,t,false)}
+    else if ns<stamp(704) {
+        // Move closer while the viewer decides how to finish the sentence.
+        let focus=intensity(t,8.95,11.89)
+        p.camera(540.0,860.0+15.0*focus,1.0+0.061*focus,0.0)
+        fieldplay(mut p,m,t)
+        p.back();p.back()
+    }
+    else if ns<stamp(1247) {odds(mut p,m,t)}
+    else if ns<stamp(1499) {saw(mut p,m,t)}
+    else if ns<stamp(1817) {token_toys(mut p,m,t)}
+    else if ns<stamp(2162) {
+        // Follow the values in, then return to the shared GPU framing.
+        let detail=intensity(t,31.09,32.98)*(1.0-intensity(t,33.00,33.49))
+        p.camera(540.0,860.0+18.0*detail,1.0+0.039*detail,0.0)
+        embed(mut p,m,t)
+        p.back();p.back()
+    }
+    else if ns<stamp(2438) {hardware(mut p,m,t-36.0)}
+    else if ns<stamp(2672) {parallels(mut p,m,t,false)}
+    else if ns<stamp(2841) {spotlight(mut p,m,t)}
+    else if ns<stamp(3090) {web(mut p,m,t)}
+    else if ns<stamp(3315) {parallels(mut p,m,t,true)}
+    else if ns<stamp(3405) {study(mut p,m,t,true)}
+    else if ns<stamp(3741) {
+        // The focus travels down from the guess to the training text.
+        let compare=intensity(t,60.02,62.44)
+        p.camera(540.0,860.0+25.0*compare,1.0+0.047*compare,0.0)
+        training(mut p,m,t)
+        p.back();p.back()
+    }
+    else if ns<stamp(3866) {tune(mut p,m,t)}
+    else if ns<stamp(4310) {scores(mut p,m,t)}
+    else if ns<stamp(4454) {chance(mut p,m,t)}
+    else {victory(mut p,m,t)}
+}

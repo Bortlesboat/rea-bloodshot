@@ -1,0 +1,103 @@
+namespace film
+
+pub fn build_scene()->bloodshot.Scene<Machine> needs {bloodshot.TextHost} fails {bloodshot.Error} {
+    let seq=bloodshot.Seq.new()
+    let _=seq.beat("Invitation")
+    seq.seek(stamp(FRAMES))
+    let bold=Type.load("fonts/Round.ttf",16u8)?
+    let body=Type.load("fonts/Body600.ttf",17u8)?
+    bloodshot.Scene<Machine>{title:"Science you can see",spec:mainspec(),duration_ns:stamp(FRAMES),tl:seq.compile_timeline()?,
+        rig:Machine{bold:move bold,body:move body},cuts:[],audio:[bloodshot.AudioClip.single("../audio/tail.wav")]}
+}
+
+// Both inputs are 24-bit stereo WAVs from the same Bloodshot writer. Do
+// one sample-exact butt join with no second pass through the dither stage.
+priv fn join_pcm() needs {std.sys.Fs} fails {bloodshot.Error} {
+    let a=std.sys.Fs.read("../audio/base.wav") catch {_=>fail bloodshot.err(.Io,"Missing base mix")}
+    let b=std.sys.Fs.read("../audio/tail.wav") catch {_=>fail bloodshot.err(.Io,"Missing invitation mix")}
+    if a.len()!=44+4693*800*6 || b.len()!=44+FRAMES*800*6 {fail bloodshot.err(.Audio,"Unexpected sample count")}
+    for i in 0..44 {
+        if (i<4 || (i>=8 && i<40)) && a[i]!=b[i] {fail bloodshot.err(.Audio,"WAV layouts differ")}
+    }
+    for i in 44..b.len() {a.push(b[i])}
+    let bytes=a.len()-44
+    for i in 0..4 {
+        a[4+i]=(((bytes+36)>>(i*8))&255).to_u8()
+        a[40+i]=((bytes>>(i*8))&255).to_u8()
+    }
+    std.sys.Fs.write("../audio/release.wav",a) catch {_=>fail bloodshot.err(.Io,"Cannot write complete master")}
+}
+
+priv fn finish_mix()->u8 needs {std.sys.Fs,std.sys.Stdio} fails {bloodshot.Error} {
+    let g=bloodshot.MixGraph.new(stamp(FRAMES),48000u32)
+    g.target_lufs= -14.6
+    g.max_dbtp= -1.7
+    g.early_reflections_mix=0.0
+    g.duck.depth_db= -4.0
+    let v=bloodshot.read_wav("../audio/invitations.wav")?
+    let offset=if FOLLOW {3500000000u64} else {0u64}
+    g.add_voice(v,0,offset,offset+3360000000,0.0)
+    bloodshot.write_wav_i24("../audio/words.wav",g.voice)?
+    let air=bloodshot.read_wav("../audio/motion.wav")?
+    let popfx=bloodshot.read_wav("../audio/bites.wav")?
+    let spark=bloodshot.read_wav("../audio/electrons.wav")?
+    cue(mut g,air,0.014,10.40,11.22,-19.0,0.0,1.25)
+    cue(mut g,popfx,0.218,0.075,0.72,-17.5,-0.14,1.11)
+    cue(mut g,spark,1.260,8.36,10.11,-20.0,0.20,1.24)
+    cue(mut g,popfx,2.480,0.09,0.61,-22.7,0.23,1.37)
+    let mix=g.bounce_report()
+    let stats=mix.report.audio
+    std.sys.Stdio.eprintln("Invitation: ${stats.frames} frames, ${stats.integrated_lufs} LUFS, ${stats.true_peak_dbtp} dBTP")
+    if !stats.passed {fail bloodshot.err(.Audio,"Invitation mix outside gate")}
+    let frames=mix.buffer.frames()
+    for i in 0..11100 {
+        let fi=intensity(i.to_f64(),1152.0,2720.0).to_f32()
+        let fo=intensity(i.to_f64(),3600.0,11000.0).to_f32()
+        let j=frames-1-i
+        mix.buffer.samples[i*2]*=fi;mix.buffer.samples[i*2+1]*=fi
+        mix.buffer.samples[j*2]*=fo;mix.buffer.samples[j*2+1]*=fo
+    }
+    bloodshot.write_wav_i24("../audio/tail.wav",mix.buffer)?
+    join_pcm()?
+    let whole=bloodshot.read_wav("../audio/release.wav")?
+    let qa=bloodshot.analyze_audio_qa(whole,bloodshot.AudioGateConfig.default(),bloodshot.AudioQaConfig.default())
+    std.sys.Stdio.write_out(qa.to_json()) catch {_=>fail bloodshot.err(.Io,"Cannot save audio report")}
+    if !qa.passed {fail bloodshot.err(.Audio,"Complete mix outside gate")}
+    0u8
+}
+
+// Use the same encoder backend for packaging. Keep every video packet.
+// Keep picture PTS 0 independent of the discarded AAC priming packet at -1024.
+// AAC is encoded continuously from the joined WAV, with one priming delay.
+priv fn finish_mp4()->u8 needs {std.sys.Process} fails {bloodshot.Error} {
+    let cmd=std.sys.command("ffmpeg")
+    cmd.args=["-nostdin","-n","-v","error","-xerror","-copyts","-protocol_whitelist","file",
+        "-f","concat","-safe","1","-auto_convert","0","-i","list.ffconcat",
+        "-i","../audio/release.wav","-map","0:v:0","-map","1:a:0","-map_metadata","-1",
+        "-c:v","copy","-c:a","aac","-b:a","320k","-ar","48000","-video_track_timescale","60000",
+        "-movie_timescale","60000","-movflags","+faststart+write_colr","release.mp4"]
+    let result=std.sys.run_bytes(cmd,65536) catch {_=>fail bloodshot.err(.Io,"Cannot start FFmpeg")}
+    if !(result.status is .Code{code:0u8}) || result.spawn.is_some() {
+        let why=std.text.from_utf8(result.stderr) ?? "No readable diagnostic"
+        fail bloodshot.err(.Io,"Cannot package delivery: ${why.trim()}")
+    }
+    0u8
+}
+
+pub fn main()->u8 {
+    provide {bloodshot.FilmHost} {
+        try {
+            let a=std.os.args()
+            if a.len()==1 && a[0]=="--mix" {return finish_mix()?}
+            if a.len()==1 && a[0]=="--mux" {return finish_mp4()?}
+            if a.len()==1 && a[0]=="--sweep" {return sweep(0,FRAMES)?}
+            if a.len()==3 && a[0]=="--pair" {return print_film(a[1],0,FRAMES,false,a[2])?}
+            bloodshot.run_cli(build_scene()?)
+        } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}
+test "invitation ends on the shared audio and picture clock" {
+    assert (4693+FRAMES)*800==3916800
+    assert (4693+FRAMES)*800%1024==0
+}
+

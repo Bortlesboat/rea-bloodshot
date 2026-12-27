@@ -1,0 +1,134 @@
+namespace film
+
+priv fn fire(mut p:Pen,t:f64) {
+    p.glow(0.0,-18.0,271.0,271.0,0xff5c22,0.81)
+    for j in 0..12 {
+        let y=fract(t*0.84+j.to_f64()*0.14217)
+        let x=144.0*sin(4.3*j.to_f64()+t*2.05)
+        p.oval(x,-12.0-276.0*y,7.0*(1.0-y),13.0*(1.0-y),GOLD)
+    }
+    for j in 0..2 {
+        let w=sin(t*8.0+1.2*j.to_f64())
+        let a=pt(-14.0,-187.0)
+        let c=pt(7.0,126.0)
+        if j==1 {p.at(2.0,32.0,0.78,0.67,0.0)}
+        else {p.xy(0.0,0.0)}
+        let hi=if j==0 {0xff8733u32} else {0xfffa93u32}
+        let lo=if j==0 {0xf72637u32} else {0xffaa2bu32}
+        p.ribbon([a,pt(-7.0+49.0*w,-76.0),pt(-112.0+w*13.0,-90.0),pt(-121.0,7.0)],
+            [a,pt(103.0+29.0*w,-123.0),pt(47.0+w*37.0,-63.0),pt(122.0,7.0)],hi,lo,26)
+        p.ribbon([pt(-121.0,7.0),pt(-149.0,99.0),pt(-54.0,126.0),c],
+            [pt(122.0,7.0),pt(145.0,83.0),pt(88.0,126.0),c],hi,lo,26)
+        p.ribbon([pt(134.0,-69.0+12.0*w),pt(111.0,-54.0),pt(106.0,-22.0),pt(55.0,8.0)],
+            [pt(134.0,-69.0+12.0*w),pt(122.0,-27.0),pt(164.0,11.0),pt(99.0,81.0)],lo,lo,14)
+        p.back()
+    }
+}
+priv fn chilly(mut p:Pen,t:f64) {
+    p.glow(0.0,0.0,257.0,244.0,0x3ceaff,0.73)
+    p.turn(0.0,0.0,1.0,-0.05)
+    let h=hue(WHITE)
+    let c=hue(0x42bcff)
+    let v=hue(0x3059c6)
+    p.quad(pt(55.0,-95.0),pt(132.0,-144.0),pt(132.0,59.0),pt(85.0,115.0),c,c,v,v)
+    p.quad(pt(-124.0,-88.0),pt(-74.0,-148.0),pt(125.0,-144.0),pt(78.0,-92.0),h,h,c,c)
+    p.rbox(-132.0,-104.0,222.0,221.0,29.0,0xceffff,0x38a4fa)
+    p.rbox(-115.0,-87.0,191.0,187.0,21.0,0x6bedff,0x70b3ff)
+    p.line(-103.0,-71.0,-61.0,-71.0,8.0,WHITE)
+    p.line(-101.0,-70.0,-101.0,-39.0,8.0,WHITE)
+    p.line(106.0,-91.0,106.0,26.0,6.0,0x70eeff)
+    p.oval(-51.0,67.0,15.0,11.0,0x9de9ff);p.dot(50.0,-51.0,9.0,ICE)
+    p.glint(99.0,-131.0,26.0+11.0*sin(8.1*t),ICE)
+    p.glint(-111.0,86.0,21.0+9.0*cos(5.5*t),ICE)
+    p.back()
+}
+priv fn lesson_example(mut p:Pen,t:f64,frozen:bool,wrong:bool) {
+    if frozen {chilly(mut p,t)} else {fire(mut p,t)}
+    p.xy(if frozen {-21.0} else {1.0},9.0)
+    for i in 0..2 {
+        let s=i.to_f64()*2.0-1.0
+        p.oval(44.0*s,0.0,13.0,20.0,INK)
+        p.dot(44.0*s+3.0,-7.0,3.5,WHITE)
+        p.oval(62.0*s,26.0,10.0,5.0,CORAL)
+        if wrong {p.line(29.0*s,-28.0,56.0*s,-39.0,7.0,INK)}
+    }
+    if wrong {p.arc(0.0,44.0,21.0,15.0,PI,TAU,7.0,INK)}
+    else {p.arc(0.0,21.0,18.0,15.0,0.09,PI-0.09,6.0,INK)}
+    p.back()
+}
+pub fn training(mut p:Pen,m:Machine,t:f64) {
+    let begin=out(t,56.74,57.09)
+    let advance=out(t,57.25,57.71)
+    let second=travel(t,58.56,59.09)
+    let frozen=second>0.5
+    let stuck=pop(t,59.44,0.28)
+    let update=travel(t,59.98,60.49)
+    let turn=pop(t,61.13,0.36)
+    let closer=dolly(t,62.02,62.55)
+    p.lights(t,0x080624,0x1c266d,0x110623)
+    p.glow(510.0,638.0,686.0,721.0,if frozen {0x2c91fc} else {0xff5942},0.45)
+    for i in 0..3 {
+        let z=i.to_f64()
+        p.at(540.0+47.0*sin(z+t),663.0,1.0,0.48,0.52*cos(2.09*z+t*0.75))
+        p.ring(0.0,0.0,408.0-31.0*z,2.3,0x51529d)
+        p.back()
+    }
+    p.turn(537.0,298.0-539.0*update,0.81+0.2*begin,-0.032)
+    marquee(mut p,m,"Training",0.0,0.0,170.0,813.0,WHITE,0x80ddff,0x4934a6)
+    p.back()
+    if update<1.0 {
+        p.xy(0.0,0.0); p.fade(1.0-intensity(update,0.0,0.53))
+        p.turn(540.0,871.0+294.0*advance+643.0*update,0.79-0.46*advance,0.0)
+        crt(mut p,m,t,0.0,0.0,1.0,-0.2+0.42*sin(4.04*t),1.0,stuck)
+        p.back()
+        p.back()
+    }
+    if advance<=0.0 {return}
+    p.xy(0.0,0.0);p.fade(1.0-intensity(closer,0.03,0.45))
+    let xpos=540.0+821.0*(1.0-advance)
+    let delta=if frozen {1.0-second} else {-second}
+    let shake=sin(57.0*t)*bump(t,59.4,0.48)
+    // The cube recoils from "hot" and swings toward "cold" as it smiles.
+    let sway= -56.0*intensity(t,60.26,61.04)+106.0*intensity(t,61.07,61.92)
+    p.turn(xpos+1104.0*delta+14.0*shake+sway,583.0-227.0*update-175.0*closer+21.0*sin(6.03*t),
+        (1.01-0.29*update)*advance,-0.17+0.094*sin(t*5.31)+0.051*shake)
+    lesson_example(mut p,t,frozen,stuck>0.65 && t<61.46)
+    p.back()
+    let row=856.0-117.0*update
+    let stem=if frozen {"Ice is"} else {"Fire is"}
+    let predicted=if frozen {pop(t,59.21,0.39)} else {pop(t,57.91,0.35)}
+    p.turn(xpos, row-167.0*closer,1.0,0.0)
+    if update>0.0 {
+        p.turn(0.0,-153.0,update,0.0)
+        p.say(m.bold,"Guess",0.0,0.0,69.0,0xffadb8)
+        p.back()
+    }
+    p.glow(0.0,0.0,464.0,179.0,0x050827,0.87)
+    p.say(m.bold,stem,-163.0,0.0,111.0,WHITE)
+    p.turn(165.0+14.0*shake,0.0,1.0,-0.084*stuck+0.081*shake)
+    tile(mut p,m,"?",0.0,0.0,285.0,157.0,ICE)
+    if predicted>0.001 {
+        p.zoom(0.0,0.0,predicted)
+        tile(mut p,m,"hot",0.0,0.0,288.0,160.0,if frozen {CORAL} else {GOLD})
+        p.back()
+    }
+    p.back()
+    if stuck>0.0 {
+        p.zoom(365.0,0.0,stuck)
+        p.line(-28.0,-28.0,28.0,28.0,19.0,CORAL)
+        p.line(-28.0,28.0,28.0,-28.0,19.0,CORAL)
+        p.back()
+    }
+    p.back()
+    if turn>0.0 {
+        p.zoom(540.0,1137.0-194.0*closer,turn)
+        p.say(m.bold,"Text",0.0,-172.0,69.0,ICE)
+        p.say(m.bold,"Ice is",-163.0,0.0,111.0,WHITE)
+        tile(mut p,m,"cold",165.0,0.0,288.0,160.0,MINT)
+        p.line(325.0,-2.0,349.0,28.0,17.0,MINT)
+        p.line(349.0,28.0,393.0,-32.0,17.0,MINT)
+        p.back()
+    }
+    p.back()
+    p.burst(716.0,1124.0,ramp(t,61.18,61.65),278.0,18,ICE,MINT)
+}

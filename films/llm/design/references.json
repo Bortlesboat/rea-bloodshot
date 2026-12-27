@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "format": {
+    "fps": 60,
+    "size": [
+      1080,
+      1920
+    ]
+  },
+  "notes": "Picture-only reference study. Automatic proposals are retained separately. The reviewed marks are editorial beats, including continuous camera moves. Frames are zero based. No reference picture or sound is an input to the film.",
+  "references": [
+    {
+      "code": "UyUm3KEnZxE",
+      "title": "Are You a Machine?",
+      "priority": 1,
+      "frames": 7766,
+      "principle": "Let the computer act. Move from a private question in the dark through a bright technical demonstration. Return to the character with an answer that changes the opening.",
+      "translation": "An expressive CRT introduces the prompt. Its red signal becomes a recurring point of light in the period, the GPU and the probability display. A bat expects a crown and loses it on the final word.",
+      "url": "https://www.youtube.com/shorts/UyUm3KEnZxE",
+      "review": "UyUm3KEnZxE.review.json",
+      "proposed_starts": [
+        0,
+        181,
+        221,
+        521,
+        1790,
+        2804,
+        2956,
+        3221,
+        3372,
+        3436,
+        3775,
+        4259,
+        4962,
+        5184,
+        5593,
+        5879,
+        6091,
+        6722,
+        7125,
+        7310
+      ],
+      "beats": 26
+    },
+    {
+      "code": "mxG0ts7qmq0",
+      "title": "How to Bottle a Star",
+      "priority": 2,
+      "frames": 3970,
+      "principle": "Track one physical object at several scales and use comic reactions before the next technical step.",
+      "translation": "The baseball bat, animal, token tile and podium carry one word all the way through. The GPU casing opens onto the chip and a live calculation.",
+      "url": "https://www.youtube.com/shorts/mxG0ts7qmq0",
+      "review": "mxG0ts7qmq0.review.json",
+      "proposed_starts": [
+        0,
+        138,
+        286,
+        561,
+        747,
+        1100,
+        1280,
+        1427,
+        1689,
+        1976,
+        2127,
+        2356,
+        2554,
+        2685,
+        3341,
+        3664
+      ],
+      "beats": 18
+    },
+    {
+      "code": "35No369rmq0",
+      "title": "What If We Cool Down the Sun?",
+      "priority": 3,
+      "frames": 4693,
+      "principle": "Give the viewer one variable to change, show its consequence, and follow the effect from a familiar object down to the mechanism.",
+      "translation": "Keep one sentence fixed and exchange just the location. The change in the chance of the word flew is visible before entering the model. The 4,693-frame runtime follows this reference.",
+      "url": "https://www.youtube.com/shorts/35No369rmq0",
+      "review": "35No369rmq0.review.json",
+      "proposed_starts": [
+        0,
+        706,
+        1035,
+        1249,
+        1373,
+        1822,
+        2234,
+        2475,
+        2609,
+        2837,
+        3211,
+        4002
+      ],
+      "beats": 18
+    }
+  ]
+}

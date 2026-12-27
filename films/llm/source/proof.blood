@@ -1,0 +1,181 @@
+namespace film
+
+// Each of four quadrants represents 2160 x 3840 physical pixels. A single
+// instant is sampled across all of them. There is no temporal integration.
+pub fn master_gate()->bloodshot.CanvasSpec {
+    mainspec().with_size_px(bloodshot.EvenPx(2160u32),bloodshot.EvenPx(3840u32))
+}
+pub fn Pen.viewport(mut p:Pen,gate:f64,tile:u64) {
+    p.reset()
+    if tile<4 {
+        p.scale=2.0*gate
+        p.m=Pose{a:p.scale,d:p.scale,x: -1080.0*gate*(tile%2).to_f64(),y: -1920.0*gate*(tile/2).to_f64()}
+    }
+}
+// Check the full scene and each tile independently, using the very same
+// framing and sample clock as the full quality render.
+pub fn sweep(first:u64,end:u64)->u8 needs {std.sys.Stdio,bloodshot.TextHost} fails {bloodshot.Error} {
+    let scene=build_scene()?
+    let p=Pen.start(2.0,[])
+    let peak=0u64
+    let at=0u64
+    let seen=0u64
+    for i in first..end {
+        let ns=stamp(i)
+        for k in 0..5 {
+            p.scale=2.0
+            p.viewport(2.0,k)
+            p.tris.clear()
+            picture(mut p,scene.rig,ns.to_f64()/1000000000.0,ns)
+            if !p.stack.is_empty() {fail bloodshot.err(.Verify,"Unclosed picture transform at $i/$k")}
+            if k==4 && p.tris.len()<100 {fail bloodshot.err(.Verify,"Empty art at $i")}
+            p.viewport(2.0,k)
+            subtitle(mut p,scene.rig,i.to_f64()/60.0)
+            if !p.stack.is_empty() {fail bloodshot.err(.Verify,"Unclosed subtitle transform at $i/$k")}
+            let n=p.tris.len()
+            if n>peak {peak=n;at=i}
+            if n>32768 {fail bloodshot.err(.Verify,"$n triangles at frame $i/$k")}
+            seen+=1
+        }
+    }
+    std.sys.Stdio.eprintln("Sweep [$first,$end) checked $seen views. Peak $peak triangles at $at.")
+    0u8
+}
+
+// The GPU gives sRGB bytes. Average radiance in linear light before
+// quantizing the result. The lookup tables keep the inner loop integer.
+pub struct Transfer {pub linear:Vec<u32>,pub srgb:Vec<u8>}
+pub fn Transfer.new()->Transfer {
+    let t=Transfer{linear:[],srgb:[]}
+    for i in 0..256 {
+        let f=i.to_f64()/255.0
+        let v=if f<=0.04045 {f/12.92} else {std.f64.pow((f+0.055)/1.055,2.4)}
+        t.linear.push((65535.0*v).round().to_u32())
+    }
+    t.srgb.reserve(65536)
+    for i in 0..65536 {
+        let f=i.to_f64()/65535.0
+        let v=if f<=0.0031308 {f*12.92} else {1.055*std.f64.pow(f,1.0/2.4)-0.055}
+        t.srgb.push((255.0*v).round().to_u8())
+    }
+    t
+}
+pub fn Transfer.avg(t:Transfer,a:u8,b:u8,c:u8,d:u8)->u8 {
+    let v=t.linear[a.to_u64()]+t.linear[b.to_u64()]+t.linear[c.to_u64()]+t.linear[d.to_u64()]
+    t.srgb[((v+2u32)/4u32).to_u64()]
+}
+pub fn Transfer.resolve(t:Transfer,src:[u8],mut dst:[u8],w:u64,h:u64,pitch:u64,x0:u64,y0:u64) {
+    let stride=w*8
+    for y in 0..h {
+        let a=y*2*stride
+        let b=a+stride
+        let z=((y+y0)*pitch+x0)*4
+        for x in 0..w {
+            let j=x*8
+            let k=z+x*4
+            dst[k]=t.avg(src[a+j],src[a+j+4],src[b+j],src[b+j+4])
+            dst[k+1]=t.avg(src[a+j+1],src[a+j+5],src[b+j+1],src[b+j+5])
+            dst[k+2]=t.avg(src[a+j+2],src[a+j+6],src[b+j+2],src[b+j+6])
+            dst[k+3]=255u8
+        }
+    }
+}
+test "a half-covered white stroke on black has half the light" {
+    let t=Transfer.new()
+    for k in 0..256 {
+        let v=k.to_u8()
+        assert t.avg(v,v,v,v)==v
+    }
+    assert t.avg(255u8,0u8,0u8,255u8)==188
+    let dst=std.bytes.Bytes.zeroed(16)
+    let px=dst.slice_mut(0,16)
+    for k in 0..4 {
+        let v=(k*44).to_u8()
+        t.resolve([v,255,0,255,v,0,0,255,v,255,0,255,v,0,0,255],mut px,1,1,2,k%2,k/2)
+    }
+    for k in 0..4 {
+        assert px[4*k]==(k*44).to_u8() && px[4*k+1]==188 && px[4*k+2]==0 && px[4*k+3]==255
+    }
+}
+test "four quadrants meet at the same point without a gap" {
+    let p=Pen.start(2.0,[])
+    for k in 0..4 {
+        p.viewport(2.0,k)
+        let center=p.m.at(pt(540.0,960.0))
+        assert center.x==2160.0*(1-k%2).to_f64() && center.y==3840.0*(1-k/2).to_f64()
+    }
+    let spec=master_gate()
+    assert spec.shutter_samples==1u8 && spec.shutter_deg==0u16
+}
+pub fn capture(mut scene:bloodshot.Scene<Machine>,mut rd:bloodshot.SceneReader,i:u64,t:Transfer,
+    mut raw:[u8],mut full:[u8],mut small:[u8],proof:bool)
+    needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let sharp=bloodshot.BlurConfig{mode:.Fixed{samples:bloodshot.SubSamples(1u8)},kernel:.Box,dither:false}
+    if proof {rd.read_bgra(scene,i,sharp,mut small)?;return}
+    for k in 0..4 {
+        scene.rig.tile=k
+        rd.read_bgra(scene,i,sharp,mut raw)?
+        t.resolve(raw,mut full,1080,1920,2160,1080*(k%2),1920*(k/2))
+    }
+    scene.rig.tile=4
+    t.resolve(full,mut small,1080,1920,1080,0,0)
+}
+
+// All sizes come from one resident Bloodshot scene, with a single master mix.
+// A paired print writes both encoders from the same UHD exposure.
+pub fn print_film(path:str,first:u64,end:u64,proof:bool,uhd:str)->u8
+    needs {std.sys.Stdio,std.sys.Fs,std.sys.Process,bloodshot.Host,bloodshot.TextHost,ui.WindowHost} fails {bloodshot.Error} {
+    if path.is_empty() || path==uhd {fail bloodshot.err(.Cli,"Provide distinct output paths")}
+    let scene=build_scene()?
+    let base=mainspec()
+    let spec=if proof {base.with_size_px(bloodshot.EvenPx(432u32),bloodshot.EvenPx(768u32))}else{base}
+    let hi=if proof {spec} else {master_gate()}
+    let t=Transfer.new()
+    let buf=std.bytes.Bytes.zeroed(hi.frame_bytes())
+    let high=std.bytes.Bytes.zeroed(hi.frame_bytes())
+    let normal=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let rd=bloodshot.SceneReader.open(scene,hi)?
+    defer rd.close()
+    let opts=bloodshot.RenderOptions{format:.Mp4H264,backend:.Ffmpeg,crf:if proof {16u8}else{12u8},
+        print_roll:!proof,keyframe_interval:120u32,audio_skip_ns:stamp(first),video_dur_ns:stamp(end-first),audio_bitrate_kbps:320u32}
+    let enc=bloodshot.Encoder.open(path,spec,scene.audio.view_of(),opts)?
+    let raw=buf.slice_mut(0,buf.len())
+    let full=high.slice_mut(0,high.len())
+    let px=normal.slice_mut(0,normal.len())
+    try {
+        if !uhd.is_empty() {
+            let fine=bloodshot.RenderOptions{crf:10u8,..opts}
+            let big=bloodshot.Encoder.open(uhd,hi,scene.audio.view_of(),fine)?
+            try {
+                for i in first..end {
+                    capture(mut scene,mut rd,i,t,mut raw,mut full,mut px,false)?
+                    big.write_frame(full)?
+                    enc.write_frame(px)?
+                    if (i-first)%30==0 {std.sys.Stdio.eprintln("$i/$end")}
+                }
+            } catch {e=>{big.abort();fail e}}
+            big.close()?
+        } else {
+            for i in first..end {
+                capture(mut scene,mut rd,i,t,mut raw,mut full,mut px,proof)?
+                enc.write_frame(px)?
+                if (i-first)%60==0 {std.sys.Stdio.eprintln("$i/$end")}
+            }
+        }
+    } catch {e=>{enc.abort();fail e}}
+    enc.close()?
+    0u8
+}
+pub fn index_arg(s:str)->u64 fails {bloodshot.Error} {
+    std.num.parse_u64(s) catch {_=>fail bloodshot.err(.Cli,"Expected a nonnegative frame number")}
+}
+test "both prompts start with one identical embedding" {
+    assert measured(0,false)==measured(0,true)
+    assert measured(7,false)!=measured(7,true)
+    for k in 0..8 { assert measured(k,true).len==960 && measured(k,false).len==960 }
+}
+test "attention is a distribution over the twelve prompt positions" {
+    let total=0.0
+    for i in 0..12 {total+=weight(i)}
+    assert (total-1.0).abs()<0.00001
+}

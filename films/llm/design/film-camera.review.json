@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "source_sha256": "69f1a7a33e94db15f7542b04ac1e67751982a6f76ac8748342efd3a27e25c384",
+  "shots": [
+    {
+      "start": 0,
+      "key": 167,
+      "label": "Wings",
+      "note": "Pause after the baseball hits. The wooden bat has its wings before the question ends."
+    },
+    {
+      "start": 194,
+      "key": 283,
+      "label": "Bloop",
+      "note": "Bloop and the CRT look out from a dark desk. The screen light leads into the experiment."
+    },
+    {
+      "start": 342,
+      "key": 493,
+      "label": "The stadium",
+      "note": "Keep the word stadium above the field as the prompt is read."
+    },
+    {
+      "start": 546,
+      "key": 658,
+      "label": "Finish it",
+      "note": "The final bat leaves an empty slot. The pause is the viewer’s chance to predict the next word."
+    },
+    {
+      "start": 704,
+      "key": 866,
+      "label": "Bet on flew",
+      "note": "The stadium reading settles at 0.60%. The gauge runs from zero to ten percent."
+    },
+    {
+      "start": 921,
+      "key": 1170,
+      "label": "The cave",
+      "note": "Only the location word has changed. The same gauge reaches 9.91% in the cave."
+    },
+    {
+      "start": 1247,
+      "key": 1312,
+      "label": "How does an LLM work",
+      "note": "The desktop character returns under the question. The word LLM is the focal point."
+    },
+    {
+      "start": 1342,
+      "key": 1450,
+      "label": "Token cutter",
+      "note": "Cut the strip at token boundaries. The period survives as its own piece."
+    },
+    {
+      "start": 1499,
+      "key": 1651,
+      "label": "Token",
+      "note": "One bat tile stands for a word. An adjoining ting tile extends it to batting."
+    },
+    {
+      "start": 1704,
+      "key": 1772,
+      "label": "One dot",
+      "note": "The period gets the same treatment as a word."
+    },
+    {
+      "start": 1817,
+      "key": 1935,
+      "label": "Embedding",
+      "note": "Carry the bat tile to its list of signed embedding values."
+    },
+    {
+      "start": 1981,
+      "key": 2112,
+      "label": "Nine hundred sixty",
+      "note": "Pull back to all 960 components in the chosen model."
+    },
+    {
+      "start": 2162,
+      "key": 2230,
+      "label": "Graphics processor",
+      "note": "The GPU has two independently rotating fans. Move from the whole card to the die and parallel arithmetic."
+    },
+    {
+      "start": 2438,
+      "key": 2620,
+      "label": "Identical",
+      "note": "Place the two interpretations beside each other. The same final token starts with the same embedding."
+    },
+    {
+      "start": 2672,
+      "key": 2773,
+      "label": "Attention",
+      "note": "A mechanical iris represents attention. Keep its center on the red light from the desk."
+    },
+    {
+      "start": 2841,
+      "key": 3016,
+      "label": "Earlier clues",
+      "note": "The final bat can attend to cave. The arcs show one selected attention head."
+    },
+    {
+      "start": 3090,
+      "key": 3294,
+      "label": "Thirty two layers",
+      "note": "Hold both arrays in position. Their first components diverge through the stack of layers."
+    },
+    {
+      "start": 3315,
+      "key": 3367,
+      "label": "Who taught it",
+      "note": "Back at the desk, the question mark interrupts the explanation."
+    },
+    {
+      "start": 3405,
+      "key": 3557,
+      "label": "Training",
+      "note": "The little computer keeps guessing the next piece of text. Ice and fire stand for different contexts."
+    },
+    {
+      "start": 3612,
+      "key": 3685,
+      "label": "Prediction error",
+      "note": "A deliberately wrong guess makes the comparison against the training text visible."
+    },
+    {
+      "start": 3741,
+      "key": 3834,
+      "label": "Dial it in",
+      "note": "The knobs stand for trainable parameters. The controls are a visual analogy."
+    },
+    {
+      "start": 3866,
+      "key": 4014,
+      "label": "Last scores",
+      "note": "A single prompt produces a score for each of 49,152 token IDs. Three are shown in close-up."
+    },
+    {
+      "start": 4043,
+      "key": 4133,
+      "label": "Probability",
+      "note": "Keep the rows aligned while raw scores become probabilities over the full vocabulary."
+    },
+    {
+      "start": 4164,
+      "key": 4273,
+      "label": "Add and repeat",
+      "note": "Append the selected token to the prompt, then score the updated sequence."
+    },
+    {
+      "start": 4310,
+      "key": 4387,
+      "label": "Did I win",
+      "note": "The bat is back. Was the increase in probability enough to win?"
+    },
+    {
+      "start": 4414,
+      "key": 4439,
+      "label": "Nope",
+      "note": "The crown falls away. Allow the reaction to land before cutting to the podium."
+    },
+    {
+      "start": 4454,
+      "key": 4588,
+      "label": "Second place",
+      "note": "Flew took second place. Leave the taller podium a mystery until the spoken reveal."
+    },
+    {
+      "start": 4629,
+      "key": 4672,
+      "label": "The favorite",
+      "note": "The winner is was at 26.68%. The bat keeps second place at 9.91%."
+    }
+  ]
+}

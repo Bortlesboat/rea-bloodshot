@@ -1,0 +1,68 @@
+namespace film
+
+pub fn knob(mut p:Pen,x:f64,y:f64,s:f64,ink:u32,v:f64) {
+    p.zoom(x,y,s)
+    p.dot(0.0,27.0,137.0,0x100a2d)
+    p.dot(0.0,0.0,142.0,0x080d26)
+    p.arc(0.0,0.0,138.0,138.0,2.37,7.06,12.0,0x362466)
+    p.arc(0.0,0.0,138.0,138.0,2.37,2.37+v*4.69,12.0,ink)
+    for i in 0..20 {
+        let u=i.to_f64()/19.0
+        let a=2.37+u*4.69
+        p.edge(polar(a,157.0),polar(a,if i%5==0 {184.0} else {174.0}),6.0,if v>=u {ink} else {0x716194})
+    }
+    p.ball(0.0,2.0,112.0,112.0,0xe1edff,0x3d3178)
+    p.ball(2.0,9.0,106.0,106.0,0x7164bf,0x1b1749)
+    p.dot(0.0,-2.0,84.0,0x29265d)
+    p.ring(0.0,-2.0,75.0,3.0,0x3f459a)
+    p.turn(0.0,0.0,1.0,2.37+4.69*v)
+    p.line(20.0,0.0,90.0,0.0,18.0,ink)
+    p.line(58.0,0.0,90.0,0.0,8.0,WHITE)
+    p.back()
+    let pos=polar(2.37+v*4.69,138.0)
+    signal(mut p,pos.x,pos.y,10.0,ink)
+    p.back()
+}
+pub fn tune(mut p:Pen,m:Machine,t:f64) {
+    let open=out(t,62.35,62.78)
+    let slide=dolly(t,63.92,64.48)
+    if open<1.0 {training(mut p,m,t)}
+    else {data_room(mut p,t,0.24)}
+    p.turn(540.0,814.0+349.0*(1.0-open),0.84+0.236*open+0.99*slide,0.018*sin(t*4.7)-0.07+0.47*slide)
+    p.fade(intensity(open,0.32,0.86))
+    p.hexbox(-506.0,-446.0,1012.0,957.0,46.0,0x981848,0x280f44)
+    p.hexbox(-507.0,-471.0,1014.0,937.0,56.0,0xff9877,0xc43271)
+    p.hexbox(-484.0,-446.0,968.0,889.0,48.0,0x623960,0x251849)
+    p.hexbox(-470.0,-435.0,940.0,856.0,46.0,0x32275f,0x382255)
+    for j in 0..4 {
+        let x=if j%2==0 {-421.0} else {421.0}
+        let y=if j<2 {-387.0} else {379.0}
+        p.dot(x,y,18.0,0x090f31)
+        p.ball(x,y,15.0,15.0,0xffccbb,0xb46bb5)
+        p.line(x-8.0,y+5.0,x+8.0,y-5.0,5.0,0x561358)
+    }
+    let dial=pop(t,62.59,0.42)-0.32*pop(t,63.28,0.34)
+    let turn=pop(t,62.92,0.43)
+    p.rr(-338.0,-376.0,676.0,148.0,30.0,0x120f2f)
+    for j in 0..38 {
+        let z=j.to_f64()
+        let x0=z*16.7-312.0
+        let h=4.0+(0.5+0.5*sin(z*0.53+t*6.1))*82.0*(1.0-0.57*turn)+11.0*hash(z)
+        p.rr(x0,-305.0-h*0.5,9.0,h,4.5,if j%2==0 {MINT} else {0x5b8ee7})
+    }
+    knob(mut p,-278.0,-7.0,0.76,CORAL,0.68-0.39*dial)
+    knob(mut p,0.0,-7.0,0.76,MINT,0.19+0.63*turn)
+    knob(mut p,278.0,-7.0,0.76,GOLD,0.31+0.41*pop(t,63.25,0.5))
+    for j in 0..6 {
+        let z=j.to_f64()
+        let q=pop(t,62.98+z*0.086,0.23)
+        let x= -289.0+z*115.0
+        let y=256.0+(q-0.5)*(if j%2==0 {62.0} else {-62.0})
+        p.rr(x-9.0,161.0,18.0,189.0,9.0,0x0a1232)
+        p.rr(x-33.0,y-26.0,66.0,59.0,14.0,0x120e31)
+        p.rbox(x-33.0,y-30.0,66.0,51.0,11.0,0x8b80d6,0x41418d)
+        p.rr(x-21.0,y-9.0,42.0,9.0,4.5,if j%2==0 {CORAL} else {ICE})
+    }
+    p.back()
+    p.flash(t,64.25,0.29,0xfe9f8c,0.47)
+}

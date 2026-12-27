@@ -1,0 +1,277 @@
+namespace film
+
+// Tokens keep the same enamel, bevel and type from the cutter to the final score.
+pub fn tile(mut p:Pen,m:Machine,s:str,x:f64,y:f64,w:f64,h:f64,tint:u32) {
+    let r=0.23*h
+    let left=x-w*0.5
+    let top=y-h*0.5
+    let lo=if tint==GOLD {0xc6532bu32} else if tint==MINT {0x127c9cu32} else if tint==CORAL {0x9b1e6bu32}
+        else if tint==VIOLET {0x4821a3u32} else {0x4069b3u32}
+    let hi=if tint==GOLD {0xfff88du32} else if tint==MINT {0x91fff0u32} else if tint==CORAL {0xff9a91u32}
+        else if tint==VIOLET {0xc590ffu32} else {WHITE}
+    p.rr(left,top+h*0.142,w,h,r,0x0c1139)
+    p.rr(left,top+h*0.098,w,h,r,lo)
+    p.rbox(left,top,w,h,r,hi,tint)
+    p.rr(left+w*0.13,top+h*0.035,w*0.74,h*0.025,h*0.012,hi)
+    if s!="" {p.typefit(m.bold,s,x,y-0.035*h,0.70*h,w-0.36*h,if tint==VIOLET {WHITE} else {INK})}
+}
+pub fn flywheel(mut p:Pen,x:f64,y:f64,r:f64,a:f64,hi:u32,lo:u32) {
+    p.turn(x,y,r/150.0,a)
+    for i in 0..16 {
+        let t=TAU*i.to_f64()/16.0
+        p.turn(0.0,0.0,1.0,t)
+        p.hexbox(-16.0,-151.0,32.0,51.0,6.0,hi,lo)
+        p.back()
+    }
+    p.dot(0.0,0.0,126.0,lo)
+    p.ring(0.0,0.0,119.0,9.0,hi)
+    p.dot(0.0,0.0,92.0,0x0e1141)
+    for i in 0..6 {
+        let t=TAU*i.to_f64()/6.0
+        p.edge(pt(0.0,0.0),polar(t,105.0),28.0,lo)
+    }
+    p.dot(0.0,0.0,48.0,hi);p.dot(0.0,0.0,39.0,lo)
+    p.dot(0.0,0.0,14.0,0x0e1141)
+    p.back()
+}
+pub fn conveyor(mut p:Pen,t:f64,y:f64) {
+    p.xy(0.0,y)
+    p.grad(0.0,-194.0,1080.0,413.0,0x111332,0x19133b)
+    for j in 0..15 {
+        let x= -166.0+(j.to_f64()+fract(t*1.65))*93.0
+        p.rbox(x,-174.0,86.0,375.0,12.0,0x544687,0x312f6b)
+        p.rr(x+9.0,-142.0,68.0,301.0,10.0,0x302f68)
+        p.rr(x+10.0,-131.0,66.0,210.0,10.0,0x3c3b7d)
+        for k in 0..2 {
+            let y0=if k==0 {-194.0} else {165.0}
+            p.rbox(x,y0,87.0,37.0,9.0,0x777db9,0x303560)
+            p.dot(x+21.0,y0+21.0,9.0,0x1a1747)
+        }
+    }
+    p.grad(0.0,-231.0,1080.0,44.0,0xaaaefc,0x514da1)
+    p.grad(0.0,207.0,1080.0,44.0,0x978af3,0x353880)
+    p.box(0.0,-212.0,1080.0,6.0,ICE)
+    p.box(0.0,221.0,1080.0,6.0,CORAL)
+    for k in 0..7 {p.marker(67.0+k.to_f64()*161.0,226.0,0.72,0x524dab)}
+    p.back()
+}
+priv fn blade(mut p:Pen,x:f64,y:f64,t:f64,at:f64) {
+    let down=out(t,at-0.33,at)-travel(t,at+0.31,at+0.68)
+    let h= -164.0-1007.0*(1.0-down)
+    p.xy(x,y+h)
+    p.rr(-38.0,-678.0,76.0,578.0,22.0,0x090d30)
+    p.grad(-21.0,-663.0,42.0,564.0,0x4b4288,0xc1ecef)
+    p.box(-11.0,-479.0,9.0,379.0,0xac92f6)
+    p.hexbox(-69.0,-228.0,138.0,156.0,26.0,0x7185dc,0x37245a)
+    p.hexbox(-56.0,-217.0,112.0,133.0,20.0,0x071630,0x232663)
+    for k in 0..3 {p.bar(-33.0,-183.0+k.to_f64()*25.0,32.0,-183.0+k.to_f64()*25.0,10.0,if down>0.95 {MINT} else {CORAL})}
+    p.poly([pt(-43.0,-78.0),pt(43.0,-78.0),pt(16.0,0.0),pt(-16.0,0.0)],0xffab4f)
+    p.poly([pt(-43.0,-78.0),pt(-9.0,-78.0),pt(4.0,0.0),pt(-16.0,0.0)],0xf75c5d)
+    p.back()
+    if t>=at && t<at+0.36 {
+        let end=mix(-117.0,141.0,out(t,at,at+0.24))
+        let k=1.0-intensity(t,at+0.23,at+0.36)
+        p.ray(pt(x,y+h-12.0),pt(x,y+end),4.0,56.0,CORAL,0.3*k,k)
+        p.line(x,y+h,x,y+end,12.0*k,0xff4d97)
+        p.bar(x,y+h,x,y+end,7.0*k,WHITE)
+        p.nimbus(x,y+end,211.0,CORAL,k)
+        p.spark(x,y+end,37.0*k,WHITE)
+        p.burst(x,y+end,ramp(t,at,at+0.34),158.0,11,GOLD,WHITE)
+    }
+}
+pub fn saw(mut p:Pen,m:Machine,t:f64) {
+    let open=out(t,20.78,21.11)
+    let drop=travel(t,21.99,22.49)
+    let grow=pop(t,23.71,0.38)
+    p.lights(t,0x05031b,0x302265,0x0f112b)
+    let k=t-20.78
+    let drift=drop*242.0
+    for j in 0..2 {
+        let s=j.to_f64()
+        let x= -58.0+1179.0*s
+        flywheel(mut p,x,506.0-drift,245.0,k*0.6-0.03,0x51398d,0x2b1d61)
+        flywheel(mut p,x+27.0,872.0-drift,143.0,-k+0.15,0x674794,0x342466)
+        flywheel(mut p,x+19.0,1554.0-drift,268.0,-k,0x4c4090,0x32266b)
+    }
+    p.glow(540.0,830.0,844.0,814.0,0x632dc2,0.5)
+    if drop<1.0 {
+        p.zoom(540.0,746.0-drop*620.0,1.0+0.23*(1.0-open))
+        p.fade(1.0-intensity(drop,0.01,0.47))
+        p.say(m.bold,"How does an",0.0,-426.0,108.0,WHITE)
+        marquee(mut p,m,"LLM",0.0,-234.0,306.0,783.0,0xfffb85,GOLD,0xc22972)
+        p.say(m.bold,"work?",0.0,-23.0,135.0,ICE)
+        crt(mut p,m,t,28.0,338.0,0.63,0.43*sin(k*5.04),1.0,1.0)
+        p.back()
+    }
+    if drop>0.0 {
+        let off=853.0*(1.0-drop)
+        p.xy(0.0,off)
+        let dissolve=travel(t,24.45,25.05)
+        let y0=861.0+221.0*dissolve
+        conveyor(mut p,2.19*t,y0+653.0*dissolve)
+        let a=out(t,22.24,22.68)
+        let b=out(t,22.76,23.17)
+        let c=out(t,23.0,23.44)
+        let d=pop(t,23.24,0.42)
+        p.xy(-971.0*(1.0-a),861.0-109.0*d-72.0*dissolve)
+        let h=195.0
+        if d<0.03 {
+            p.rr(-338.0+540.0,-h*0.5+21.0,676.0,h,36.0,0x5360a4)
+            p.rbox(-338.0+540.0,-h*0.5,676.0,h,36.0,WHITE,0xb6ddff)
+        }
+        let x=249.0-121.0*d-621.0*dissolve
+        let v=811.0+116.0*d+610.0*dissolve
+        if d>=0.03 {
+            p.turn(x+45.0,-24.0*d,0.97,-0.096*d)
+            tile(mut p,m,"a",0.0,0.0,178.0,h,ICE)
+            p.back()
+            p.turn(v-2.0,6.0*d,1.0,0.08*d)
+            tile(mut p,m,".",0.0,0.0,128.0,h,CORAL)
+            p.back()
+            p.turn(563.0-23.0*d,-31.0*d,1.0+0.36*dissolve,0.052*sin(t*6.7)*d)
+            tile(mut p,m,"bat",0.0,0.0,330.0,h,GOLD)
+            p.back()
+        }else{
+            p.say(m.bold,"a",294.0,0.0,145.0,INK)
+            p.say(m.bold,"bat",562.0,0.0,145.0,INK)
+            p.say(m.bold,".",811.0,0.0,148.0,INK)
+            for j in 0..2 {
+                let x0=if j==0 {385.0} else {745.0}
+                let split=if j==0 {b} else {c}
+                p.bar(x0,-95.0,x0,-94.0+split*194.0,7.0,0x833688)
+            }
+        }
+        p.back()
+        if t>22.34 && t<23.73 {
+            blade(mut p,385.0,861.0,t,22.73)
+            blade(mut p,745.0,861.0,t,23.00)
+        }
+        if grow>0.01 {
+            p.turn(532.0,400.0-683.0*dissolve,grow,-0.039)
+            marquee(mut p,m,"TOKENS",0.0,0.0,178.0,780.0,WHITE,MINT,0x4052ad)
+            p.back()
+            p.burst(536.0,786.0,ramp(t,23.70,24.41),571.0,25,GOLD,ICE)
+        }
+        p.back()
+    }
+    p.flash(t,20.78,0.32,0x33215d,0.82)
+}
+pub fn character(mut p:Pen,m:Machine,t:f64,label:str,tint:u32,eye:f64,smile:bool) {
+    let bounce=sin(t*7.17)
+    for k in 0..2 {
+        let z=k.to_f64()*2.0-1.0
+        let q=pt(66.0*z,150.0+10.0*z*bounce)
+        p.edge(q,pt(q.x,86.0),14.0,0x27184b)
+        p.oval(q.x+6.0*z,q.y,28.0,15.0,0x27184b)
+        let w=pt(181.0*z,6.0)
+        let d=pt(240.0*z,39.0-77.0*eye+z*17.0*bounce)
+        p.curve(w,w.plus(pt(z*34.0,-23.0)),d.plus(pt(-13.0*z,42.0)),d,14.0,INK)
+        p.dot(d.x,d.y,25.0,0x251442);p.dot(d.x,d.y-4.0,20.0,WHITE)
+    }
+    tile(mut p,m,"",0.0,0.0,395.0,229.0,tint)
+    p.typefit(m.bold,label,0.0,-37.0,112.0,310.0,INK)
+    for j in 0..2 {
+        let z=j.to_f64()*2.0-1.0
+        let blink=1.0-0.86*bump(fract(t*0.79),0.45,0.097)
+        p.oval(z*62.0+14.0*eye,52.0,17.0,22.0*blink,INK)
+        p.dot(z*62.0+14.0*eye+4.0,52.0-9.0*blink,5.0*blink,WHITE)
+        p.oval(z*100.0+14.0*eye,66.0,15.0,7.0,0xf05a78)
+    }
+    if smile {p.arc(14.0*eye,55.0,19.0,18.0,0.23,PI-0.23,8.0,INK)}
+    else {p.oval(14.0*eye,66.0,12.0,15.0,INK)}
+}
+pub fn token_toys(mut p:Pen,m:Machine,t:f64) {
+    let enter=pop(t,24.97,0.35)
+    let join=out(t,26.35,26.90)
+    let split=pop(t,27.04,0.44)
+    let leave=sweep_out(t,28.14,28.50)
+    let drop=pop(t,28.24,0.52)
+    let portal=dolly(t,29.86,30.36)
+    p.field(0xffa429,0xffed76,0xff9420)
+    p.glow(541.0,705.0,698.0,785.0,0xfffac1,0.93)
+    for j in 0..18 {
+        let u=j.to_f64()
+        let a=u*TAU/18.0+t*0.19
+        p.ray(pt(540.0,799.0).plus(polar(a,161.0)),pt(540.0,799.0).plus(polar(a,1460.0)),1.0,276.0,WHITE,0.0,0.29)
+    }
+    p.oval(540.0,1771.0,1124.0,498.0,0xffbb2e)
+    p.oval(540.0,1988.0,1171.0,559.0,0xf5982f)
+    let k=1147.0
+    if leave<1.0 {
+        let x=540.0-185.0*join-57.0*split-731.0*leave
+        let y=852.0-44.0*bump(t,25.19,1.08)-46.0*bump(t,26.28,0.53)-68.0*bump(t,27.01,0.59)+7.0*sin(t*6.5)
+        let h=1.33+0.05*sin(4.09*t)-0.38*join-0.07*split
+        let sizeX=mix(1.13,h,enter)
+        let a=0.097*sin(t*4.35)-0.12*split
+        p.oval(x,k,154.0*sizeX,29.0*sizeX,0xfb9929)
+        p.turn(x,y,sizeX,a)
+        character(mut p,m,t,"bat",GOLD,0.14+join*0.57,join<0.51 || split>0.55)
+        p.back()
+        if join>0.0 {
+            let x0=1537.0-790.0*join+52.0*split+723.0*leave
+            let y0=855.0+118.0*(join-1.0)-99.0*bump(t,27.19,0.52)
+            p.oval(x0,k,154.0*h,29.0*h,0xfa9930)
+            p.turn(x0,y0,h,-0.91*(1.0-join)+0.139*split+0.034*sin(t*6.1))
+            character(mut p,m,t+0.5,"ting",MINT,-0.7,split>0.35)
+            p.back()
+        }
+        let q=pop(t,25.1,0.37)
+        p.zoom(540.0,436.0-667.0*leave,q)
+        if t<26.52 {marquee(mut p,m,"1 token",0.0,0.0,143.0,682.0,0x3e2484,0x13164e,0xff8219)}
+        else {
+            let offset=split*64.0
+            let c=m.bold.width("bat",146.0)
+            let v=m.bold.width("ting",146.0)
+            p.say(m.bold,"bat",-v*0.5-offset,0.0,146.0,0x24205d)
+            p.say(m.bold,"ting",c*0.5+offset,0.0,146.0,if t>27.13 {0x066f83u32} else {0x24205du32})
+            if t>27.0 {
+                p.turn((c-v)*0.5,0.0,split,0.0)
+                p.say(m.bold,"+",0.0,0.0,119.0,0xb33062)
+                p.back()
+            }
+        }
+        p.back()
+        p.burst(542.0,905.0,ramp(t,27.09,27.64),362.0,14,WHITE,0xef6a46)
+    }
+    if drop>0.0 {
+        let hop=bump(t,29.12,0.58)
+        let zk=1.42+portal*5.2
+        let y=851.0+344.0*(1.0-drop)-103.0*hop-28.0*portal
+        p.oval(540.0,k,218.0-64.0*hop,38.0-9.0*hop,0xf88b2d)
+        p.turn(540.0,y,zk*drop,0.1*sin(6.11*t))
+        character(mut p,m,t+0.39,"",CORAL,-0.3+0.74*sin(t*4.9),true)
+        p.dot(0.0,-40.0,43.0,INK)
+        p.dot(-12.0,-53.0,10.0,0x5a4d9d)
+        p.back()
+        p.turn(540.0,405.0-746.0*portal,pop(t,28.67,0.28),-0.045)
+        marquee(mut p,m,"1 token",0.0,0.0,153.0,704.0,0x4d257c,0x201756,0xff8523)
+        p.back()
+        p.burst(540.0,888.0,ramp(t,28.47,29.09),485.0,17,WHITE,CORAL)
+    }
+    if portal>0.0 {p.dot(540.0,784.0,65.0+1224.0*portal*portal,INK)}
+    tunnel(mut p,t)
+}
+// The period expands into the same glowing cursor as the power-on dot.
+// Rotating parallax here also keeps the center alive between the two cuts.
+pub fn tunnel(mut p:Pen,t:f64) {
+    if t<30.044 || t>30.65 {return}
+    let u=out(t,30.044,30.32)
+    let v=travel(t,30.28,30.65)
+    let size=1.0-v
+    let center=pt(540.0,776.0-367.0*v)
+    p.xy(0.0,0.0);p.fade(size)
+    for i in 0..4 {
+        let z=i.to_f64()
+        let r=u*(112.0+z*119.0)+198.0*v
+        let a=t*4.0+z*1.36
+        let ink=if i%2==0 {MINT} else {CORAL}
+        for j in 0..3 {
+            let b=a+j.to_f64()*TAU/3.0
+            p.arc(center.x,center.y,r,r,b,b+1.32,3.0+2.0*z,ink)
+            let q=center.plus(polar(b,r))
+            p.spark(q.x,q.y,(12.0+6.0*z)*u,ink)
+        }
+    }
+    signal(mut p,center.x,center.y,41.0*u,CORAL)
+    p.back()
+}

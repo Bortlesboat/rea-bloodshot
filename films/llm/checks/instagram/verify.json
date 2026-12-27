@@ -1,0 +1,31 @@
+{
+  "channel": "instagram",
+  "ending": "Follow for more science you can see.",
+  "sha256": "7a2d3863d80924459d7e5ef8d846bd771429958af88a31d7435c8a22c8a187b9",
+  "bytes": 144341032,
+  "size": [
+    1080,
+    1920
+  ],
+  "fps": 60,
+  "seconds": 81.6,
+  "frames": 4896,
+  "words": 208,
+  "wpm": 152.94,
+  "cues": 100,
+  "srt_sha256": "826c9812debf61fdcb8995e29eacfcc16f1aae5c7c55a8908be117c85a6cc735",
+  "samples_per_channel": 3916800,
+  "h264_bps": 13828532,
+  "aac_bps": 309696,
+  "h264_extradata_sha256": "e9f0a5c02dcdc5c6ce30c2ac120729dcdf79cb4275defbd78a91f0a94ff9b8cd",
+  "ordered_video_hashes_sha256": "f5ff430aad1a055b64c5bca75a58e555a87ca3b1b65269fa25c9915ff8a7f593",
+  "ordered_audio_hashes_sha256": "96be203e47d63495aecbee1ff03b61b0820136e759ec6fbb8442b8bd7c4c7682",
+  "fast_start": true,
+  "body_sha256": "4f8f4dd1bb99d5e56846e54c3feb3de0d5a25adc2861c9759d22ef90d5f52259",
+  "tail_sha256": "90b772a849863da59b116c544ee7f7971f1d42681207d321c6ac3b53a8dc4ed3",
+  "unchanged_body_packets": 4693,
+  "unchanged_tail_packets": 203,
+  "unaltered_pcm_samples": 3754400,
+  "pcm_sha256": "0ef5a35323bc9f0f904e56ca6dc1c2528952f2496c85b109b836854f4c822e39",
+  "mix_unchanged_at_join": true
+}

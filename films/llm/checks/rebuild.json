@@ -1,0 +1,28 @@
+{
+  "youtube": {
+    "reviewed_mp4_sha256": "2eb959f4f98e7e83f3c68878b508086b4b2c9edfcb7ad48ddc4798a02fe63c92",
+    "byte_identical_rebuild": true,
+    "native_hd_frames": 4896,
+    "fps": 60,
+    "ending": "Subscribe for more science you can see.",
+    "matched_clean_picture_packets": 4693
+  },
+  "instagram": {
+    "reviewed_mp4_sha256": "7a2d3863d80924459d7e5ef8d846bd771429958af88a31d7435c8a22c8a187b9",
+    "byte_identical_rebuild": true,
+    "native_hd_frames": 4896,
+    "fps": 60,
+    "ending": "Follow for more science you can see.",
+    "matched_clean_picture_packets": 4693
+  },
+  "clean-hd": {
+    "sha256": "4f8f4dd1bb99d5e56846e54c3feb3de0d5a25adc2861c9759d22ef90d5f52259",
+    "frames": 4693,
+    "fps": 60
+  },
+  "clean-4k": {
+    "sha256": "69f1a7a33e94db15f7542b04ac1e67751982a6f76ac8748342efd3a27e25c384",
+    "frames": 4693,
+    "fps": 60
+  }
+}

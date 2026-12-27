@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "source_sha256": "d54443fab7ef8f9380aaad7f67f7e162fd161f28ee1dfc31d4d892e4042ab0ad",
+  "shots": [
+    {
+      "start": 0,
+      "key": 66,
+      "label": "An impossible prop",
+      "note": "A held object, a face and a headline are readable together before the first move."
+    },
+    {
+      "start": 138,
+      "key": 212,
+      "label": "Rewind",
+      "note": "A hand-operated control turns a large change in time into an immediate action."
+    },
+    {
+      "start": 286,
+      "key": 423,
+      "label": "Particle as a character",
+      "note": "A warm full-frame wash gives way to small-scale comic acting."
+    },
+    {
+      "start": 561,
+      "key": 653,
+      "label": "Travel",
+      "note": "Two bodies at opposite heights give a tiny moving point a legible destination."
+    },
+    {
+      "start": 747,
+      "key": 922,
+      "label": "From light to work",
+      "note": "Follow a single cable across a bright field from panel to appliance."
+    },
+    {
+      "start": 1100,
+      "key": 1189,
+      "label": "Visual gag",
+      "note": "A literal container sets up the more technical meaning of storage."
+    },
+    {
+      "start": 1280,
+      "key": 1353,
+      "label": "Mirror field",
+      "note": "Repeating facets carry bright moving lines toward a shared point."
+    },
+    {
+      "start": 1427,
+      "key": 1564,
+      "label": "Concentrated heat",
+      "note": "Pull back to reveal the full mechanism. Small labels stay near hot and cold components."
+    },
+    {
+      "start": 1689,
+      "key": 1832,
+      "label": "Current",
+      "note": "A cool palette reset separates the next process. Color travels along wires."
+    },
+    {
+      "start": 1976,
+      "key": 2051,
+      "label": "Alternatives",
+      "note": "Isolate small variants in a common layout and let a gesture compare them."
+    },
+    {
+      "start": 2127,
+      "key": 2241,
+      "label": "Return to the question",
+      "note": "The host pauses and changes expression before introducing the hardest case."
+    },
+    {
+      "start": 2356,
+      "key": 2455,
+      "label": "Separation",
+      "note": "Motion through a liquid connects electricity with gas collection."
+    },
+    {
+      "start": 2554,
+      "key": 2619,
+      "label": "Industrial consequence",
+      "note": "A wide diagram resets the scale before the next close-up."
+    },
+    {
+      "start": 2685,
+      "key": 2820,
+      "label": "One vessel",
+      "note": "A centered cylinder remains legible as temperature and storage conditions change."
+    },
+    {
+      "start": 2920,
+      "key": 3080,
+      "label": "Transformation",
+      "note": "Background temperature and the vessel label change while its position stays fixed."
+    },
+    {
+      "start": 3210,
+      "key": 3300,
+      "label": "Release",
+      "note": "A hand opens the vessel and the smaller parts visibly escape."
+    },
+    {
+      "start": 3341,
+      "key": 3503,
+      "label": "Payoff",
+      "note": "The opening prop returns with a different meaning and the framing widens to include the host."
+    },
+    {
+      "start": 3664,
+      "key": 3817,
+      "label": "Credits",
+      "note": "Separate the support cards from the illustrated story when timing its payoff."
+    }
+  ]
+}

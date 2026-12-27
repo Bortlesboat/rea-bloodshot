@@ -1,0 +1,149 @@
+namespace film
+
+// A close-up of one head. Links behind the words run from past keys to the
+// final query. Their width maps the measured attention mass with a square root.
+pub fn lens(mut p:Pen,t:f64,x:f64,y:f64,size:f64,dx:f64,dy:f64) {
+    p.zoom(x,y,size)
+    p.glow(0.0,0.0,415.0,417.0,0x4b39e4,0.75)
+    p.dot(0.0,19.0,254.0,0x07082c)
+    p.ball(0.0,0.0,253.0,253.0,0xa1c4ff,0x412e83)
+    p.dot(0.0,0.0,247.0,0x25205b)
+    p.ring(0.0,0.0,230.0,23.0,0x403c7b)
+    for i in 0..8 {
+        let a=i.to_f64()*PI*0.25+0.23*t
+        let c=if i%2==0 {0x7e74bfu32} else {0x625990u32}
+        p.arc(0.0,0.0,228.0,228.0,a,a+0.55,20.0,c)
+        p.arc(0.0,0.0,246.0,246.0,a,a+0.51,3.1,if i%2==0 {CORAL} else {ICE})
+        let b=polar(a+0.671,231.0)
+        p.dot(b.x,b.y,10.0,0x15143f)
+        p.dot(b.x,b.y,6.3,if i%2==0 {GOLD} else {MINT})
+    }
+    p.ticks(0.0,0.0,197.0,80,15.0,0xd6bdf5,-t*0.67)
+    p.dot(0.0,0.0,193.0,DEEP)
+    p.soft(0.0,0.0,190.0,190.0,hue(0x170835),hue(0x494295),97)
+    for i in 0..16 {
+        let a=i.to_f64()*PI/8.0-t*1.5
+        p.ray(polar(a,187.0),polar(a+0.36,124.0),23.0,7.0,0x9595ea,0.81,0.0)
+    }
+    p.xy(dx*45.0,dy*44.0)
+    p.glow(0.0,0.0,194.0,189.0,0xff466f,0.86)
+    p.ring(0.0,0.0,114.0,17.0,0xe02961)
+    p.soft(0.0,0.0,104.0,104.0,hue(0xffb854),hue(0xfd2966),64)
+    p.ticks(0.0,0.0,89.0,64,14.0,0xffbb6a,t*1.24)
+    p.dot(0.0,0.0,65.0,0x190c38)
+    signal(mut p,0.0,0.0,18.0,CORAL)
+    p.oval(-38.0,-44.0,22.0,23.0,WHITE)
+    p.dot(-11.0,-65.0,8.0,WHITE)
+    p.back()
+    p.arc(0.0,0.0,176.0,174.0,3.63,4.43,10.0,0xb3cbff)
+    p.arc(0.0,0.0,177.0,175.0,0.69,1.04,6.0,0x64deff)
+    p.back()
+}
+pub fn spotlight(mut p:Pen,m:Machine,t:f64) {
+    data_room(mut p,t,0.16)
+    let r=pop(t,44.47,0.53)
+    let fire=pop(t,45.96,0.47)
+    let d=travel(t,46.96,47.42)
+    let a=0.67*sin(t*5.72)*(1.0-fire)+0.18
+    let y=777.0-83.0*fire
+    let size=1.12*r+0.035*cos(4.14*t)+4.36*d
+    let start=pt(540.0+44.0*a,y)
+    p.at(540.0,y,1.0,0.53,0.36*sin(2.73*t))
+    p.ring(0.0,0.0,507.0,2.3,0x6767c6)
+    p.ticks(0.0,0.0,518.0,90,20.0,0x9588dd,t*0.49)
+    p.back()
+    for j in 0..7 {
+        let k=j.to_f64()
+        let a0=TAU*k/7.0+t*0.52
+        let b=pt(540.0,y).plus(polar(a0,392.0))
+        p.edge(b,start,3.0,0x8b61d2)
+        p.dot(b.x,b.y,13.0,ICE)
+        let f=b.toward(start,fract(1.4*t+k*0.29))
+        signal(mut p,f.x,f.y,5.4,ICE)
+    }
+    if fire>0.0 {
+        p.ray(start,pt(539.0,1226.0),6.0,421.0,0xff5eaf,0.96,0.18*fire)
+        for j in 0..6 {
+            let b=pt(365.0+69.0*j.to_f64(),1197.0)
+            p.ray(b,start,3.0,11.0,CORAL,0.44,0.83)
+            let c=b.toward(start,fract(t*1.73+0.26*j.to_f64()))
+            signal(mut p,c.x,c.y,6.6,CORAL)
+        }
+        p.turn(540.0,1213.0+624.0*d,fire,0.08*sin(t*4.14))
+        tile(mut p,m,"cave",0.0,0.0,377.0,148.0,MINT)
+        p.back()
+    }
+    lens(mut p,t,540.0,y,size,a,fire)
+    p.turn(540.0,298.0-561.0*d,pop(t,45.01,0.37),-0.021)
+    marquee(mut p,m,"Attention",0.0,0.0,174.0,844.0,WHITE,0xff8e9f,0x9d0f69)
+    p.back()
+    p.flash(t,46.13,0.22,0xff76bd,0.27)
+}
+priv fn port(i:u64)->Point {
+    match i {
+        0=>pt(160.0,442.0),1=>pt(390.0,442.0),2=>pt(651.0,442.0),3=>pt(868.0,442.0),
+        4=>pt(201.0,656.0),5=>pt(427.0,656.0),6=>pt(638.0,656.0),7=>pt(831.0,656.0),
+        8=>pt(393.0,863.0),9=>pt(584.0,863.0),10=>pt(323.0,1195.0),_=>pt(632.0,1195.0)
+    }
+}
+priv fn span_of(i:u64)->f64 {
+    match i {0=>106.0,1=>296.0,2=>194.0,3=>178.0,4=>212.0,5=>184.0,6=>190.0,7=>124.0,
+        8=>182.0,9=>116.0,10=>227.0,_=>301.0}
+}
+priv fn word_at(i:u64)->str {
+    match i {0=>"I",1=>"walked",2=>"into",3=>"the",4=>"cave",5=>"and",6=>"saw",7=>"a",
+        8=>"bat",9=>".",10=>"The",_=>"bat"}
+}
+priv fn feed(mut p:Pen,t:f64,i:u64,u:f64) {
+    let scale=std.f64.sqrt(weight(i))
+    let v=port(i)
+    let w=port(11)
+    let z=if i%4>1 {1.0} else {-1.0}
+    let a=v.plus(pt(5.0,21.0))
+    let b=a.plus(pt(z*(26.0+0.15*v.x),144.0+52.0*z))
+    let c=w.plus(pt(z*(144.0+v.x*0.25),-324.0+36.0*z))
+    let tint=if i==4 {MINT} else if i==0 {0xfb84c2u32} else if i==8 {GOLD} else {0x8674ffu32}
+    let hot=if i==4 && t>=49.37 {1.0} else {0.29+scale*0.72}
+    p.xy(0.0,0.0)
+    p.fade(u*hot)
+    p.curve(a,b,c,w,3.0+scale*20.0,tint)
+    p.back()
+    let f=fract(t*0.99+i.to_f64()*0.12)
+    let y=cubic(a,b,c,w,f)
+    let x=cubic(a,b,c,w,cap(f-0.184))
+    p.ray(x,y,0.4,3.0+scale*29.0,tint,0.0,u)
+    p.glow(y.x,y.y,61.0,53.0,tint,hot*u)
+    p.dot(y.x,y.y,u*(5.36+scale*19.0),tint)
+    p.dot(y.x,y.y,u*(3.3+scale*11.0),WHITE)
+}
+pub fn web(mut p:Pen,m:Machine,t:f64) {
+    data_room(mut p,t,0.13)
+    p.glow(523.0,677.0,576.0,805.0,0x4d38a9,0.43)
+    let start=out(t,47.34,47.64)
+    let read=travel(t,47.83,48.35)
+    let punch=bump(t,49.49,1.25)
+    let exit=dolly(t,50.93,51.55)
+    p.turn(540.0,229.0-476.0*exit,start,0.0)
+    p.say(m.bold,"Layer 8", -166.0,0.0,63.0,WHITE)
+    p.say(m.bold,"Head 1",176.0,0.0,63.0,0xff9acb)
+    lens(mut p,t,2.0,0.0,0.177,0.7*sin(t*6.0),1.0)
+    p.back()
+    p.camera(540.0+92.0*exit,811.0+384.0*exit,0.93+0.076*start+exit*0.19,0.0)
+    p.glow(628.0,1195.0,374.0,258.0,0xf58125,0.56+0.21*sin(t*5.34))
+    if read>0.0 {for i in 0..11 {feed(mut p,t,i,read*(1.0-exit))}}
+    for i in 0..12 {
+        let v=port(i)
+        let z=if i==4 {MINT} else if i==8 || i==11 {GOLD} else {WHITE}
+        let offset=if i==11 {0.0} else {0.023*i.to_f64()}
+        let scale=pop(t,47.30+offset,0.31)
+        let u=if i==4 {0.20*punch} else if i==11 {0.12*bump(t,48.73,0.4)+0.089*bump(t,50.41,0.63)} else {0.0}
+        let h=if i==11 {172.0} else {112.0}
+        p.turn(v.x,v.y-41.0*u,scale+u,0.052*u*sin(4.66*t))
+        if i!=11 {p.fade(1.0-intensity(exit,0.025,0.73))}
+        if i==4 {p.glow(0.0,0.0,201.0,147.0,MINT,punch*0.77)}
+        tile(mut p,m,word_at(i),0.0,0.0,span_of(i),h,z)
+        p.back()
+    }
+    p.back();p.back()
+    p.flash(t,47.34,0.27,0xfc4c96,0.41)
+}

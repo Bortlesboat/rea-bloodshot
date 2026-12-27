@@ -9,3 +9,7 @@
 *.wav
 *.pcm
 *.zst
+
+# Original production recordings and effects for this editable example.
+!/films/llm/audio/*.wav
+!/films/llm/endings/*.wav

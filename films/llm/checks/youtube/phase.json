@@ -1,0 +1,36 @@
+{
+  "channel_correlation": [
+    0.9999428433166686,
+    0.9999433495952327
+  ],
+  "lags_in_samples": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "rate_hz": 48000,
+  "windows": 22,
+  "mix_samples": 3916800,
+  "decoded_samples": 3916800,
+  "source_sha256": "2eb959f4f98e7e83f3c68878b508086b4b2c9edfcb7ad48ddc4798a02fe63c92",
+  "master_sha256": "9d00b056af3279d44e5bf495625d97eef44e6488fffa6787bec75a85e9c1e9dc"
+}

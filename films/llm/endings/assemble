@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Join a matching pair of Bloodshot outputs without re-encoding video.
+set -euo pipefail
+umask 077
+here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+rea="${REA:-$HOME/.agents/skills/rea/scripts/rea}"
+[[ -x "$rea" ]] || { echo 'Set REA to the absolute path of the rea launcher.' >&2; exit 2; }
+if [[ $# != 3 || ! "$2" =~ ^(1080p|4K)$ || ! -f "$3" ]]; then
+    echo "Usage: $0 INVITATION_DIRECTORY {1080p|4K} CLEAN_MOVIE" >&2
+    exit 2
+fi
+out="$(cd -- "$1" && pwd -P)"
+size="$2"
+body="$(cd -- "$(dirname -- "$3")" && pwd -P)/$(basename -- "$3")"
+test -s "$out/review/$size.mp4"
+mkdir -- "$out/$size"
+cd "$out/$size"
+ln -s -- "$body" body.mp4
+ln -s -- "../review/$size.mp4" tail.mp4
+uv run --no-project python "$here/verify.py" prepare "$size" "$out"
+# The package command resolves its inputs relative to its working directory.
+# rea direct runs in the requested source directory. Link only the source.
+for src in "$out"/source/*.blood; do ln -s -- "$src" .; done
+"$rea" direct "$PWD" --mux
+uv run --no-project python "$here/verify.py" verify "$size" "$out" > verify.json
+"$rea" audit "$PWD/release.mp4" --strict --loop --sound > audit.json
+printf 'Checked %s\n' "$PWD/release.mp4"

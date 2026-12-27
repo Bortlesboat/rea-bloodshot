@@ -1,0 +1,89 @@
+namespace film
+
+priv fn stage_of(t:f64)->u64 {
+    if t<52.25 {0} else if t<52.63 {1} else if t<52.97 {2}
+    else if t<53.31 {3} else if t<53.69 {4} else if t<54.05 {5}
+    else if t<54.42 {6} else {7}
+}
+priv fn compare_one(mut p:Pen,m:Machine,t:f64,start:f64,cave:bool,k:u64,later:bool) {
+    let z=if cave {1.0} else {-1.0}
+    let x=540.0+z*235.0
+    let h=if later {0.0} else {1.0-travel(t,41.91,42.74)}
+    let s=pop(t,start+0.09,0.39)
+    let u=if later {1.0} else {out(t,41.88,42.72)}
+    let green=if cave {MINT} else {GOLD}
+    let off=if later {0.0} else {22.0*(1.0-u)}
+    p.glow(x,671.0,326.0,517.0,green,0.19+0.03*sin(t*8.13))
+    p.typefit(m.bold,if cave {"cave"} else {"stadium"},x,330.0+off,83.0,384.0,green)
+    if h>0.0 {
+        p.xy(0.0,0.0);p.fade(1.0-intensity(t,41.96,42.27))
+        let a= -0.61+0.1*cos(t*4.49)
+        let w=t*4.34
+        if cave {bat(mut p,t,x-8.0,727.0+48.0*sin(w),0.5*h,0.034*sin(w),1.0,-0.8,0.28,1.0)}
+        else {
+            baseball(mut p,x-112.0,552.0+21.0*cos(w),0.69*h,t*4.0)
+            slugger(mut p,m,x,714.0+15.0*sin(w),0.544*h,a)
+        }
+        p.back()
+    }
+    let y=557.0+517.0*h+6.0*sin(t*4.0+z)
+    if u<0.001 {p.turn(x,y,s,0.052*z*cos(t*3.61));tile(mut p,m,"bat",0.0,0.0,250.0,128.0,GOLD);p.back()}
+    if u<0.001 {return}
+    p.zoom(x,909.0,u)
+    for j in 0..3 {
+        let i=j.to_f64()-1.0
+        let a=pt(i*64.0,-280.0)
+        let b=pt(i*84.0,-133.0)
+        p.edge(a,b,4.7,0x6071b2)
+        let spot=a.toward(b,fract(2.67*t-i*0.2))
+        signal(mut p,spot.x,spot.y,5.1,green)
+    }
+    matrix(mut p,k,cave,t,363.0,if later {1.0} else {ramp(t,42.17,42.87)})
+    let at=0.5+0.5*sin(t*4.12)
+    let v=if later {fract(t*2.77)} else {at}
+    p.glow(0.0,-172.0+346.0*v,206.0,50.0,0x9effff,0.32)
+    p.veil(-177.0,-172.0+346.0*v,353.0,2.6,ICE,0.48)
+    p.line(-175.0,-165.0,-202.0,-165.0,4.0,ICE)
+    p.bar(-202.0,-165.0,-202.0,270.0,4.0,ICE)
+    p.bar(-202.0,270.0,-161.0,270.0,4.0,ICE)
+    p.typefit(m.bold,first_component(k,cave),0.0,271.0,79.0,291.0,WHITE)
+    p.back()
+    p.turn(x,y,s,0.052*z*cos(t*3.61));tile(mut p,m,"bat",0.0,0.0,250.0,128.0,GOLD);p.back()
+}
+pub fn parallels(mut p:Pen,m:Machine,t:f64,later:bool) {
+    let k=stage_of(t)
+    let now=if later {51.49} else {40.62}
+    data_room(mut p,t,0.16)
+    p.glow(0.0,723.0,606.0,1221.0,0xd67333,0.19)
+    p.glow(1080.0,723.0,577.0,1210.0,0x038ecc,0.31)
+    let entry=out(t,now-0.25,now+0.22)
+    let focus=if later {bump(t,54.36,0.82)} else {bump(t,42.48,1.04)}
+    p.zoom(540.0,829.0,0.98+0.05*focus)
+    p.xy(-540.0,-829.0)
+    p.ray(pt(540.0,-50.0),pt(540.0,653.0),3.0,3.0,0x8791ff,0.0,0.61)
+    p.ray(pt(540.0,861.0),pt(540.0,1816.0),3.0,3.0,0x8791ff,0.62,0.0)
+    for i in 0..2 {
+        let z=i.to_f64()*2.0-1.0
+        let u=if later {entry} else {out(t,now-0.16+i.to_f64()*0.11,now+0.37+i.to_f64()*0.09)}
+        p.xy(z*485.0*(1.0-u),-42.0*(1.0-u))
+        compare_one(mut p,m,t,if later {now-1.0} else {41.15+0.32*i.to_f64()},i==1,k,later)
+        p.back()
+    }
+    if later {
+        let n=layer_name(k)
+        p.badge(m.bold,"Layer $n",540.0,199.0,61.0,WHITE,0x413385)
+    }
+    let reveal=if later {entry} else {pop(t,42.83,0.29)}
+    if reveal>0.0 {
+        p.zoom(540.0,1177.0,reveal)
+        p.dot(0.0,0.0,56.0,0x120c38)
+        let c=if k==0 {MINT} else {CORAL}
+        p.ring(0.0,0.0,50.0,4.0,c)
+        p.line(-19.0,-7.0,19.0,-7.0,8.0,c)
+        p.line(-19.0,7.0,19.0,7.0,8.0,c)
+        if k>0 {p.line(13.0,-24.0,-13.0,24.0,7.0,WHITE)}
+        p.back()
+    }
+    p.back();p.back()
+    p.flash(t,now,0.32,0x111c56,0.50)
+}

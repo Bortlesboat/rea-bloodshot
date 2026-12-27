@@ -1,0 +1,162 @@
+{
+  "version": 1,
+  "source_sha256": "09ec72a094831888152bd58de7fefdcb47721a249cbe6fcb5d6c2ede617b5b70",
+  "shots": [
+    {
+      "start": 0,
+      "key": 90,
+      "label": "Voice in darkness",
+      "note": "One red point, almost no background. Color gives a speaker an identity."
+    },
+    {
+      "start": 181,
+      "key": 370,
+      "label": "The screen has an audience",
+      "note": "Continuous widening reveals a silhouette, glasses and a desktop. Preserve the focal point during the reveal."
+    },
+    {
+      "start": 521,
+      "key": 640,
+      "label": "Reverse angle",
+      "note": "The viewer sees the listener through the monitor glow. The desk anchors a later return."
+    },
+    {
+      "start": 780,
+      "key": 900,
+      "label": "Signal fills the frame",
+      "note": "Soft scan lines and a rapid change of scale switch the point of view."
+    },
+    {
+      "start": 1090,
+      "key": 1260,
+      "label": "A test gets a name",
+      "note": "The screen edge stays in perspective. A hand introduces a compact label."
+    },
+    {
+      "start": 1460,
+      "key": 1620,
+      "label": "Into the demonstration",
+      "note": "The room opens onto saturated machinery. Its face doubles as a schematic."
+    },
+    {
+      "start": 1790,
+      "key": 1950,
+      "label": "Three terminals",
+      "note": "One upper judge, two interchangeable lower subjects. Luminous messages supply the motion."
+    },
+    {
+      "start": 2290,
+      "key": 2420,
+      "label": "Two identities",
+      "note": "Reveal both ends without moving the labels. Repeated trials spread into a grid."
+    },
+    {
+      "start": 2630,
+      "key": 2700,
+      "label": "From answers to outcomes",
+      "note": "A wall of binary choices makes the trial count visible."
+    },
+    {
+      "start": 2804,
+      "key": 2879,
+      "label": "Return to the judge",
+      "note": "Restore the initial layout after the grid. The viewer can identify what has switched."
+    },
+    {
+      "start": 2956,
+      "key": 3083,
+      "label": "Question from the desk",
+      "note": "The original two-shot interrupts the diagram before another example."
+    },
+    {
+      "start": 3221,
+      "key": 3275,
+      "label": "Public demonstrations",
+      "note": "Fast hard cuts compress chess and a quiz show into a short contrast."
+    },
+    {
+      "start": 3372,
+      "key": 3404,
+      "label": "Text appears",
+      "note": "Large dark writing area with a bright caret and high-contrast type."
+    },
+    {
+      "start": 3436,
+      "key": 3640,
+      "label": "Different outputs",
+      "note": "A vertical camera move links text, a picture and a daily game."
+    },
+    {
+      "start": 3775,
+      "key": 3970,
+      "label": "Many tests at once",
+      "note": "Pull back from one screen to a bank of screens. The recurring red signal gathers attention again."
+    },
+    {
+      "start": 4259,
+      "key": 4500,
+      "label": "Lab in daylight",
+      "note": "A different palette separates the test environment. Small movements in the display drive the reaction."
+    },
+    {
+      "start": 4745,
+      "key": 4870,
+      "label": "The signal acquires a body",
+      "note": "Return to black. A glowing line figure converts the familiar dot into an idea."
+    },
+    {
+      "start": 4962,
+      "key": 5073,
+      "label": "Reaction from the desk",
+      "note": "Restore the frontal angle and put a gesture on the objection."
+    },
+    {
+      "start": 5184,
+      "key": 5388,
+      "label": "Flight analogy",
+      "note": "Bright sky and a wipe connect two visually different ways of achieving one outcome."
+    },
+    {
+      "start": 5593,
+      "key": 5736,
+      "label": "Side-by-side systems",
+      "note": "Neural and electronic structures align along a vertical boundary. The seam holds during comparison."
+    },
+    {
+      "start": 5879,
+      "key": 5984,
+      "label": "Machine with a face",
+      "note": "Physical equipment gets a comic reaction before the final diagrams."
+    },
+    {
+      "start": 6091,
+      "key": 6370,
+      "label": "Another definition",
+      "note": "The red light becomes data in a radial diagram. Other colors fall away."
+    },
+    {
+      "start": 6510,
+      "key": 6630,
+      "label": "Recast the test",
+      "note": "The earlier three-terminal diagram returns in the red palette with different roles."
+    },
+    {
+      "start": 6722,
+      "key": 6923,
+      "label": "Back to the room",
+      "note": "Side view, head movement and a changing red mark restore the two participants."
+    },
+    {
+      "start": 7125,
+      "key": 7217,
+      "label": "Over the shoulder",
+      "note": "The observer becomes a silhouette against growing light. Hold before the reverse."
+    },
+    {
+      "start": 7310,
+      "key": 7510,
+      "label": "Reflected ending",
+      "note": "Cut to the front, close in on the glasses and leave the same point of light as the opening."
+    }
+  ]
+}

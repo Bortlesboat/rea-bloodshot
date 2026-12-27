@@ -1,0 +1,189 @@
+namespace film
+
+// All sources are unscored, isolated recordings. Times are absolute seconds.
+priv fn ns(t:f64)->u64 {(t*1000000000.0).round().to_u64()}
+priv fn voice(mut graph:bloodshot.MixGraph,src:audio.Buffer,at:f64,low:f64,high:f64,trim:f32) {
+    graph.add_voice(src,ns(at),ns(low),ns(high),trim)
+}
+priv fn narrate(mut graph:bloodshot.MixGraph) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let a=bloodshot.read_wav("../audio/hook.wav")?
+    let b=bloodshot.read_wav("../audio/pieces.wav")?
+    let c=bloodshot.read_wav("../audio/chip-clean.wav")?
+    let pickup=bloodshot.read_wav("../audio/chip.wav")?
+    let d=bloodshot.read_wav("../audio/ending.wav")?
+    voice(mut graph,a,0.0,0.0,3.16,0.0)
+    voice(mut graph,a,3.57,3.57,16.35,0.0)
+    voice(mut graph,b,16.32,0.0,8.76,-0.6)
+    // Remove a stray sibilant after "sixty" without moving "per token".
+    for frame in 912960..921120 {
+        let t=frame.to_f64()/48000.0
+        let k=(1.0-intensity(t,19.018,19.042)+intensity(t,19.14,19.18)).to_f32()
+        b.samples[frame*2]*=k
+        b.samples[frame*2+1]*=k
+    }
+    voice(mut graph,b,25.08,8.76,19.91,0.0)
+    voice(mut graph,c,36.02,0.0,4.59,-0.6)
+    voice(mut graph,c,40.61,4.59,15.45,0.0)
+    voice(mut graph,pickup,51.53,15.80,18.32,-0.4)
+    voice(mut graph,c,53.93,18.36,19.21,-0.2)
+    // Echo the intact first word for the second "layer", with a falling pitch.
+    c.sample_rate=45888u32
+    voice(mut graph,c,54.68,18.47/0.956,19.015/0.956,-1.6)
+    voice(mut graph,d,55.24,0.0,22.93,0.0)
+}
+
+// Trim, pitch, place and pan a one-shot. A peak target controls differences
+// between raw takes. The graph ducks the completed effects bus under speech.
+priv fn cue(mut g:bloodshot.MixGraph,src:audio.Buffer,at:f64,left:f64,right:f64,level:f32,pan:f64,rate:f64) {
+    let start=(left*48000.0).to_u64()
+    let end=std.num.min(src.frames(),(right*48000.0).to_u64())
+    if end<=start {return}
+    let clip=audio.Buffer{sample_rate:(rate*48000.0).to_u32(),samples:src.samples.view_of()[start*2..end*2].to_vec()}
+    let peak=0.001f32
+    for y in clip.samples {peak=std.num.max(peak,y.abs())}
+    let gain=bloodshot.db_to_linear(level)/peak
+    let gl=gain*(1.0-max(0.0,pan)).to_f32()
+    let gr=gain*(1.0+min(0.0,pan)).to_f32()
+    let len=clip.frames()
+    for j in 0..len {
+        let fade=cap(j.to_f64()/156.0)*cap((len-j).to_f64()/1584.0)
+        clip.samples[2*j]*=gl*fade.to_f32()
+        clip.samples[2*j+1]*=gr*fade.to_f32()
+    }
+    g.foley.mix_buffer(clip,ns(at),0.0)
+}
+
+priv fn foley(mut g:bloodshot.MixGraph) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let mech=bloodshot.read_wav("../audio/machine.wav")?
+    let bat=bloodshot.read_wav("../audio/stadium.wav")?
+    let spark=bloodshot.read_wav("../audio/electrons.wav")?
+    let small=bloodshot.read_wav("../audio/bites.wav")?
+    let movefx=bloodshot.read_wav("../audio/motion.wav")?
+    // Short transients have their contact frames aligned to their individual peaks.
+    cue(mut g,movefx,1.898,10.42,11.53,-16.3,-0.19,1.16)
+    cue(mut g,movefx,1.965,0.024,1.73,-7.8,0.03,0.87)
+    cue(mut g,movefx,2.145,3.03,4.53,-16.0,0.18,1.05)
+    cue(mut g,movefx,5.287,10.36,11.16,-20.0,0.0,0.82)
+    cue(mut g,movefx,7.624,10.44,11.25,-15.0,0.43,0.98)
+    cue(mut g,movefx,8.138,3.012,4.09,-18.0,-0.35,1.19)
+    cue(mut g,movefx,16.071,3.04,3.87,-17.5,-0.12,0.83)
+    cue(mut g,movefx,16.456,3.04,3.83,-19.1,0.16,1.14)
+    cue(mut g,movefx,20.42,10.408,11.17,-16.4,0.0,0.83)
+    cue(mut g,movefx,22.13,3.01,4.14,-18.0,-0.16,1.02)
+    cue(mut g,movefx,23.835,5.56,6.37,-16.5,0.08,1.22)
+    cue(mut g,movefx,27.95,10.48,11.21,-17.0,-0.13,0.94)
+    cue(mut g,movefx,30.026,10.38,11.27,-16.0,0.19,1.06)
+    cue(mut g,movefx,35.709,3.02,4.46,-14.4,0.14,0.71)
+    cue(mut g,movefx,38.723,10.35,11.28,-18.9,0.01,0.74)
+    cue(mut g,movefx,40.40,3.03,4.11,-17.4,-0.34,0.92)
+    cue(mut g,movefx,44.25,10.4,11.24,-17.5,0.0,0.71)
+    cue(mut g,movefx,46.01,5.60,6.82,-16.3,0.0,1.07)
+    cue(mut g,movefx,47.101,3.01,4.13,-20.0,0.08,1.03)
+    cue(mut g,movefx,51.201,10.392,11.25,-16.4,0.21,1.08)
+    cue(mut g,movefx,54.267,5.6,6.46,-20.9,0.13,1.28)
+    cue(mut g,small,57.758,0.1,0.76,-16.0,0.13,1.14)
+    cue(mut g,movefx,58.612,10.392,11.25,-17.0,0.21,1.19)
+    cue(mut g,small,59.17,0.086,0.736,-15.1,-0.05,0.84)
+    cue(mut g,movefx,60.031,3.03,4.14,-20.0,-0.21,0.86)
+    cue(mut g,small,61.108,0.093,0.72,-14.5,0.18,1.27)
+    cue(mut g,mech,62.125,1.98,3.61,-19.0,0.18,1.08)
+    cue(mut g,movefx,64.179,10.407,11.34,-19.0,-0.21,0.93)
+    cue(mut g,small,70.937,0.10,0.71,-18.0,0.26,1.23)
+    cue(mut g,movefx,71.597,3.04,3.435,-16.1,0.0,0.77)
+    cue(mut g,movefx,72.40,5.61,6.44,-17.6,0.03,1.17)
+    cue(mut g,movefx,73.925,7.932,9.45,-15.7,-0.32,0.87)
+    cue(mut g,mech,74.491,1.95,3.55,-21.3,0.13,0.75)
+    cue(mut g,movefx,76.97,12.735,14.185,-16.3,0.1,1.23)
+    cue(mut g,spark,0.01,0.0,0.61,-18.0,0.0,1.03)
+    cue(mut g,small,0.68,0.02,0.74,-14.5,-0.16,1.18)
+    cue(mut g,bat,1.575,0.0,1.4,-10.1,0.19,1.0)
+    cue(mut g,bat,1.994,1.95,3.76,-19.1,0.0,1.20)
+    cue(mut g,bat,3.11,4.52,5.53,-23.0,0.21,1.04)
+    cue(mut g,spark,3.0,4.95,6.77,-16.0,0.0,1.29)
+    cue(mut g,mech,5.24,5.0,6.64,-18.0,-0.16,1.12)
+    cue(mut g,bat,7.68,0.25,1.51,-19.0,0.22,0.90)
+    cue(mut g,mech,9.02,6.38,7.23,-19.0,-0.22,1.22)
+    cue(mut g,spark,10.07,0.0,0.66,-16.0,0.0,0.96)
+    cue(mut g,small,11.78,0.0,0.7,-17.0,0.04,0.94)
+    cue(mut g,mech,13.81,5.09,6.39,-20.0,0.13,1.11)
+    cue(mut g,mech,15.13,6.21,7.05,-12.0,0.0,1.01)
+    cue(mut g,bat,15.45,6.98,13.6,-20.0,0.0,0.96)
+    cue(mut g,bat,15.98,1.96,3.56,-16.0,-0.25,1.2)
+    cue(mut g,spark,17.28,8.48,10.5,-18.0,0.13,1.35)
+    cue(mut g,small,18.01,0.01,0.6,-12.0,0.0,0.76)
+    cue(mut g,bat,19.598,4.565,5.035,-23.6,0.2,0.98)
+    cue(mut g,mech,20.66,0.0,1.24,-16.0,0.0,1.3)
+    cue(mut g,spark,22.58,2.05,2.72,-14.2,-0.19,1.05)
+    cue(mut g,spark,22.86,2.87,3.65,-14.7,0.22,1.04)
+    cue(mut g,small,24.07,0.02,0.58,-16.0,0.18,1.0)
+    cue(mut g,mech,26.71,5.73,6.39,-18.0,0.0,1.21)
+    cue(mut g,spark,27.14,2.93,3.66,-18.0,0.35,1.15)
+    cue(mut g,small,28.79,0.02,0.66,-12.0,-0.13,1.34)
+    cue(mut g,bat,29.27,6.92,8.58,-19.0,0.15,1.5)
+    cue(mut g,small,30.63,3.74,6.7,-19.5,-0.07,0.99)
+    cue(mut g,spark,33.29,8.55,10.45,-18.0,0.22,1.05)
+    cue(mut g,mech,34.69,7.94,13.63,-14.7,0.0,0.86)
+    cue(mut g,mech,35.54,6.13,7.11,-12.0,0.0,0.77)
+    cue(mut g,spark,37.72,4.98,6.71,-14.0,0.1,0.81)
+    cue(mut g,spark,39.16,8.53,10.36,-17.0,-0.17,1.12)
+    cue(mut g,mech,40.12,0.0,1.12,-16.0,0.05,0.78)
+    cue(mut g,small,41.31,0.03,0.6,-17.0,-0.5,1.22)
+    cue(mut g,small,41.62,0.03,0.6,-17.0,0.5,1.21)
+    cue(mut g,small,43.51,7.14,8.42,-20.0,0.04,1.34)
+    cue(mut g,spark,45.7,0.0,0.6,-14.0,-0.06,1.32)
+    cue(mut g,spark,47.96,8.48,10.52,-18.0,-0.19,0.86)
+    cue(mut g,spark,49.2,2.83,3.59,-15.5,0.2,0.77)
+    cue(mut g,bat,51.31,6.89,8.32,-21.0,0.18,0.82)
+    cue(mut g,mech,52.73,5.0,6.67,-16.0,0.11,0.81)
+    cue(mut g,bat,54.27,1.94,3.51,-18.0,0.18,1.22)
+    cue(mut g,spark,56.03,4.96,6.71,-22.0,0.0,1.18)
+    cue(mut g,mech,57.41,5.0,6.76,-18.0,-0.16,1.29)
+    cue(mut g,spark,59.24,11.38,12.84,-18.5,0.06,1.09)
+    cue(mut g,small,60.31,6.61,8.11,-18.0,0.33,1.18)
+    cue(mut g,spark,62.06,2.06,3.63,-15.5,-0.23,0.88)
+    cue(mut g,mech,63.43,6.34,7.04,-17.0,0.0,0.85)
+    cue(mut g,small,64.69,3.74,6.96,-18.0,0.10,1.21)
+    cue(mut g,spark,67.20,8.36,10.65,-18.0,0.0,1.28)
+    cue(mut g,small,69.46,0.02,0.64,-14.0,0.17,0.92)
+    cue(mut g,mech,70.13,6.27,7.13,-17.0,-0.13,1.15)
+    cue(mut g,spark,70.82,4.95,5.89,-17.0,0.03,1.0)
+    cue(mut g,spark,73.65,11.36,12.71,-18.6,0.0,0.93)
+    cue(mut g,mech,74.39,5.0,6.59,-21.0,0.24,1.29)
+    cue(mut g,small,76.93,0.0,0.8,-13.7,0.0,0.67)
+    cue(mut g,bat,77.383,4.635,5.086,-17.4,0.25,1.25)
+}
+pub fn soundtrack()->u8 needs {std.sys.Fs,std.sys.Stdio} fails {bloodshot.Error} {
+    let g=bloodshot.MixGraph.new(stamp(FRAMES),48000u32)
+    g.target_lufs= -14.6
+    g.max_dbtp= -1.7
+    g.early_reflections_mix=0.0
+    g.duck.depth_db= -4.0
+    narrate(mut g)?
+    bloodshot.write_wav_i24("../audio/narration.wav",g.voice)?
+    foley(mut g)?
+    // Let the whoosh fall away before the narrator asks the last question.
+    for i in 3441600..3460800 {
+        let f=(1.0-intensity(i.to_f64()/48000.0,71.70,71.98)).to_f32()
+        g.foley.samples[i*2]*=f
+        g.foley.samples[i*2+1]*=f
+    }
+    let mix=g.bounce_report()
+    let stats=mix.report.audio
+    std.sys.Stdio.eprintln("Mix: ${stats.frames} frames, ${stats.integrated_lufs} LUFS, ${stats.true_peak_dbtp} dBTP, ${stats.clipped_samples} clipped")
+    if !stats.passed {fail bloodshot.err(.Audio,"Mix outside loudness gate")}
+    // Leave short silent handles at the file edges. This keeps the punch
+    // of the first consonant and the sibilant of "was" away from the splice.
+    let frames=mix.buffer.frames()
+    for i in 0..6000 {
+        let fi=intensity(i.to_f64(),1008.0,3050.0).to_f32()
+        let fo=intensity(i.to_f64(),1600.0,5780.0).to_f32()
+        let j=frames-1-i
+        mix.buffer.samples[i*2]*=fi;mix.buffer.samples[i*2+1]*=fi
+        mix.buffer.samples[j*2]*=fo;mix.buffer.samples[j*2+1]*=fo
+    }
+    let check=bloodshot.analyze_audio_qa(mix.buffer,bloodshot.AudioGateConfig.default(),bloodshot.AudioQaConfig.default())
+    std.sys.Stdio.write_out(check.to_json()) catch {_=>fail bloodshot.err(.Io,"Could not write the audio report")}
+    bloodshot.write_wav_i24("../audio/master.wav",mix.buffer)?
+    if !check.passed {fail bloodshot.err(.Audio,"Additional audio checks failed")}
+    0u8
+}

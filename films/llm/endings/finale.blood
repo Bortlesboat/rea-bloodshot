@@ -1,0 +1,149 @@
+namespace film
+
+// A star iris leaves the podium on the same clock as its final exposure.
+// The full invitation is kinetic type. A second caption would duplicate it.
+pub fn subtitle(mut p:Pen,m:Machine,t:f64) {}
+
+priv fn iris(mut p:Pen,m:Machine,t:f64) {
+    let rr=2120.0*intensity(t,0.022,0.331)
+    if rr<1900.0 {
+        victory(mut p,m,4693.0/60.0+t)
+        if rr>0.1 {
+            p.dot(663.0,295.0,rr,GOLD)
+            p.dot(663.0,295.0,rr*0.926,0x9c52fd)
+            p.dot(663.0,295.0,rr*0.866,0x191454)
+        }
+    } else {
+        p.field(0x191454,0x191454,0x191454)
+    }
+}
+
+priv fn sweep_atom(mut p:Pen,t:f64,front:bool) {
+    let appear=out(t,0.50,1.19)
+    if appear<=0.0 {return}
+    p.turn(491.0,1224.0,appear,-0.22+0.14*sin(1.9*t))
+    if !front {
+        p.xy(0.0,0.0)
+        p.fade(0.57)
+        p.arc(0.0,0.0,356.0,114.0,PI,TAU,3.8,ICE)
+        p.turn(0.0,0.0,1.0,0.75+0.18*sin(2.71*t))
+        p.ring(0.0,0.0,188.0,2.4,0x9969e9)
+        p.arc(0.0,0.0,317.0,132.0,0.0,TAU,3.4,0xc29eff)
+        let a=2.7*t+0.31
+        signal(mut p,317.0*cos(a),132.0*sin(a),9.4,0xffb1fa)
+        p.back();p.back()
+    } else {
+        p.xy(0.0,0.0)
+        p.fade(0.62)
+        p.arc(0.0,0.0,356.0,114.0,0.0,PI,3.2,0x79d2fe)
+        p.back()
+    }
+    let a=2.63*t-0.51
+    for j in 0..2 {
+        let k=a+PI*j.to_f64()
+        if (sin(k)>=0.0)==front {
+            let x=356.0*cos(k)
+            let y=114.0*sin(k)
+            let z=0.85+0.21*sin(k)
+            p.arc(0.0,0.0,356.0,114.0,k-0.44,k,6.0,if j==0 {GOLD} else {ICE})
+            if j==0 {
+                p.glow(x,y,128.0,126.0,GOLD,0.42)
+                baseball(mut p,x,y,0.47*z,t*4.21)
+            } else {signal(mut p,x,y,11.3*z,ICE)}
+        }
+    }
+    p.back()
+}
+
+priv fn audience(mut p:Pen,m:Machine,t:f64) {
+    let enter=pop(t,0.265,0.53)
+    if enter<0.001 {return}
+    let lift=out(t,0.266,0.655)
+    let nudge=bump(t,2.49,0.49)
+    let x=478.0+10.0*sin(2.78*t)
+    let y=1142.0+462.0*(1.0-lift)+12.0*sin(3.54*t)-20.0*nudge
+    p.glow(481.0,1127.0,512.0,436.0,0x2b74ff,0.74*lift)
+    sweep_atom(mut p,t,false)
+    sprout(mut p,t+0.94,x,y,1.034*enter,-0.08+0.08*sin(2.86*t),0.38*sin(2.91*t),1.0,nudge)
+    sweep_atom(mut p,t,true)
+    // The lesson's bat comes back wearing the crown for one last bow.
+    let flap=out(t,0.53,1.42)
+    if flap>0.0 {
+        let bx=785.0+469.0*(1.0-flap)+25.0*sin(3.83*t)
+        let by=1034.0+104.0*(1.0-flap)+18.0*cos(4.38*t)
+        let lean= -0.11+0.095*cos(t*3.55)
+        p.turn(bx,by,0.421,lean)
+        bat(mut p,t+1.2,0.0,0.0,1.0,0.0,0.94,-0.51,0.18,0.96)
+        crown(mut p,t,0.0,-166.0+6.0*cos(6.77*t),0.92,0.12)
+        p.back()
+    }
+    let sign=pop(t,0.68,0.44)
+    if sign>0.0 {
+        p.turn(529.0,1508.0+5.0*cos(t*4.45),sign,-0.024)
+        p.glow(3.0,0.0,322.0,107.0,0x1b0f66,0.66)
+        p.marker(-159.0,5.0,1.26,0xff8fbc)
+        p.say(m.bold,"bloop",26.0,5.0,99.0,0x160f42)
+        p.glyphs(m.bold,"bloop",26.0,-3.0,99.0,WHITE,0xffc6e8)
+        p.back()
+    }
+}
+
+priv fn phrase(mut p:Pen,m:Machine,t:f64) {
+    let verb=if FOLLOW {"Follow"}else{"Subscribe"}
+    let go=pop(t,0.226,0.389)
+    if go>0.0 {
+        p.turn(518.0,327.0+7.0*cos(t*3.72),go,-0.049+0.019*sin(t*3.1))
+        marquee(mut p,m,verb,0.0,-8.0,if FOLLOW {229.0} else {191.0},790.0,0xfffea1,0xffae16,0xd53757)
+        p.back()
+    }
+    let middle=pop(t,0.813,0.34)
+    if middle>0.0 {
+        p.turn(521.0,478.0+4.0*sin(3.92*t),middle,0.012*sin(t*2.6))
+        for j in 0..2 {
+            let s=j.to_f64()*2.0-1.0
+            p.glint(s*288.0,-1.0,17.0+6.0*sin(5.66*t+s),GOLD)
+            p.line(s*226.0,0.0,s*254.0,0.0,5.0,0xf4bee6)
+        }
+        p.say(m.bold,"for more",0.0,8.0,103.0,0x2e104d)
+        p.say(m.bold,"for more",0.0,0.0,103.0,WHITE)
+        p.back()
+    }
+    let idea=pop(t,1.292,0.412)
+    if idea>0.0 {
+        p.turn(520.0,624.0+4.0*cos(3.86*t),idea,-0.046+0.02*sin(2.07*t))
+        marquee(mut p,m,"science",0.0,-14.0,221.0,743.0,WHITE,0x27ffdc,0x1766ce)
+        p.back()
+    }
+    let rest=pop(t,1.865,0.339)
+    if rest>0.0 {
+        p.turn(520.0,791.0+6.0*cos(3.71*t),rest,0.015*sin(2.42*t))
+        p.say(m.bold,"you can see.",0.0,9.0,116.0,0x150b4d)
+        p.say(m.bold,"you can see.",0.0,0.0,116.0,WHITE)
+        p.back()
+        let s=bump(t,2.48,0.74)
+        if s>0.0 {p.glint(908.0,805.0,27.0*s,ICE)}
+    }
+}
+
+pub fn picture(mut p:Pen,m:Machine,t:f64,ns:u64) {
+    if t<0.39 {iris(mut p,m,t)}
+    if t<=0.23 {return}
+    let sky=intensity(t,0.238,0.382)
+    p.xy(0.0,0.0)
+    p.fade(sky)
+    p.lights(t+3.46,0x09062d,0x4a198b,0x060b27)
+    p.glow(272.0,449.0,731.0,760.0,0xe4199d,0.47)
+    p.glow(803.0,962.0,696.0,975.0,0x155dff,0.44)
+    p.glow(353.0,1318.0,586.0,644.0,0x0a92ef,0.4)
+    motion_streaks(mut p,t,pt(489.0,1074.0),0.1+0.51*(1.0-ramp(t,0.29,0.82)),0x9990ff)
+    p.stars(t+0.48,91,42.0*t)
+    p.back()
+    let close=intensity(t,0.34,3.67)
+    p.camera(540.0,860.0,1.0+0.026*close,0.0)
+    p.burst(524.0,627.0,ramp(t,1.31,2.01),528.0,18,GOLD,MINT)
+    audience(mut p,m,t)
+    phrase(mut p,m,t)
+    p.back();p.back()
+}
+
+

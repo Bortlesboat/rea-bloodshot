@@ -1,0 +1,31 @@
+{
+  "channel": "youtube",
+  "ending": "Subscribe for more science you can see.",
+  "sha256": "2eb959f4f98e7e83f3c68878b508086b4b2c9edfcb7ad48ddc4798a02fe63c92",
+  "bytes": 144504944,
+  "size": [
+    1080,
+    1920
+  ],
+  "fps": 60,
+  "seconds": 81.6,
+  "frames": 4896,
+  "words": 208,
+  "wpm": 152.94,
+  "cues": 100,
+  "srt_sha256": "2bae279799d533085c428db39bc645f7602bdcc2321ee75b529c960ab42140f2",
+  "samples_per_channel": 3916800,
+  "h264_bps": 13843983,
+  "aac_bps": 310316,
+  "h264_extradata_sha256": "e9f0a5c02dcdc5c6ce30c2ac120729dcdf79cb4275defbd78a91f0a94ff9b8cd",
+  "ordered_video_hashes_sha256": "f229c79d98f133867c9ded5bfbc11b04a6b84c3b76014f91590f7cbcbb76b896",
+  "ordered_audio_hashes_sha256": "294294d34d6a6a9c31c96e38df958562513b98926df4507c6e0c2a49a2329ec4",
+  "fast_start": true,
+  "body_sha256": "4f8f4dd1bb99d5e56846e54c3feb3de0d5a25adc2861c9759d22ef90d5f52259",
+  "tail_sha256": "589d7bec4e9bceb53c8ad9ca50fa4a3eb2a4f6a7fec66d016059a571ecc9b89f",
+  "unchanged_body_packets": 4693,
+  "unchanged_tail_packets": 203,
+  "unaltered_pcm_samples": 3754400,
+  "pcm_sha256": "9d00b056af3279d44e5bf495625d97eef44e6488fffa6787bec75a85e9c1e9dc",
+  "mix_unchanged_at_join": true
+}

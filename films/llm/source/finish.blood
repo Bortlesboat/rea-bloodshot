@@ -1,0 +1,108 @@
+namespace film
+
+priv fn crown(mut p:Pen,t:f64,x:f64,y:f64,s:f64,a:f64) {
+    p.turn(x,y,s,a)
+    p.glow(0.0,-18.0,203.0,135.0,GOLD,0.43)
+    // Folded gold facets plus three little ruby cabochons.
+    p.poly([pt(-84.0,38.0),pt(-111.0,-66.0),pt(-52.0,-19.0),pt(0.0,34.0)],0xed712d)
+    p.poly([pt(84.0,38.0),pt(111.0,-66.0),pt(52.0,-19.0),pt(0.0,34.0)],0xed712d)
+    p.poly([pt(-98.0,31.0),pt(-110.0,-56.0),pt(0.0,30.0)],GOLD)
+    p.poly([pt(98.0,31.0),pt(110.0,-56.0),pt(0.0,30.0)],GOLD)
+    p.poly([pt(-77.0,32.0),pt(0.0,-92.0),pt(76.0,32.0)],0xffeca0)
+    p.poly([pt(-8.0,35.0),pt(0.0,-92.0),pt(76.0,32.0)],GOLD)
+    for j in 0..3 {
+        let z=j.to_f64()-1.0
+        p.dot(z*110.0,-86.0+25.0*z.abs(),16.0,0xffac25)
+        p.dot(z*110.0-4.0,-92.0+25.0*z.abs(),9.0,0xfff4bf)
+    }
+    p.rbox(-98.0,18.0,196.0,43.0,11.0,0xffefa0,0xff9b2d)
+    p.poly([pt(-23.0,18.0),pt(1.0,-14.0),pt(24.0,18.0),pt(1.0,44.0)],0xa7214a)
+    p.poly([pt(-17.0,16.0),pt(1.0,-9.0),pt(15.0,12.0),pt(1.0,34.0)],CORAL)
+    p.glint(-102.0,-56.0,29.0+14.0*sin(t*7.5),GOLD)
+    p.back()
+}
+pub fn chance(mut p:Pen,m:Machine,t:f64) {
+    grotto(mut p,t)
+    let start=out(t,71.82,72.26)
+    let wait=pop(t,72.03,0.41)
+    let nope=travel(t,73.49,73.68)
+    let fall=ramp(t,73.51,74.18)
+    p.veil(0.0,0.0,1080.0,1920.0,0x110633,0.19+0.45*nope)
+    p.turn(540.0,261.0+8.0*sin(t*3.4),wait-0.21*nope,-0.05+0.11*nope)
+    marquee(mut p,m,if t<73.55 {"flew?"} else {"Nope."},0.0,0.0,208.0,716.0,WHITE,if t<73.55 {GOLD} else {0xff8fa3u32},0xc62f6b)
+    p.back()
+    let x=534.0+35.0*sin(t*5.7)+56.0*nope
+    let y=952.0+32.0*cos(t*4.07)-35.0*bump(t,72.65,0.85)+86.0*nope
+    let s=0.82+start*0.43+0.23*bump(t,72.62,1.0)-0.11*nope
+    p.glow(x,y,596.0,622.0,0xfa7be3,0.47-0.29*nope)
+    bat(mut p,t,x,y+428.0*(1.0-start),s,0.09*cos(t*3.17)-0.21*nope,0.92-0.76*nope,-0.91*nope,-0.85+0.91*nope,if t<73.55 {1.0} else {-1.0})
+    let u=pop(t,72.41,0.44)
+    let off=522.0*fall
+    crown(mut p,t,x-19.0-off,y-230.0*s-45.0-213.0*fall+1481.0*fall*fall,u*1.17,-0.18-6.78*fall)
+}
+priv fn riser(mut p:Pen,m:Machine,x:f64,y:f64,w:f64,place:str,odds_text:str,first:bool) {
+    let hue0=if first {0xffed7au32} else {0xc4eeffu32}
+    let hue1=if first {0xd36239u32} else {0x5051a3u32}
+    let far=if first {0xac375bu32} else {0x362969u32}
+    let h=if first {574.0} else {334.0}
+    p.rbox(x-w*0.5,y,w,h,38.0,hue1,far)
+    p.rbox(x-w*0.5+12.0,y+13.0,w-24.0,h-28.0,29.0,0x292157,0x160f34)
+    p.rbox(x-w*0.5,y-5.0,w,49.0,24.0,hue0,hue1)
+    p.rr(x-w*0.5+30.0,y+5.0,w-60.0,8.0,4.0,WHITE)
+    p.turn(x,y+135.0,1.0,0.0)
+    p.glyphs(m.bold,place,0.0,0.0,126.0,hue0,hue1)
+    p.back()
+    let at=if first {y+296.0} else {y+250.0}
+    if odds_text.len>0 {p.typefit(m.bold,odds_text,x,at,if first {103.0} else {84.0},w-75.0,WHITE)}
+    else {for j in 0..3 {p.dot(x+(j.to_f64()-1.0)*42.0,at,11.0,0xa4a1d3)}}
+    if first {
+        p.marker(x-73.0,y+499.0,0.71,hue0)
+        p.say(m.bold,"bloop",x+20.0,y+496.0,49.0,hue0)
+    }
+}
+pub fn victory(mut p:Pen,m:Machine,t:f64) {
+    let entrance=out(t,74.22,74.73)
+    let second=out(t,74.55,75.22)
+    let tension=dolly(t,75.32,76.92)
+    let reveal=pop(t,77.14,0.255)
+    let close=pop(t,77.16,0.39)
+    let base=pt(498.0,712.0)
+    grotto(mut p,t)
+    p.veil(0.0,0.0,1080.0,1920.0,0x080423,0.46+0.37*tension-0.42*reveal)
+    p.glow(670.0,749.0,784.0,796.0,0xe53aa4,0.36+0.22*close)
+    p.ray(pt(787.0,-120.0),pt(614.0,1149.0),72.0,826.0,0xffde8a,0.39+0.38*close,0.034)
+    p.burst(base.x,base.y,ramp(t,77.13,78.21),795.0,36,GOLD,ICE)
+    p.oval(540.0,1294.0,492.0,74.0,0x130c35)
+    let zoom=0.92+0.053*tension+0.018*close
+    p.camera(540.0+33.0*close,879.0,zoom,0.0)
+    let x=300.0
+    let y=944.0+208.0*(1.0-entrance)
+    p.xy(0.0,0.0)
+    p.fade(intensity(entrance,0.07,0.76))
+    let wobble=sin(t*6.08)
+    riser(mut p,m,x,y,363.0,"2","9.91%",false)
+    p.say(m.bold,"flew",x,y-99.0,117.0,WHITE)
+    let bx=x-5.0
+    let by=y-358.0+28.0*wobble
+    bat(mut p,t,bx,by,0.553,0.21-0.32*close,0.83,0.89,-0.31,if t<77.13 {-1.0} else {1.0})
+    p.back()
+    let ax=704.0
+    let ay=704.0+299.0*(1.0-second)
+    p.xy(0.0,0.0);p.fade(intensity(second,0.45,0.87))
+    riser(mut p,m,ax,ay,457.0,"1",if t<77.15 {""} else {"26.68%"},true)
+    let center=ay-167.0-9.0*wobble
+    p.glow(ax,center,354.0,310.0,GOLD,0.12+0.44*reveal)
+    if t<77.15 {
+        let s=0.95+0.09*cos(t*5.85)
+        p.turn(ax,center,s,0.12*sin(t*5.81))
+        marquee(mut p,m,"?",0.0,0.0,246.0,306.0,WHITE,GOLD,0xb84656)
+        p.back()
+    } else {
+        p.turn(ax,center,0.51+0.49*reveal,-0.051)
+        marquee(mut p,m,"was",0.0,0.0,200.0,425.0,0xfffbcb,GOLD,0xc74848)
+        p.back()
+    }
+    crown(mut p,t,ax,center-217.0-23.0*sin(t*4.57)+26.0*close,1.37*second,-0.1+0.15*wobble)
+    p.back();p.back();p.back()
+    p.flash(t,77.15,0.18,0xffefa8,0.41)
+}

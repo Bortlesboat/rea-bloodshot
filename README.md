@@ -2,6 +2,16 @@
 
 Make an original [Bloodshot](https://github.com/anomalyco/bloodshot) film in Blood, or take apart a local video and check a reconstruction against every decoded frame. Rea uses the same pinned Bloodshot engine for drawing, editing and quality checks. FFmpeg handles codecs and the independent decode. Processing stays local.
 
+**Try a finished film.** [How does an LLM work?](films/llm/) includes editable Blood code, the measured model experiment, two voice endings, sound effects, licensed fonts, English captions, cover art and rebuild checks. The clean lesson runs for 4,693 frames. The YouTube and Instagram cuts each run for 4,896 frames.
+
+The upstream renderer is [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot). Rea has its own history. Setup reads the exact upstream commit from [scripts/BLOODSHOT_REV](scripts/BLOODSHOT_REV). To inspect upstream changes in a fresh checkout while keeping the Rea branch on its own history, use the following commands.
+
+```sh
+git remote add upstream https://github.com/anomalyco/bloodshot.git
+git fetch --no-tags upstream dev
+git diff --stat "$(cat scripts/BLOODSHOT_REV)" upstream/dev
+```
+
 This is a clean-room reimplementation of the local reconstruction workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/1915b89e05c92f9b7b83714ad3b73e23125e8a5b/docs/en/cli.md). The source, algorithms and tests here were written independently. Shot decisions and corrections live in each project. The core needs no service account, model download or daemon. Optional local text recognition uses Tesseract. There is no cloud generation, speech transcription or stem separation.
 
 ```sh

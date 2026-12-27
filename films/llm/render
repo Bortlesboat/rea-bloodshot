@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Render an edited copy. The distributed audio and proof files stay intact.
+set -euo pipefail
+umask 077
+base="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+rea="${REA:-$HOME/.agents/skills/rea/scripts/rea}"
+if [[ ! -x "$rea" ]]; then
+    echo 'Set REA to the absolute path to the rea launcher in the Rea for Bloodshot checkout.' >&2
+    exit 2
+fi
+case "${1:-help}" in
+    check|preview|pair) mode="$1" ;;
+    *) printf 'Usage: %s {check|preview|pair} NEW_DIRECTORY [START_FRAME END_EXCLUSIVE]\n' "$0" >&2; exit 2 ;;
+esac
+if [[ $# != 2 && $# != 4 ]]; then
+    echo 'Supply a new output directory and, optionally, two frame numbers.' >&2
+    exit 2
+fi
+if [[ $# == 4 ]] && { [[ ! $3 =~ ^(0|[1-9][0-9]{0,3})$ || ! $4 =~ ^[1-9][0-9]{0,3}$ ]] || (( $3 >= $4 || $4 > 4693 )); }; then
+    echo 'Use zero-based frames in [0,4693) and an exclusive end of at most 4693.' >&2
+    exit 2
+fi
+if [[ "$mode" == check && $# == 4 ]]; then
+    echo 'The check command always covers the full film.' >&2
+    exit 2
+fi
+mkdir -- "$2"
+out="$(cd -- "$2" && pwd -P)"
+shift 2
+mkdir "$out/source" "$out/audio"
+cp -R "$base/source/fonts" "$out/source/"
+cp "$base"/source/*.blood "$out/source/"
+for stem in hook pieces chip chip-clean ending machine stadium electrons bites motion; do
+    cp "$base/audio/$stem.wav" "$out/audio/"
+done
+shot() { "$rea" direct "$out/source" "$@"; }
+shot --check
+shot --lint
+shot --test
+shot --mix > "$out/mix.json"
+shot --sweep
+shot -- --lint --json > "$out/scene.json"
+uv run --no-project python - "$out" <<'PY'
+from pathlib import Path
+import json, sys
+root = Path(sys.argv[1])
+mix = json.loads((root / "mix.json").read_text())
+scene = json.loads((root / "scene.json").read_text())
+if not (mix["passed"] and scene["clean"] and scene["frames"] == 4693 and scene["audio_qa"]["passed"]):
+    sys.exit("Scene preflight or mix failed. Inspect scene.json and mix.json.")
+PY
+if [[ "$mode" == preview ]]; then
+    shot --rushes "$out/preview.mp4" "$@"
+elif [[ "$mode" == pair ]]; then
+    shot --pair "$out/1080p.mp4" "$out/4K.mp4" "$@"
+fi
+if [[ $# == 0 && "$mode" != check ]]; then
+    for file in "$out"/*.mp4; do
+        "$rea" audit "$file" --loop --strict --sound > "${file%.mp4}.audit.json"
+    done
+fi
+printf 'Finished in %s\n' "$out"
