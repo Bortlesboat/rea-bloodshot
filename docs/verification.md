@@ -2,7 +2,21 @@
 
 ## Production toolchain, 27 December 2026
 
-The current build uses [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) with standard store `e480e909` and [Bloodshot 0647eb4](https://github.com/anomalyco/bloodshot/commit/0647eb4b59b00fddae32811fc3ebd73a003b89e0). The test host ran Ubuntu 24.04.5 LTS x86-64, software Vulkan and FFmpeg n8.1.4. The download check for the new compiler passed. The Git checkout of Bloodshot remained clean. Rea patched only its build copy using [this diff](../scripts/blood-0.0.24.patch), SHA-256 `8dc26cf62e546e6a80257ead65a7a0aed4b40f5e274d3e0ba1b6e1d1e41edfc9`, and selected 0.0.24 in that copy's manifest.
+Rea uses [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), standard store `e480e909`, and [Bloodshot 1d59912](https://github.com/anomalyco/bloodshot/commit/1d59912a6bc881ed4fc8e35cdc9ce81bfc7edc42). The Linux compiler archive matched SHA-256 `0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84`. The [compatibility patch](../scripts/blood-0.0.25.patch) has the same content as the 0.0.24 patch. Its digest is `8dc26cf62e546e6a80257ead65a7a0aed4b40f5e274d3e0ba1b6e1d1e41edfc9`. Setup changes only Rea's build copy and verifies the workspace toolchain. The tests used Linux x86-64, software Vulkan and FFmpeg n8.1.4.
+
+| Check | Observed result |
+| --- | --- |
+| `./rea setup`, `./rea check`, `./rea lint` | Checksum verified, build and type check passed, no lint findings |
+| `./rea test` and `./rea test --release` | 88 passed in each mode |
+| `./tests/direct-private` | Paths with spaces work. Collision and symlink controls passed. The scene passed lint. |
+| `REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_TEST_OCR=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film` | Independent decodes verified 878 frames across 45 masters. Summing the 45 per-project verification records confirmed native checks for 568 of those frames across 33 masters. All 45 passed VIDEO.md validation. The installed Rea skill also authored and audited 180 animation frames, including out-of-order stills. |
+| [The Last Light](https://github.com/blooplabsai/bloop-clips) | Holding the inputs fixed during the upgrade, the entire 3,660-frame preview, the mix, 11 paired HD and UHD single-frame encodes, the cover and all 666 calibration pictures matched the previous build byte for byte. |
+
+The production edit then changed the effects balance and two shots. Bloop Clips also uses the engine's dialogue and effects measurement. See its [film study](https://github.com/blooplabsai/bloop-clips/blob/main/docs/short-film-study.md) for the editorial decisions and tests.
+
+## Earlier run on Blood 0.0.24
+
+This build used [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) with standard store `e480e909` and [Bloodshot 0647eb4](https://github.com/anomalyco/bloodshot/commit/0647eb4b59b00fddae32811fc3ebd73a003b89e0). The test host ran Ubuntu 24.04.5 LTS x86-64, software Vulkan and FFmpeg n8.1.4. The download check for the new compiler passed. The Git checkout of Bloodshot remained clean. Rea patched only its build copy using [this diff](https://github.com/blooplabsai/rea-bloodshot/blob/97acf08aa8157fe171855c061aa704766322b3d3/scripts/blood-0.0.24.patch), SHA-256 `8dc26cf62e546e6a80257ead65a7a0aed4b40f5e274d3e0ba1b6e1d1e41edfc9`, and selected 0.0.24 in that copy's manifest.
 
 | Check | Observed result |
 | --- | --- |

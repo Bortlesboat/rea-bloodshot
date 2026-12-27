@@ -2,7 +2,7 @@
 # Called from the launcher and compiler wrapper. No global toolchain changes.
 revision="$(cat "$root/scripts/BLOODSHOT_REV")"
 version="$(cat "$root/scripts/BLOOD_VERSION")"
-patch_key="$(sha256sum "$root/scripts/blood-0.0.24.patch" | cut -c1-12)"
+patch_key="$(sha256sum "$root/scripts/blood-$version.patch" | cut -c1-12)"
 engine_key="$revision-$version-$patch_key"
 engine="$root/target/engine-$engine_key"
 tc="$root/target/toolchains/blood-$version/bin"

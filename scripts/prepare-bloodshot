@@ -11,7 +11,7 @@ if [[ ! -x "$BLOOD_BIN" ]]; then
     [[ "$(uname -sm)" == 'Linux x86_64' ]] || { echo "Provide the Blood $version compiler and standard store on this platform." >&2; exit 1; }
     filename="blood-$version-linux-x86_64.tar.gz"
     curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$filename" -o "$tmp/$filename"
-    echo "e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  $tmp/$filename" | sha256sum --check --strict
+    echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  $tmp/$filename" | sha256sum --check --strict
     mkdir "$tmp/bin"
     tar -xzf "$tmp/$filename" -C "$tmp/bin"
     test -f "$tmp/bin/std-store/sysroot.k2"
@@ -42,9 +42,9 @@ cd "$tmp/engine"
 # Use the renderer's exact UI/audio dependency snapshot. Its installer also
 # checks the upstream compiler, but all Rea invocations use the new compiler.
 env -u BLOOD_BIN -u BLOOD_STD_STORE -u BLOOD_TOOLCHAIN ./scripts/install-toolchain.sh
-patch --silent --batch --fuzz=0 -p1 <"$root/scripts/blood-0.0.24.patch"
-sed -i 's/toolchain: "0.0.23"/toolchain: "0.0.24"/' workspace.blood
-grep -q 'toolchain: "0.0.24"' workspace.blood
+patch --silent --batch --fuzz=0 -p1 <"$root/scripts/blood-$version.patch"
+sed -i 's/toolchain: "0.0.23"/toolchain: "'"$version"'"/' workspace.blood
+grep -qF 'toolchain: "'"$version"'"' workspace.blood
 printf '%s\n' "$engine_key" > .rea-revision
 cd "$root"
 mv -T "$tmp/engine" "$engine"
