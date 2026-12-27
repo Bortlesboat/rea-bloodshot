@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Linux x86-64. The caller holds target/build.lock. Keep the upstream tree intact.
+set -euo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+. "$root/scripts/environment"
+tmp=$(mktemp -d "$root/target/bootstrap.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+if [[ ! -x "$BLOOD_BIN" ]]; then
+    [[ "$BLOOD_BIN" == "$tc/blood" ]] || { echo "Invalid BLOOD_BIN" >&2; exit 1; }
+    [[ "$(uname -sm)" == 'Linux x86_64' ]] || { echo "Provide the Blood $version compiler and standard store on this platform." >&2; exit 1; }
+    filename="blood-$version-linux-x86_64.tar.gz"
+    curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$filename" -o "$tmp/$filename"
+    echo "e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  $tmp/$filename" | sha256sum --check --strict
+    mkdir "$tmp/bin"
+    tar -xzf "$tmp/$filename" -C "$tmp/bin"
+    test -f "$tmp/bin/std-store/sysroot.k2"
+    mkdir -p "$(dirname "$tc")"
+    mv -T "$tmp/bin" "$tc"
+fi
+[[ "$("$BLOOD_BIN" --version)" == "blood $version "* ]] || { echo "Expected Blood $version" >&2; exit 1; }
+[[ -f "$BLOOD_STD_STORE/sysroot.k2" ]] || { echo 'Blood std-store missing' >&2; exit 1; }
+if [[ -f "$engine/.rea-revision" ]] && [[ "$(cat "$engine/.rea-revision")" == "$engine_key" ]]; then
+    exit 0
+fi
+
+source_dir="$root/target/upstream-$revision"
+if [[ -n "$BLOODSHOT_ROOT" ]]; then source_dir="$BLOODSHOT_ROOT"; fi
+if [[ ! -d "$source_dir" ]]; then
+    [[ -z "$BLOODSHOT_ROOT" ]] || { echo 'Missing BLOODSHOT_ROOT' >&2; exit 1; }
+    git init -q "$source_dir"
+    git -C "$source_dir" remote add origin https://github.com/anomalyco/bloodshot.git
+fi
+if [[ "$(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null || :)" != "$revision" ]]; then
+    [[ -z "$BLOODSHOT_ROOT" ]] || { echo "Bloodshot revision must be $revision" >&2; exit 1; }
+    git -C "$source_dir" fetch -q --no-tags --depth 1 origin "$revision"
+    git -C "$source_dir" checkout -q --detach "$revision"
+fi
+mkdir "$tmp/engine"
+git -C "$source_dir" archive "$revision" | tar xf - -C "$tmp/engine"
+cd "$tmp/engine"
+# Use the renderer's exact UI/audio dependency snapshot. Its installer also
+# checks the upstream compiler, but all Rea invocations use the new compiler.
+env -u BLOOD_BIN -u BLOOD_STD_STORE -u BLOOD_TOOLCHAIN ./scripts/install-toolchain.sh
+patch --silent --batch --fuzz=0 -p1 <"$root/scripts/blood-0.0.24.patch"
+sed -i 's/toolchain: "0.0.23"/toolchain: "0.0.24"/' workspace.blood
+grep -q 'toolchain: "0.0.24"' workspace.blood
+printf '%s\n' "$engine_key" > .rea-revision
+cd "$root"
+mv -T "$tmp/engine" "$engine"

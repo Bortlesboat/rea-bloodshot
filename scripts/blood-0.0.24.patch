@@ -1,0 +1,37 @@
+diff --git a/src/project/doc/verify_package.blood b/src/project/doc/verify_package.blood
+index 97fd522..d881f2d 100644
+--- a/src/project/doc/verify_package.blood
++++ b/src/project/doc/verify_package.blood
+@@ -35,6 +35,7 @@ priv fn proj_vpk_kind_errno(kind: std.sys.IoKind) -> i32 {
+     match kind {
+         std.sys.IoKind.NotFound => std.os.ENOENT,
+         std.sys.IoKind.Denied => std.os.EACCES,
++        std.sys.IoKind.NotPermitted => std.os.EPERM,
+         std.sys.IoKind.Exists => std.os.EEXIST,
+         std.sys.IoKind.NotDir => std.os.ENOTDIR,
+         std.sys.IoKind.IsDir => std.os.EISDIR,
+diff --git a/src/project/media/plate_wire.blood b/src/project/media/plate_wire.blood
+index de0d324..efa3c78 100644
+--- a/src/project/media/plate_wire.blood
++++ b/src/project/media/plate_wire.blood
+@@ -94,6 +94,7 @@ priv fn proj_bw_kind_errno(kind: std.sys.IoKind) -> i32 {
+     match kind {
+         std.sys.IoKind.NotFound => std.os.ENOENT,
+         std.sys.IoKind.Denied => std.os.EACCES,
++        std.sys.IoKind.NotPermitted => std.os.EPERM,
+         std.sys.IoKind.Exists => std.os.EEXIST,
+         std.sys.IoKind.NotDir => std.os.ENOTDIR,
+         std.sys.IoKind.IsDir => std.os.EISDIR,
+diff --git a/src/verify/visual_text.blood b/src/verify/visual_text.blood
+index 9b1a2b1..3cc70bf 100644
+--- a/src/verify/visual_text.blood
++++ b/src/verify/visual_text.blood
+@@ -165,7 +165,7 @@ priv fn record_word_collision(p: WordPair, text_bytes: [u8], mut hits: Vec<WordC
+     let box_b = p.box_b
+     let gap = p.gap
+     for hi in 0..hits.len() {
+-        let h = hits[hi]
++        let h = hits[hi].clone()
+         let same_ab = h.key_a == key_a && h.key_b == key_b
+         let same_ba = h.key_a == key_b && h.key_b == key_a
+         if same_ab || same_ba {

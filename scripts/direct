@@ -5,12 +5,12 @@ umask 077
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 . "$root/scripts/environment"
 if [[ $# == 0 || ! -f "$1/main.blood" ]]; then
-    echo "Usage: rea direct DIRECTORY [--build|--dev|--test|--check|--lint] [--] [film arguments]" >&2
+    echo "Usage: rea direct DIRECTORY [--build|--build-to FILE|--dev|--test|--check|--lint] [--] [film arguments]" >&2
     exit 2
 fi
 source_dir="$(cd -- "$1" && pwd -P)"
 shift
-if [[ ! -x "$BLOOD_BIN" || ! -f "$engine/workspace.blood" || "$(git -C "$engine" rev-parse HEAD)" != "$revision" ]]; then
+if [[ ! -x "$BLOOD_BIN" || ! -f "$engine/workspace.blood" || ! -f "$engine/.rea-revision" ]]; then
     "$root/scripts/build" setup >&2
 fi
 work="$root/target/direct"
@@ -19,15 +19,16 @@ if command -v flock >/dev/null; then
     exec 9>"$root/target/direct.lock"
     flock 9
 fi
+caller=$PWD
 cd "$work"
-if [[ ! -f .engine || "$(cat .engine)" != "$revision" ]]; then
+if [[ ! -f .engine || "$(cat .engine)" != "$engine_key" ]]; then
     for tree in src pkg; do
         if [[ -d "$tree" ]]; then mv "$tree" "$tree.old-$$"; fi
         cp -R "$engine/$tree" "$tree"
     done
     sed 's/"tools",/"film",/' "$engine/workspace.blood" >workspace.blood
     grep -q '"film",' workspace.blood
-    printf '%s\n' "$revision" >.engine
+    printf '%s\n' "$engine_key" >.engine
 fi
 mkdir -p film
 for old in film/*.blood; do
@@ -45,6 +46,21 @@ case "${1:-}" in
 esac
 flags=()
 if [[ "${1:-}" == --dev ]]; then flags+=(--dev); shift; fi
+# Return a private binary without a race against another film compiled
+# through the shared host workspace. Refuse to overwrite an existing path.
+if [[ "${1:-}" == --build-to ]]; then
+    [[ $# == 2 && -n "$2" ]] || { echo 'Expected --build-to FILE' >&2; exit 2; }
+    out=$2
+    if [[ $out != /* ]]; then out="$caller/$out"; fi
+    dir=$(dirname -- "$out")
+    [[ -d "$dir" ]] || { echo 'The output directory must exist' >&2; exit 2; }
+    [[ ! -e "$out" && ! -L "$out" ]] || { echo 'Output exists' >&2; exit 2; }
+    temp=$(mktemp -d "$dir/.rea-program.XXXXXXXX")
+    trap 'rm -rf -- "$temp"' EXIT
+    "$BLOOD_BIN" build film.main -o "$temp/shot" "${flags[@]}" >&2
+    ln -T "$temp/shot" "$out"
+    exit
+fi
 bin="$work/shot"
 "$BLOOD_BIN" build film.main -o "$work/.shot-$$" "${flags[@]}" >&2
 mv -f -- "$work/.shot-$$" "$bin"

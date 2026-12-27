@@ -35,14 +35,16 @@ Use a new output path each time. Keep the entire take private. Its key pictures,
 ./rea direct examples/original --dev --stills poses --at f0,f63,f117
 ./rea direct examples/original -- --lint --json
 ./rea direct examples/original --render lesson.mp4 --backend ffmpeg
+mkdir -p "$PWD/target/my-film"
+./rea direct examples/original --build-to "$PWD/target/my-film/camera"
 ./rea audit examples/original/lesson.mp4 --strict
 ```
 
 The installer links the [Rea skill](skills/rea/SKILL.md) from this checkout into `~/.agents/skills/rea`. The CLI also works without the skill. Copy [examples/original](examples/original/) into your own directory and put trusted top-level `.blood` files in namespace `film`. Run from a shell with access to the checkout. Rea creates a temporary workspace next to the pinned engine, supplies the package manifest and compiles `film.main`. Assets and relative outputs resolve from the **film directory**. The engine checkout stays unchanged.
 
-`--check`, `--lint` and `--test` immediately after the directory run Blood compiler checks. Use `--` to send a matching option to the film. In the example, `-- --lint --json` checks the whole scene with Bloodshot. The default is a release build. `--dev` compiles a faster development build and forwards the rest to the film. `--build` prints the compiled path for repeated use until the next build. Run that executable from the film directory.
+`--check`, `--lint` and `--test` immediately after the directory run Blood compiler checks. Use `--` to send a matching option to the film. In the example, `-- --lint --json` checks the whole scene with Bloodshot. The default is a release build. `--dev` compiles a faster development build and forwards the rest to the film. `--build` prints the compiled path for repeated use until the next build. Run that executable from the film directory. Use `--build-to FILE` to reserve a binary for a long render. Its parent directory must exist and the output name must be new, even when the existing name is a dangling link. `--dev --build-to FILE` makes the same guarantee for a development build.
 
-For several references, survey each into its own directory. Mark each source’s role, review proposed boundaries, and record which framing, timing or transitions explain your new subject. A survey uses the local video file. An original film can use just the observations without any source pixels or sound.
+For several references, survey each into its own directory. Mark each source’s role, review proposed boundaries, and record which framing, timing or transitions explain your new subject. A survey uses the local video file. See the [short film study](docs/reference-studies.md) for a repeatable method and [Bloop Clips](https://github.com/blooplabsai/bloop-clips) for a full 61-second production, a scene-by-scene map and a bidirectional frame comparison. The original film uses no reference pixels or sound.
 
 ## Take it into Bloodshot
 
@@ -133,9 +135,9 @@ For delivery audio, `audit --sound` analyzes up to 256 MiB of decoded stereo at 
 
 ## Installation and limits
 
-The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, unzip, xz, APT indexes including Universe, GCC host libraries, the usual X11, Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. Software Vulkan works. Setup downloads Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1.4 shared, fonts and headers below `target/`. The release archives have pinned checksums. The [pinned Bloodshot revision](https://github.com/anomalyco/bloodshot/commit/d3585dc2473cb2bb86b89c405bec1aa82001fc01) supplies Blood 0.0.23 and its packages. Setup needs a network connection and does no system installation. The first project or film command can compile additional local tools.
+The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, patch, unzip, xz, APT indexes including Universe, GCC host libraries, the usual X11, Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. Software Vulkan works. Setup downloads Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1.4 shared, fonts and headers below `target/`. The release archives have pinned checksums. Setup verifies the checksum of [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) and keeps its standard store alongside the compiler. The [pinned Bloodshot revision](https://github.com/anomalyco/bloodshot/commit/0647eb4b59b00fddae32811fc3ebd73a003b89e0) provides the renderer and its package snapshot. The upstream package installer also provisions its original compiler. Rea selects 0.0.24 for compilation. Setup needs a network connection and does no system installation. The first project or film command can compile additional local tools.
 
-Use `BLOODSHOT_ROOT` for a matching checkout. See `scripts/environment` for runtime overrides and `./rea engine help` for the upstream CLI. No source changes to Bloodshot are required.
+`BLOODSHOT_ROOT` can point at a Git checkout of the pinned commit. Rea archives the commit into a build directory under `target/`, sets the workspace toolchain and applies a [compatibility patch](scripts/blood-0.0.24.patch) there. It handles the new I/O error variant in two places and makes a text record copy explicit. Local changes in the upstream checkout stay untouched and are excluded from the build. The cache key includes the engine commit, compiler version and patch digest. See `scripts/environment` for overrides and `./rea engine help` for the upstream CLI.
 
 The input must be a decodable local file with a consistent first video stream, usable durations and strictly increasing presentation timestamps. The canvas limit is 7,680 pixels per axis and 35,389,440 pixels in total. Provide disk space for a temporary lossless decode, key pictures, corrections and the master. Unsupported clocks, formats and altered evidence fail explicitly.
 
@@ -157,6 +159,7 @@ Use `./rea render editor` or `./rea frame editor` to apply the following display
 ./rea lint
 ./rea test
 ./rea test --release
+./tests/direct-private
 REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_TEST_OCR=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film
 ```
 

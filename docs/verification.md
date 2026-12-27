@@ -1,5 +1,24 @@
 # Verification
 
+## Production toolchain, 27 December 2026
+
+The current build uses [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) with standard store `e480e909` and [Bloodshot 0647eb4](https://github.com/anomalyco/bloodshot/commit/0647eb4b59b00fddae32811fc3ebd73a003b89e0). The test host ran Ubuntu 24.04.5 LTS x86-64, software Vulkan and FFmpeg n8.1.4. The download check for the new compiler passed. The Git checkout of Bloodshot remained clean. Rea patched only its build copy using [this diff](../scripts/blood-0.0.24.patch), SHA-256 `8dc26cf62e546e6a80257ead65a7a0aed4b40f5e274d3e0ba1b6e1d1e41edfc9`, and selected 0.0.24 in that copy's manifest.
+
+| Check | Observed result |
+| --- | --- |
+| `./rea setup`, `./rea check`, `./rea lint` | Compiler installed and built, check passed and zero lint findings |
+| `./rea test` and `./rea test --release` | 88 of 88 passed in each mode |
+| `REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_TEST_OCR=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film` | Independent decodes verified 878 frames across 45 masters, including 568 native sample checks across 33 clips. All 45 packages passed external VIDEO.md validation. |
+| Independent film inside the same run | The installed Rea skill checked, built, rendered and audited an original 180-frame counting lesson. An out-of-order still agreed with a separate render of that frame. |
+| `./tests/direct-private` | Built into a new path containing spaces. Rejected an existing file, directory, dangling symlink, absent parent, empty name and extra argument. Preserved the first program's checksum. Its scene lint passed. |
+| [Bloop Clips](https://github.com/blooplabsai/bloop-clips) production proof | The 61-second story passed its own 11 native tests in each build mode and scene lint. The sweep checked 18,300 views across 3,660 instants. Peak geometry was 26,190 triangles at frame 839, below the configured limit of 32,768. |
+
+The fixture suite concerns reconstruction. The Bloop proof concerns a new, original film. Its artistic comparison with five unrelated stories is documented separately in the companion project.
+
+---
+
+# Earlier verification on Blood 0.0.23
+
 Ran on Ubuntu 24.04 x86-64 with software Vulkan, FFmpeg 8.1.4, Blood 0.0.23 and unmodified Bloodshot `d3585dc2473cb2bb86b89c405bec1aa82001fc01`. The fixtures are generated locally. No user footage is checked into the repository.
 
 ## Application checks

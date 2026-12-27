@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Exercise private build destinations while the compiler owns a shared workspace.
+set -euo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+mkdir -p "$root/target"
+tmp=$(mktemp -d "$root/target/check-direct.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+mkdir 'film project' 'private output'
+cp "$root/examples/original/"*.blood 'film project/'
+out='private output/new film'
+"$root/rea" direct 'film project' --dev --build-to "$out"
+test -x "$out"
+sha256sum "$out" >sentinel
+ln -s 'never-created' 'private output/dangling'
+refuse() {
+    if "$root/rea" direct 'film project' --build-to "$@" >out 2>err; then
+        echo 'Unexpectedly accepted a bad destination' >&2
+        exit 1
+    else
+        test "$?" = 2
+    fi
+    grep -Eq 'Output exists|Expected --build-to FILE|output directory must exist' err
+}
+refuse "$out"
+refuse "$tmp/private output"
+refuse "$tmp/private output/dangling"
+refuse 'missing/program'
+refuse ''
+refuse "$out" extra
+test -L 'private output/dangling'
+test ! -e 'private output/never-created'
+test -z "$(find 'private output' -name '.rea-program.*' -print -quit)"
+sha256sum -c sentinel
+cd 'film project'
+"../$out" --lint --json >scene.json
+jq -e '.clean and .findings.total==0 and .frames==180' scene.json >/dev/null
+echo 'PASS  private build in a path with spaces, collisions, symlinks and film scene lint'

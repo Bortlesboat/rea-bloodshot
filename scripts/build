@@ -17,19 +17,7 @@ if [[ "$mode" == setup && -z "${REA_NATIVE:-}" && ! -d "$native" ]]; then
     "$root/scripts/native-linux"
     . "$root/scripts/environment"
 fi
-if [[ ! -d "$engine/.git" ]]; then
-    [[ -z "${BLOODSHOT_ROOT:-}" ]] || { echo "BLOODSHOT_ROOT must name a Bloodshot checkout" >&2; exit 1; }
-    git init -q "$engine"
-    git -C "$engine" remote add origin https://github.com/anomalyco/bloodshot.git
-fi
-if [[ "$(git -C "$engine" rev-parse --verify HEAD 2>/dev/null || :)" != "$revision" ]]; then
-    [[ -z "${BLOODSHOT_ROOT:-}" ]] || { echo "Bloodshot revision must be $revision" >&2; exit 1; }
-    git -C "$engine" fetch --no-tags --depth 1 origin "$revision"
-    git -C "$engine" checkout -q --detach "$revision"
-fi
-if [[ ! -x "$BLOOD_BIN" || ! -d "$engine/pkg/ui" ]]; then
-    (cd "$engine" && ./scripts/bloodshot setup)
-fi
+"$root/scripts/prepare-bloodshot"
 if [[ "$mode" == engine ]]; then cd "$engine"; exec ./scripts/bloodshot "$@"; fi
 if [[ "$mode" == project ]]; then
     exec 9>&-
@@ -38,13 +26,13 @@ fi
 for cmd in ffprobe ffmpeg; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd. See the build guide." >&2; exit 1; }
 done
-# Compile our package as a peer of Bloodshot. Never patch its source or manifest.
-if [[ ! -f "$ws/.engine" || "$(cat "$ws/.engine")" != "$revision" ]]; then
+# Compile our package as a peer of Bloodshot. Only the disposable build copy carries compiler compatibility changes.
+if [[ ! -f "$ws/.engine" || "$(cat "$ws/.engine")" != "$engine_key" ]]; then
     mkdir -p "$ws"
     rm -rf "$ws/src" "$ws/pkg"
     cp -R "$engine/src" "$engine/pkg" "$ws/"
     sed 's/"tools",/"rea",/' "$engine/workspace.blood" > "$ws/workspace.blood"
-    printf '%s\n' "$revision" >"$ws/.engine"
+    printf '%s\n' "$engine_key" >"$ws/.engine"
 fi
 mkdir -p "$ws/rea"
 for f in "$ws"/rea/*.blood; do
