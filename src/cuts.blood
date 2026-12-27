@@ -138,21 +138,33 @@ priv fn cut_motion(frames: Vec<Observation>, i: u64) -> f64 {
     (sum - largest) / (count - 1).to_f64()
 }
 
-/// Shot starts, including frame zero for nonempty input. The recommended
-/// threshold is 0.12, a minimum mean RGB change before motion adaptation.
-pub fn cuts(observations: Vec<Observation>, threshold: f64) -> Vec<u64> {
+// In a locked layout an edit can replace the subject while leaving most of
+// the canvas untouched. Require both a substantial changed area and a strong
+// change inside it. A text blink, global fade or sustained pan is insufficient.
+priv fn local_jump(frame: Observation, threshold: f64) -> bool {
+    let active = 1.0 - frame.static_fraction
+    active >= 1.0 / 12.0 && active <= 0.65 &&
+        frame.change >= threshold * std.num.max(1.0 / 6.0, 1.5 * active)
+}
+
+/// An explicit threshold disables adaptive, local changes.
+pub fn shot_starts(observations: Vec<Observation>, threshold: f64, adaptive: bool) -> Vec<u64> {
     let starts: Vec<u64> = []
     if observations.is_empty() { return starts }
     starts.push(0)
     let i: u64 = 1
     while i < observations.len() {
         let d = observations[i].change
-        if d > 0.0 && d >= 0.65 * threshold && i + 1 < observations.len() &&
+        let partial = adaptive && d < threshold && local_jump(observations[i], threshold)
+        if d > 0.0 && (partial || d >= 0.65 * threshold) && i + 1 < observations.len() &&
             cut_flash(observations[i - 1], observations[i], observations[i + 1]) {
             i += 2
             continue
         }
-        if d > 0.0 && d >= threshold && d >= 1.8 * cut_motion(observations, i) { starts.push(i) }
+        if d > 0.0 && (d >= threshold || partial) {
+            let factor = if partial { 3.0 } else { 1.8 }
+            if d >= factor * cut_motion(observations, i) { starts.push(i) }
+        }
         i += 1
     }
     starts

@@ -63,7 +63,7 @@ pub fn reviewed_scan(mut source: bloodshot.VideoSource, move clock: Clock, optio
         review = std.json.decode<Review>(text) catch { e => fail bloodshot.err(.Cli, "review.json: ${e.format()}") }
         manual = review.starts(hash, clock.pts.len())?
     }
-    let result = scan(mut source, move clock, options.threshold, manual, quick)?
+    let result = scan(mut source, move clock, options, manual, quick)?
     let p = result.project
     for j in 0..p.cuts.len() {
         let start = p.cuts[j]

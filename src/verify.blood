@@ -13,6 +13,7 @@ pub struct Verdict {
     pub first_pixel_mismatch: Option<u64>
     pub first_time_mismatch: Option<u64>
     pub duration_matches: bool
+    pub audio_matches: Option<bool> = .None
     pub pixel_format: str = "bgra8"
     pub native_format: str = ""
     pub matched_native_frames: Option<u64> = .None
@@ -136,7 +137,7 @@ pub fn verify_files(source: str, candidate: str, native: Option<bool>) -> Verdic
     let is_project = meta.kind is .Dir
     if is_project && editor_folder(source) {
         if native ?? false { fail bloodshot.err(.Verify,"a native editor timeline has display evidence only") }
-        let (c,record,_) = editor_reference(source)?
+        let (c,record,_,_) = editor_reference(source)?
         return compare(c,record,clock,images)?
     }
     if is_project {

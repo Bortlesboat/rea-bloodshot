@@ -1,0 +1,272 @@
+namespace rea
+
+// Estimate a layout without assuming a brand, aspect ratio, fixed margins or
+// caption position. Scanlines store a few integers, never the source pixels.
+@derive(Copy)
+priv struct InkRow {
+    left: u16 = 65535
+    right: u16 = 0
+    ink: u16 = 0
+    change: u16 = 0
+}
+
+pub struct Layout {
+    pub background: u32 = 0
+    rows: Vec<InkRow> = []
+    slider: Option<Slider> = .None
+}
+
+priv fn stride(n: u64, cap: u64) -> u64 { (n+cap-1)/cap }
+
+// A flat canvas has one dominant color. Vote in coarse bins to tolerate
+// compression, then require support from the original, unquantized samples.
+priv fn canvas_color(frame: [u8], w: u64, h: u64) -> Option<u32> {
+    let bins = Vec.filled(4096,0u64)
+    let peak = 0u64
+    let color = 0u32
+    let dx = stride(w,72)
+    let dy = stride(h,72)
+    let y = dy/2
+    let n = 0u64
+    while y<h {
+        let x = dx/2
+        while x<w {
+            let c = frame.load_u32_le((y*w+x)*4)
+            if (c>>24)!=255u32 { return .None }
+            let key = ((c>>12)&3840u32)|((c>>8)&240u32)|((c>>4)&15u32)
+            let i = key.to_u64()
+            bins[i]+=1
+            if bins[i]>peak { peak=bins[i]; color=c&0xffffffu32 }
+            n+=1
+            x+=dx
+        }
+        y+=dy
+    }
+    if peak*100<n*42 { return .None }
+    // The median per channel avoids picking an antialiased or noisy sample.
+    let hist = Vec.filled(768,0u64)
+    let count = 0u64
+    y=dy/2
+    while y<h {
+        let x=dx/2
+        while x<w {
+            let i = (y*w+x)*4
+            if delta_rgb(frame.load_u32_le(i)&0xffffffu32,color)<=80 {
+                for j in 0..3 { hist[256*j+frame[i+j].to_u64()]+=1 }
+                count+=1
+            }
+            x+=dx
+        }
+        y+=dy
+    }
+    if count*100<n*40 { return .None }
+    let result = 0u32
+    for j in 0..3 {
+        let sum = 0u64
+        for v in 0..256 {
+            sum+=hist[j*256+v]
+            if sum*2>=count { result|=v.to_u32()<<(j*8).to_u32(); break }
+        }
+    }
+    .Some(result)
+}
+
+pub fn layout_sample(frame: [u8], old: [u8], w: u64, h: u64) -> Layout {
+    if w<80 || h<64 || w>4096 || h>4096 || w*h>8388608 { return Layout {} }
+    let .Some(bg) = canvas_color(frame,w,h) else { return Layout {} }
+    let dx=stride(w,480)
+    let dy=stride(h,960)
+    let rows=Vec.with_capacity<InkRow>((h+dy-1)/dy)
+    let y=0u64
+    while y<h {
+        let row=InkRow {}
+        let x=0u64
+        while x<w {
+            let i=(y*w+x)*4
+            let c=frame.load_u32_le(i)&0xffffffu32
+            if delta_rgb(c,bg)>75 {
+                if row.ink==0 { row.left=x.to_u16() }
+                row.right=(x+1).to_u16()
+                row.ink+=1
+            }
+            if old.len()==frame.len() && delta_rgb(c,old.load_u32_le(i)&0xffffffu32)>100 { row.change+=1 }
+            x+=dx
+        }
+        rows.push(row)
+        y+=dy
+    }
+    let slider: Option<Slider> = .None
+    let margin=std.num.max(4u64,h/(dy*80))
+    for j in margin..(rows.len()-margin) {
+        if rows[j].ink.to_u64()*dx*3<w || rows[j-margin].ink.to_u64()*dx*8>w ||
+            rows[j+margin].ink.to_u64()*dx*8>w { continue }
+        slider=slider_at(frame,w,h,j*dy,bg)
+        if slider.is_some() { break }
+    }
+    Layout { background:bg, rows:move rows, slider }
+}
+
+@derive(Copy)
+priv struct Band { top: u64, bottom: u64 }
+
+priv fn bands(samples: Vec<Layout>, start: u64, stop: u64, h: u64) -> Vec<Band> {
+    let accepted: Vec<Band> = []
+    let dy=stride(h,960)
+    let gap=std.num.max(3u64,h/150)
+    let top=0u64
+    let bottom=0u64
+    for row in 0..samples[start].rows.len() {
+        let hit=0u64
+        for i in start..stop {
+            if samples[i].rows[row].ink>=2 { hit+=1 }
+        }
+        if hit*100<stop-start { continue }
+        if bottom==0 || row*dy>bottom+gap {
+            if bottom>top { accepted.push(Band { top,bottom }) }
+            top=row*dy
+        }
+        bottom=std.num.min(h,(row+1)*dy)
+    }
+    if bottom>top { accepted.push(Band { top,bottom }) }
+    accepted
+}
+
+@derive(Copy)
+priv struct Extent {
+    left: u64 = 65535
+    right: u64 = 0
+    ink: u64 = 0
+    changed: u64 = 0
+}
+
+priv fn extent(s: Layout, band: Band, step: u64) -> Extent {
+    let b=Extent {}
+    for i in (band.top/step)..((band.bottom+step-1)/step) {
+        let r=s.rows[i]
+        b.left=std.num.min(b.left,r.left.to_u64())
+        b.right=std.num.max(b.right,r.right.to_u64())
+        b.ink+=r.ink.to_u64()
+        b.changed+=r.change.to_u64()
+    }
+    b
+}
+
+// A burst between long holds is a new graphic. Sustained differences indicate
+// animation. Keep individual holds once, so that changing a caption is one edit.
+priv fn band_parts(c: Clock, samples: Vec<Layout>, start: u64, stop: u64, band: Band, lane: u64) -> Vec<Piece> {
+    let bounds: Vec<Extent> = []
+    let active=0u64
+    let hits=0u64
+    let edges: Vec<u64> = [start]
+    let step=stride(c.height,960)
+    let dy=std.num.min(6u64,std.num.max(2u64,c.height/320))
+    let y0=(band.top-std.num.min(band.top,dy))/2*2
+    let y1=std.num.min(c.height,(band.bottom+dy+1)/2*2)
+    let recent=0u64
+    for i in start..stop {
+        let b=extent(samples[i],band,step)
+        if b.ink>0 { hits+=1 }
+        if i>start {
+            let mass=std.num.max(8u64,b.ink+bounds[i-start-1].ink)
+            if b.changed*60>mass { active+=1 }
+            if b.changed*5>mass {
+                if i>=recent+3 && i>edges[edges.len()-1]+2 && stop-i>=3 { edges.push(i) }
+                recent=i
+            }
+        }
+        bounds.push(b)
+    }
+    if hits==0 { return [] }
+    let moving=active*5>stop-start && active>1
+    if moving { edges=[start] }
+    edges.push(stop)
+    let parts: Vec<Piece> = []
+    for j in 0..(edges.len()-1) {
+        let begin=edges[j]
+        let end=edges[j+1]
+        let l=c.width
+        let r=0u64
+        for f in begin..end {
+            let b=bounds[f-start]
+            l=std.num.min(l,b.left)
+            r=std.num.max(r,b.right)
+        }
+        if r<=l { continue }
+        let margin=std.num.min(10u64,2*stride(c.width,480)+2)
+        let x=(l-std.num.min(l,margin))/2*2
+        let width=std.num.min(c.width,((r+margin+1)/2)*2)-x
+        let height=y1-y0
+        let kind=if moving { "motion" } else { "graphic" }
+        let sample=if moving { begin } else { begin+(end-begin)/2 }
+        parts.push(Piece { start:begin,end,lane,kind,x,y:y0,width,height,sample,hold:!moving })
+    }
+    move parts
+}
+
+// The project has a bounded number of live decoders. Reuse a roll between
+// shots, largest element first, so small captions do not require large textures.
+priv fn plan_layout(mut p: Project, samples: Vec<Layout>, first: u64, end: u64) {
+    if end-first<3 || p.pieces.len()>=2048 { return }
+    let bg=samples[first].background
+    for i in first..end {
+        if p.poses[i].drawing.is_some() || samples[i].rows.is_empty() ||
+            delta_rgb(bg,samples[i].background)>35 { return }
+    }
+    let regions=bands(samples,first,end,p.clock.height)
+    if regions.len()<2 || regions.len()>12 { return }
+    let groups: Vec<Vec<Piece>> = []
+    let area: Vec<u64> = []
+    let sizeable=0u64
+    let controls: Vec<Vec<Shape>> = []
+    for b in regions {
+        if b.bottom-b.top<p.clock.height/20 && controls.is_empty() {
+            let observations: Vec<Slider> = []
+            for i in first..end {
+                let .Some(value)=samples[i].slider else { break }
+                if value.y<b.top || value.y>=b.bottom { break }
+                observations.push(value)
+            }
+            if observations.len()==end-first {
+                controls=trace_slider(observations)
+                if !controls.is_empty() { continue }
+            }
+        }
+        let set=band_parts(p.clock,samples,first,end,b,groups.len())
+        if set.is_empty() { continue }
+        let largest=0u64
+        for part in set { largest=std.num.max(largest,part.width*part.height) }
+        if largest*5>p.clock.width*p.clock.height*3 { return }
+        if largest*100>p.clock.width*p.clock.height { sizeable+=1 }
+        groups.push(move set)
+        area.push(largest)
+    }
+    if sizeable<2 { return }
+    for k in 0..groups.len() {
+        let best=0u64
+        for j in 1..area.len() { if area[j]>area[best] { best=j } }
+        area[best]=0
+        if k==p.rolls.len() { p.rolls.push(Roll {}) }
+        for piece in mut groups[best] {
+            piece.roll=k
+            piece.index=p.rolls[k].frames
+            p.rolls[k].frames+=piece.length()
+            p.rolls[k].width=std.num.max(p.rolls[k].width,padded_size(piece.width))
+            p.rolls[k].height=std.num.max(p.rolls[k].height,padded_size(piece.height))
+            p.pieces.push(piece.clone())
+        }
+    }
+    for i in first..end {
+        p.poses[i].separated=true
+        let shapes=if controls.is_empty() { [] } else { controls[i-first].clone() }
+        p.poses[i].drawing=.Some(Drawing { background:bg, shapes, coverage:0.0 })
+    }
+}
+
+pub fn plan_artwork(mut p: Project, samples: Vec<Layout>) {
+    if samples.len()!=p.poses.len() { return }
+    for j in 0..p.cuts.len() {
+        let start=p.cuts[j]
+        let end=p.cuts.get_cloned(j+1) ?? p.poses.len()
+        plan_layout(mut p,samples,start,end)
+    }
+}

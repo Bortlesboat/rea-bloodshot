@@ -140,20 +140,15 @@ pub fn render(job: Render) -> Option<Verdict>
     project.validate()?
     let track = "$tmp/image.mov"
     let clock = project.clock.clone()
-    if project.plates.is_empty() {
-        let film = scene(move project, .None)?
-        write_movie(job, mut film, b, track)?
-    } else {
-        let src = open_plates(job.dir, project)?
-        defer src.close()
-        let film = scene(move project, .Some(src.plate()))?
-        write_movie(job, mut film, b, track)?
-    }
+    let sources=Vec.new_linear<bloodshot.VideoSource>()
+    defer close_sources(move sources)
+    let film=open_scene(job.dir,move project,mut sources)?
+    write_movie(job, mut film, b, track)?
     let image = if job.still.is_none() && job.mode is .Exact && b.native is .Some(t) {
         native_master(job.dir, tmp, track, clock, t)?
     } else { track }
     let ready = if job.still.is_none() && b.audio_included && !job.silent {
-        mux(job.dir, image, tmp, b, clock.den)?
+        mux(job.dir, image, tmp, take_sound(job.dir,b)?, clock.den)?
     } else { image }
     let verdict: Option<Verdict> = .None
     if job.still.is_none() {

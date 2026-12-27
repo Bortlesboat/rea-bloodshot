@@ -1,0 +1,107 @@
+namespace film
+
+// A silent, seekable three-second counting lesson. There is no mutable
+// simulation state. Seeking to the last picture first gives the same total.
+priv const FPS: u32 = 60u32
+priv const COUNT: u64 = 10
+priv const TURN: u64 = 30
+priv const STEP: u64 = 6
+priv const FALL: u64 = 33
+priv const LAST: u64 = TURN + FALL + STEP*(COUNT-1)
+
+priv fn time(frame: u64) -> u64 { bloodshot.frame_to_ns(frame, bloodshot.Fps(FPS)) }
+
+priv fn landed(ns: u64) -> u64 {
+    let n = 0u64
+    for i in 0..COUNT {
+        if ns >= time(TURN + STEP*i + FALL) { n += 1 }
+    }
+    n
+}
+
+// A short wind-up before release. The second row waits its turn and
+// each row keeps enough separation for a clean reading of the count.
+priv fn lift(ns: u64, at: u64) -> f32 {
+    let u = bloodshot.ramp(ns, time(at-29), time(at)-time(at-29))
+    56.0*u*(1.0-u)
+}
+
+priv fn capsule(mut v: ui.View<bloodshot.PreviewMsg>, id: str, x: f32, y: f32, w: f32, h: f32, rgb: u32) {
+    let _ = bloodshot.draw_panel_spec(mut v, id, ui.Rect.new(x, y, w, h),
+        bloodshot.PanelSpec { radius: h/2.0, fill: ui.Color.from_rgb(rgb, 1.0) })
+}
+
+@derive(Copy)
+pub struct Jar {}
+
+impl bloodshot.Painter for Jar {
+    fn draw(r: Jar, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let ns = sample.t_ns
+        let n = landed(ns)
+        let recap = bloodshot.ease_at(.QuadInOut, bloodshot.ramp(ns, time(LAST), time(53)))
+        let raise = 124.0*recap
+        let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x10122d, 1.0)) })
+        v.stack("root", ui.Box { style: paper, w: .Fill, h: .Fill }) { mut v =>
+            bloodshot.draw_text_spec(mut v, mut stage, "question", "How many landed?",
+                bloodshot.TextSpec { x: 46.0, y: 64.0, size_pt: 27.0, face: ui.FACE_BOLD, ink: ui.Color.from_rgb(0xfff3dd, 1.0) })
+            capsule(mut v, "tray", 26.0, 364.0-raise, 308.0, 123.0, 0x303469)
+            for i in 0..COUNT {
+                let release = TURN + STEP*i
+                let f = bloodshot.ramp(ns, time(release), time(release+FALL)-time(release))
+                let x = 76.0 + (i%5).to_f32()*52.0
+                let home = 143.0 + (1-i/5).to_f32()*59.0
+                let y = home - lift(ns, release) + (253.0-5.0*(1-i/5).to_f32())*f*f - raise
+                let ink = if i<n { 0x32e4c3u32 } else { 0xffbb3bu32 }
+                capsule(mut v, "shadow$i", x-21.0, y-17.0, 42.0, 42.0, 0x171740)
+                capsule(mut v, "bead$i", x-21.0, y-21.0, 42.0, 42.0, ink)
+                capsule(mut v, "reflection$i", x-11.0, y-13.0, 9.0, 9.0, 0xfff5ce)
+            }
+            // Once all ten are down, take one last count by fives.
+            for row in 0..2 {
+                let u = bloodshot.ramp(ns, time(LAST+row*22), time(28))
+                let w = 5.0 + 247.0*bloodshot.ease_at(.QuadInOut, u)
+                let a = bloodshot.ease_at(.QuadInOut, std.num.min<f32>(1.0, u*4.0))
+                let _ = bloodshot.draw_panel_spec(mut v, "underline$row",
+                    ui.Rect.new(54.0,476.0-row.to_f32()*56.0-raise,w,5.0),
+                    bloodshot.PanelSpec { radius: 2.5, fill: ui.Color.from_rgb(0x97ffea, a) })
+            }
+            bloodshot.draw_text_spec(mut v, mut stage, "total", "$n / $COUNT",
+                bloodshot.TextSpec { x: 108.0, y: 521.0-raise, size_pt: 42.0, face: ui.FACE_BOLD, ink: ui.Color.from_rgb(0x97ffea, 1.0) })
+        }
+    }
+}
+
+priv fn jar() -> bloodshot.Scene<Jar> fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Question")
+    seq.seek(time(TURN))
+    let _ = seq.beat("Release")
+    seq.seek(time(TURN+FALL))
+    let _ = seq.beat("First landing")
+    seq.seek(time(LAST))
+    let _ = seq.beat("Last landing")
+    seq.seek(time(180))
+    let spec = bloodshot.CanvasSpec {
+        width_px: bloodshot.EvenPx(360u32), height_px: bloodshot.EvenPx(640u32), scale: .OneX,
+        fps: bloodshot.Fps(FPS), shutter_samples: bloodshot.SubSamples(1u8), shutter_deg: bloodshot.ShutterDeg(0u16)
+    }
+    bloodshot.Scene<Jar> { title: "Into the jar", spec, duration_ns: time(180),
+        tl: seq.compile_timeline()?, rig: Jar {}, cuts: [], audio: [], auto_glide: true }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(jar()?) } catch { e => { std.sys.Stdio.eprintln(e.detail); 1u8 } }
+    }
+}
+
+test "the count changes on contact" {
+    assert landed(time(62)) == 0 && landed(time(63)) == 1
+    assert landed(time(116)) == 9 && landed(time(117)) == 10
+    assert landed(time(0)) == 0
+    for i in 0..COUNT {
+        let hit = TURN + FALL + i*STEP
+        assert landed(time(hit-1)) == i && landed(time(hit)) == i+1
+        assert lift(time(TURN+i*STEP),TURN+i*STEP) == 0.0
+    }
+}

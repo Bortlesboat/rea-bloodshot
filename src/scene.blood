@@ -13,6 +13,7 @@ pub struct Motion {
 
 @derive(std.Json)
 pub struct Pose {
+    pub separated: bool = false
     pub drawing: Option<Drawing> = .None
     pub plate: Option<u64> = .None
     pub motion: Motion = Motion {}
@@ -44,11 +45,14 @@ pub struct Project {
     pub poses: Vec<Pose>
     pub plates: Vec<u64> = []
     pub panorama: Option<Panorama> = .None
+    pub pieces: Vec<Piece> = []
+    pub rolls: Vec<Roll> = []
     pub overlays: Vec<Overlay> = []
 }
 
 pub fn Project.validate(p: Project) fails { bloodshot.Error } {
     checked_clock(p.clock)?
+    validate_art(p)?
     if p.panorama is .Some(s) { s.validate(p)? }
     let n = p.clock.pts.len()
     if p.version != 1 || p.poses.len() != n || p.cuts.is_empty() || p.cuts[0] != 0 {
@@ -129,6 +133,7 @@ pub struct Rig {
     pub ox: f32 = 0.0
     pub oy: f32 = 0.0
     pub plates: Option<bloodshot.VideoPlate>
+    pub rolls: Vec<bloodshot.VideoPlate> = []
     pub matte: Option<u32> = .None
     pub show_overlays: bool = false
 }
@@ -211,6 +216,9 @@ impl bloodshot.Painter for Rig {
                     let rect = ui.Rect.new(-rig.ox,-rig.oy,rig.full_w,rig.full_h)
                     stage.video_clipped(video,t,rect,clip,1.0,false)
                 } else { stage.video(video,t,clip,1.0) }
+            }
+            if pose.separated {
+                draw_art(rig,frame,ui.Rect.new(0.0,0.0,sample.vw_pt,sample.vh_pt),mut stage,v)
             }
             // Bloodshot composites images after panels within a layer. Seal
             // the image before opening a distinct foreground pre-composition.

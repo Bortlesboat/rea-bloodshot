@@ -23,6 +23,7 @@ pub struct TimelineProof {
     pub frames: u64
     pub matched_frames: u64 = 0
     pub matched_before_detail: u64 = 0
+    pub audio: Option<AudioProof> = .None
     pub pixels_per_frame: u64
     pub corrected_pixels: u64 = 0
     pub correction_scale: u64 = 1
@@ -286,24 +287,15 @@ priv fn correction_reel(pass: NativePass, source: str, mut film: bloodshot.Scene
     end_preview(move pipe)?
 }
 
-/// Produce an independent, silent native editor package. It has no reference
-/// to the source, the master, executable project code, or the analysis folder.
-pub fn timeline(source: str, output: str) -> TimelineProof
-    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost, bloodshot.Host } fails { bloodshot.Error } {
-    let .Some(driver) = std.sys.Env.var("REA_ENGINE_DRIVER") else { fail bloodshot.err(.Io,"run timeline through ./rea") }
-    let p = load_project(source)?
-    let b = load_breakdown(source)?
-    check_pair(p,b)?
-    let n = p.poses.len()
-    if !p.overlays.is_empty() { fail bloodshot.err(.Verify,"use the original scene for a verified timeline") }
-    let dir = prepare(output)?
-    errdefer { std.sys.Fs.remove_tree(dir) ?? () }
-    let tmp = scratch(dir)?
-    defer { std.sys.Fs.remove_tree(tmp) ?? () }
+/// Materialize the common project once, before any proof-specific correction
+/// media. The editable text variant also starts with these exact assets.
+pub fn editor_assets(source:str,dir:str,p:Project,b:Breakdown)->Edit
+    needs {std.sys.Fs,std.sys.Process,bloodshot.Host} fails {bloodshot.Error} {
+    carry_art(source,dir,p)?
+    prepare_banks(source,dir,p)?
     let edit = portable_edits(dir,p,b)?
-    let clock = p.clock.clone()
     write_new("$dir/clock.json",std.json.encode(p.clock))?
-    if !p.plates.is_empty() {
+    if !p.plates.is_empty() && !edit.packed {
         let keys = open_plates(source,p)?
         defer keys.close()
         let raw = std.bytes.Bytes.zeroed(keys.info.frame_bytes())
@@ -321,8 +313,35 @@ pub fn timeline(source: str, output: str) -> TimelineProof
             }
         }
     }
+    move edit
+}
+
+/// Produce an independent native editor package with no dependency
+/// on the source, the master, executable project code, or the analysis folder.
+pub fn timeline(source: str, output: str) -> TimelineProof
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost, bloodshot.Host } fails { bloodshot.Error } {
+    let .Some(driver) = std.sys.Env.var("REA_ENGINE_DRIVER") else { fail bloodshot.err(.Io,"run timeline through ./rea") }
+    let p = load_project(source)?
+    let b = load_breakdown(source)?
+    check_pair(p,b)?
+    let n = p.poses.len()
+    if !p.overlays.is_empty() { fail bloodshot.err(.Verify,"use the original scene for a verified timeline") }
+    let dir = prepare(output)?
+    errdefer { std.sys.Fs.remove_tree(dir) ?? () }
+    let tmp = scratch(dir)?
+    defer { std.sys.Fs.remove_tree(tmp) ?? () }
+    let edit=editor_assets(source,dir,p,b)?
+    let clock=p.clock.clone()
     let result = TimelineProof { frames:n, pixels_per_frame:b.width*b.height, source_sha256:b.source_sha256.clone(),
         clock_sha256:time_digest(p.clock), rate:edit_rate(p.clock) }
+    if b.audio_included {
+        let track=take_sound(source,b)?
+        let _=std.sys.Fs.copy_file(local_file("$source/audio.wav")?,"$dir/audio.wav") catch {
+            e=>fail bloodshot.err(.Io,"cannot copy included sound to the editor")
+        }
+        if audio_proof("$dir/audio.wav")?.audio_sha256!=track.audio_sha256 {fail bloodshot.err(.Audio,"sound copy failed")}
+        result.audio=.Some(move track)
+    }
     std.sys.Stdio.eprintln("Measuring native project layers")
     let pass = NativePass { driver, dir:dir.clone(), tmp:tmp.clone(), width:b.width,height:b.height }
     let native = composite_hashes(pass,"layers",n)?
@@ -331,13 +350,10 @@ pub fn timeline(source: str, output: str) -> TimelineProof
         result.matched_before_detail=n
         result.corrected=Vec.filled(n,0u64)
         write_new("$dir/finished.json",bloodshot.read_text_file("$dir/layers.json")?)?
-    } else if p.plates.is_empty() {
-        let film = scene(move p, .None)?
-        correction_reel(pass,source,mut film,b,native,mut result)?
     } else {
-        let keys = open_plates(source,p)?
-        defer keys.close()
-        let film = scene(move p,.Some(keys.plate()))?
+        let sources=Vec.new_linear<bloodshot.VideoSource>()
+        defer close_sources(move sources)
+        let film=open_scene(source,move p,mut sources)?
         correction_reel(pass,source,mut film,b,native,mut result)?
     }
     pass.mattes=opacity_flags(result)?
@@ -368,7 +384,7 @@ pub fn editor_folder(dir: str) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.lstat("$dir/proof.json")).is_ok() && (try std.sys.Fs.lstat("$dir/scene.json")).is_err()
 }
 
-pub fn editor_reference(dir: str) -> (Clock, Fingerprints, Vec<bool>) needs { std.sys.Fs } fails { bloodshot.Error } {
+pub fn editor_reference(dir: str) -> (Clock, Fingerprints, Vec<bool>, Option<AudioProof>) needs { std.sys.Fs } fails { bloodshot.Error } {
     let raw = bloodshot.read_text_file(local_file("$dir/clock.json")?)?
     let c = std.json.decode<Clock>(raw) catch { e => fail bloodshot.err(.Verify,"invalid editor clock") }
     checked_clock(c)?
@@ -385,7 +401,8 @@ pub fn editor_reference(dir: str) -> (Clock, Fingerprints, Vec<bool>) needs { st
         if hash.len()!=64 { fail bloodshot.err(.Verify,"incomplete editor frame hash") }
     }
     let refs = Fingerprints { width:c.width,height:c.height,hashes:p.sha256.clone() }
-    (move c,move refs,opacity_flags(p)?)
+    let mattes=opacity_flags(p)?
+    (move c,move refs,move mattes,p.audio.clone())
 }
 
 @derive(std.Json)
@@ -443,7 +460,7 @@ pub fn render_editor(job: Render, tmp: str) -> Option<Verdict>
     needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, bloodshot.Host } fails { bloodshot.Error } {
     if job.captions { fail bloodshot.err(.Cli,"burn captions from the analysis project") }
     let .Some(driver) = std.sys.Env.var("REA_ENGINE_DRIVER") else { fail bloodshot.err(.Io,"run render through ./rea") }
-    let (clock,original,mattes) = editor_reference(job.dir)?
+    let (clock,original,mattes,sound) = editor_reference(job.dir)?
     if job.still is .Some(i) && i>=clock.pts.len() { fail bloodshot.err(.Cli,"frame $i is out of range") }
     let name = if job.mode is .Exact { "finished" } else { "layers" }
     let pass = NativePass { driver, dir:job.dir.clone(), tmp:tmp.clone(), width:clock.width,height:clock.height,mattes:move mattes }
@@ -455,13 +472,16 @@ pub fn render_editor(job: Render, tmp: str) -> Option<Verdict>
     let path = if job.still.is_some() { "$tmp/frame.png" } else { "$tmp/export.mov" }
     stream_editor(pass,name,clock,frames.hashes,job.still,path)?
     let result: Option<Verdict> = .None
+    let ready=if job.still.is_none() && !job.silent && sound is .Some(track) {
+        mux(job.dir,path,tmp,track,clock.den)?
+    } else {path}
     if job.still.is_none() {
-        let out = probe(path)?
-        let decoded = fingerprints(path)?
+        let out = probe(ready)?
+        let decoded = fingerprints(ready)?
         insist(compare(clock,frames,out,decoded)?)?
         result=.Some(compare(clock,original,out,decoded)?)
     }
-    publish(path,job.out)?
+    publish(ready,job.out)?
     move result
 }
 

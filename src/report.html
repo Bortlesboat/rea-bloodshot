@@ -120,7 +120,7 @@ svg{flex:none}
 <div class="row"><span id="shotno" class="shotno"></span><div><button id="prev" aria-label="Previous shot">‹</button> <button id="next" aria-label="Next shot">›</button></div></div>
 <div><h2 id="method"></h2><div id="timing" class="small"></div></div>
 <div><div id="swatches" class="swatches"></div><div id="colors" class="small"></div></div>
-<dl><dt>Motion</dt><dd id="motion"></dd><dt>Light</dt><dd id="light"></dd><dt>Traced</dt><dd id="trace"></dd></dl>
+<dl><dt>Motion</dt><dd id="motion"></dd><dt>Light</dt><dd id="light"></dd><dt>Scene</dt><dd id="trace"></dd></dl>
 <p id="plan"></p>
 <details id="sheet">
 <summary>Review this shot</summary>
@@ -180,7 +180,17 @@ if(ceiling){
 write('sampling',p.length===s.frames?'All frames previewed':num(p.length)+' previews, every frame measured');
 write('verdict',v?.exact?'All decoded frames, aspect, color tags, presentation intervals and duration matched at export.'+
     (v.native_format?' Every '+v.native_format+' sample also matched.':''):'No exported master was checked.');
-write('scene',num(s.traced)+' fully traced frames, '+num(s.hybrid)+' traced foregrounds, '+num(s.plates)+(s.plates===1?' key picture, ':' key pictures, ')+size(s.detail_bytes)+' of display corrections.'+(s.native_detail_bytes?' Native planes used '+size(s.native_detail_bytes)+' more.':''));
+const pct=(100*b.frames.reduce((total,f)=>total+f.changed_pixels,0)/(s.width*s.height*s.frames));
+const sceneStats=[];
+if(s.pieces) sceneStats.push(num(s.pieces)+' independent graphics across '+num(s.layered)+' frames');
+if(s.traced) sceneStats.push(num(s.traced)+' fully traced frames');
+if(s.hybrid) sceneStats.push(num(s.hybrid)+' traced foregrounds');
+if(s.with_shapes) sceneStats.push(num(s.with_shapes)+' frames with editable shapes');
+if(s.plates) sceneStats.push(num(s.plates)+(s.plates===1?' key picture':' key pictures'));
+if(s.rejected_motion) sceneStats.push(num(s.rejected_motion)+' motion estimates discarded');
+write('scene',(sceneStats.length?sceneStats.join(' · ')+'. ':'')+
+    (pct>0&&pct<.01?'<0.01':pct.toFixed(2))+'% of displayed pixels needed correction ('+size(s.detail_bytes)+').'+
+    (s.native_detail_bytes?' Native planes used '+size(s.native_detail_bytes)+' more.':''));
 write('layout',b.verified_layout?'Bloodshot found no layout issues.':'Review bloodshot-qa.json for flagged frames.');
 write('audio',!b.audio_present?'No audio stream.':(b.audio_included?'PCM24 included.':'Silent export.')+(b.integrated_lufs!=null?' '+b.integrated_lufs.toFixed(1)+' LUFS.':''));
 write('hash',b.source_sha256);
@@ -251,7 +261,12 @@ function select(k){
     $('key').min=a.start;$('key').max=a.end-1;$('key').value=mark.key;
     titleShot();write('method',a.method);
     write('timing',time(a.start_ns)+' – '+time(a.end_ns)+' · '+(a.end-a.start)+' frames');
-    write('motion',a.motion);write('light',a.lighting);write('trace',a.frames_hybrid?(a.frames_traced? a.frames_traced+' full frames, ':'')+a.frames_hybrid+' foregrounds':a.frames_traced+' of '+(a.end-a.start)+' frames');
+    write('motion',a.motion);write('light',a.lighting);
+    write('trace',a.frames_layered?
+        num(a.still_graphics)+' held · '+num(a.motion_graphics)+' moving'+
+        (a.frames_with_shapes?' · shapes in '+num(a.frames_with_shapes)+' frames':''):
+        a.frames_hybrid?(a.frames_traced?a.frames_traced+' full frames, ':'')+a.frames_hybrid+' foregrounds':
+        a.frames_traced+' of '+(a.end-a.start)+' frames traced');
     write('plan',a.plan);
     $('swatches').replaceChildren();
     for(const hex of b.looks[j].palette){

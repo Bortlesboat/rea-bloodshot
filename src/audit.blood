@@ -1,0 +1,102 @@
+namespace rea
+
+// A time window in PictureQaScanner counts pictures. Reject variable exposure
+// times instead of making a per-second claim from the average frame rate.
+pub fn audit_rate(c: Clock) -> f64 fails { bloodshot.Error } {
+    let step = c.ns(c.pts.len()).to_f64() / c.pts.len().to_f64()
+    let fps = 1000000000.0 / step
+    if !(fps >= 1.0 && fps <= 240.01) {
+        fail bloodshot.err(.Cli, "picture audit supports delivery rates from 1 to 240 fps")
+    }
+    let tick = c.num.to_f64() * 1000000000.0 / c.den.to_f64()
+    let tolerance = std.num.min(step * 0.125, tick) + 1.0
+    for i in 1..c.pts.len() {
+        if (c.ns(i).to_f64() - i.to_f64() * step).abs() > tolerance {
+            fail bloodshot.err(.Cli, "variable exposure at frame $i. Audit the constant-rate delivery")
+        }
+    }
+    fps
+}
+
+// Use a second scanner just for the join. The main report has exactly N
+// frames, so looping cannot hide a black tail or change a freeze duration.
+priv fn scan_delivery(path: str, c: Clock, wrap: bool, strict: bool)
+    -> (bloodshot.PictureQaReport, Option<bloodshot.PictureQaReport>, u64)
+    needs { std.sys.Process } fails { bloodshot.Error } {
+    let fps = audit_rate(c)?
+    let cfg = bloodshot.PictureQaConfig {
+        fail_on_black_edges: strict, fail_on_low_luma: strict, fail_on_frozen: strict,
+    }
+    let whole = bloodshot.PictureQaScanner.new(c.width.to_u32(), c.height.to_u32(), fps, cfg)
+    let seam = bloodshot.PictureQaScanner.new(c.width.to_u32(), c.height.to_u32(), fps, cfg)
+    let count = c.pts.len()
+    let side = std.f64.ceil(fps).to_u64()
+    let tail = std.num.min(side, count)
+    let n = c.width * c.height * 3
+    let pending = std.bytes.Bytes.with_capacity(n)
+    let pipe = plane_reader(path, "rgb24", false)?
+    try {
+        for i in 0..count {
+            while pending.len() < n {
+                let got = pipe.read_stdout_some(mut pending) catch { e => fail bloodshot.err(.Io, "cannot decode frame $i") }
+                if got == 0 { fail bloodshot.err(.Verify, "incomplete frame $i") }
+            }
+            let rgb = pending.view_of()[0..n]
+            whole.push_rgb(rgb)
+            if wrap && i >= count-tail { seam.push_rgb(rgb) }
+            pending.consume(n)
+        }
+        check_reader(mut pipe, mut pending)?
+    } catch { e => { pipe.abort(); fail e } }
+    finish_reader(move pipe)?
+    if !wrap { return (whole.finish(), .None, 0) }
+    // Replay at least a second after the cut even for a subsecond loop.
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = ["-nostdin", "-v", "error", "-xerror", "-filter_threads", "1", "-protocol_whitelist", "file",
+        "-stream_loop", "-1", "-i", path.clone(), "-map", "0:v:0", "-frames:v", "$side",
+        "-fps_mode", "passthrough", "-threads:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+    let head = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+        e => fail bloodshot.err(.Io, "cannot decode the loop seam")
+    }
+    try {
+        for i in 0..side {
+            let raw = read_planes(mut head, mut pending, n)?
+            seam.push_rgb(raw.view_of()[0..n])
+        }
+        check_reader(mut head, mut pending)?
+    } catch { e => { head.abort(); fail e } }
+    finish_reader(move head)?
+    (whole.finish(), .Some(seam.finish()), tail)
+}
+
+pub fn audit(args: Vec<str>) -> u8
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { bloodshot.Error } {
+    let wrap = false
+    let sound = false
+    let strict = false
+    for i in 2..args.len() {
+        if args[i]=="--loop" && !wrap { wrap = true }
+        else if args[i]=="--sound" && !sound { sound = true }
+        else if args[i]=="--strict" && !strict { strict = true }
+        else { fail bloodshot.err(.Cli, "audit accepts --loop, --strict and --sound once each") }
+    }
+    let path = local_file(args[1])?
+    let c = probe(path)?
+    checked_clock(c)?
+    let hash = file_digest(path)?
+    let (pic, looped, split) = scan_delivery(path, c, wrap, strict)?
+    let ok = pic.passed
+    let seam = "null"
+    if looped is .Some(j) { seam = j.to_json(); ok = ok && j.passed }
+    let audio = "null"
+    if sound {
+        let dir = scratch(std.sys.Env.var("TMPDIR") ?? "/tmp")?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+        let a = audit_sound(path,dir)?
+        audio = a.to_json()
+        ok = ok && a.passed
+    }
+    if file_digest(path)? != hash { fail bloodshot.err(.Verify,"source changed during audit") }
+    bloodshot.measure_stdout("{\"passed\":$ok,\"source_sha256\":\"$hash\",\"picture\":${pic.to_json()},\"join_frame\":$split,\"loop\":$seam,\"audio\":$audio}\n")?
+    if ok {0u8} else {1u8}
+}

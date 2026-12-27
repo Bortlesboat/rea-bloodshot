@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+base="${1:-$HOME/.agents/skills}"
+mkdir -p "$base"
+if [[ ! "$base/rea" -ef "$root/skills/rea" ]]; then
+    if [[ -L "$base/rea" || -e "$base/rea" ]]; then echo "Skill already exists: $base/rea" >&2; exit 1; fi
+    ln -s "$root/skills/rea" "$base/rea"
+fi
+printf '%s\n' "$base/rea/SKILL.md"

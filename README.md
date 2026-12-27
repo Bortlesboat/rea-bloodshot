@@ -1,8 +1,8 @@
 # Rea for Bloodshot
 
-Reconstruct a local video as editable [Bloodshot](https://github.com/anomalyco/bloodshot) scenes, inspect the shots, and check the result against every decoded frame. Rea runs locally in Blood. FFmpeg handles codecs and an independent decode. There is no service account, inference API, model download or background daemon.
+Make an original [Bloodshot](https://github.com/anomalyco/bloodshot) film in Blood, or take apart a local video and check a reconstruction against every decoded frame. Rea uses the same pinned Bloodshot engine for drawing, editing and quality checks. FFmpeg handles codecs and the independent decode. Processing stays local.
 
-This is a clean-room reimplementation of the local reconstruction workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/1915b89e05c92f9b7b83714ad3b73e23125e8a5b/docs/en/cli.md). The source, algorithms and tests here were written independently. Shot decisions and corrections live in each project. The tool omits hosted generation, production-origin guesses, global memory, OCR, speech recognition and stem separation.
+This is a clean-room reimplementation of the local reconstruction workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/1915b89e05c92f9b7b83714ad3b73e23125e8a5b/docs/en/cli.md). The source, algorithms and tests here were written independently. Shot decisions and corrections live in each project. The core needs no service account, model download or daemon. Optional local text recognition uses Tesseract. There is no cloud generation, speech transcription or stem separation.
 
 ```sh
 ./rea setup
@@ -15,6 +15,25 @@ Open `take/report.html` to play the reference, see the uncorrected Bloodshot rec
 
 Use a new output path each time. Keep the entire take private. Its key pictures, differences, previews, captions and optional sound can reproduce source material.
 
+## Make an original film
+
+```sh
+./scripts/install-skill
+./rea direct examples/original --check
+./rea direct examples/original --lint
+./rea direct examples/original --test
+./rea direct examples/original --dev --stills poses --at f0,f63,f117
+./rea direct examples/original -- --lint --json
+./rea direct examples/original --render lesson.mp4 --backend ffmpeg
+./rea audit examples/original/lesson.mp4 --strict
+```
+
+The installer links the [Rea skill](skills/rea/SKILL.md) from this checkout into `~/.agents/skills/rea`. The CLI also works without the skill. Copy [examples/original](examples/original/) into your own directory and put trusted top-level `.blood` files in namespace `film`. Run from a shell with access to the checkout. Rea creates a temporary workspace next to the pinned engine, supplies the package manifest and compiles `film.main`. Assets and relative outputs resolve from the **film directory**. The engine checkout stays unchanged.
+
+`--check`, `--lint` and `--test` immediately after the directory run Blood compiler checks. Use `--` to send a matching option to the film. In the example, `-- --lint --json` checks the whole scene with Bloodshot. The default is a release build. `--dev` compiles a faster development build and forwards the rest to the film. `--build` prints the compiled path for repeated use until the next build. Run that executable from the film directory.
+
+For several references, survey each into its own directory. Mark each source’s role, review proposed boundaries, and record which framing, timing or transitions explain your new subject. A survey uses the local video file. An original film can use just the observations without any source pixels or sound.
+
 ## Take it into Bloodshot
 
 ```sh
@@ -26,13 +45,15 @@ Use a new output path each time. Keep the entire take private. Its key pictures,
 ./rea project render editor/finished.json --engine vulkan --frame-hashes -o preview.mp4
 ```
 
-`timeline` creates a portable, silent project from a saved take without opening the original video or master. It uses native solid generators, animated transforms, shot markers and still backgrounds. Use **layers.json** to change the artwork. **finished.json** adds transparent correction tracks only where the native renderer differed. Hide those tracks before changing the recovered layers. A correction is valid for the original composition.
+`timeline` creates a portable project from a saved take without opening the original video or master. It uses native generators, animated transforms, shot markers, still backgrounds and rectangular regions of moving art. When a take includes sound, the editor carries the PCM file and the timing evidence. The native picture JSON is silent. Use `./rea render editor` to include that sound. Use **layers.json** to change the artwork. **finished.json** adds transparent correction tracks only where the native renderer differed. Hide those tracks before changing the recovered layers. A correction is valid for the original composition.
 
 For a tracked pan, Rea tests whether one still can explain a series of integer translations. It joins newly revealed pixels into the background only if every overlapping pixel agrees. A direction change can reveal both edges of the same background. Other shots use traced shapes, foregrounds over stills, or measured camera transforms on key pictures.
 
+On suitable flat backgrounds, Rea separates motion bands from held labels. Each piece gets a position and an interval. A recognized slider becomes an animated track and knob. Held regions share a lossless media file, with one sample per hold, so a project can contain more than 64 stills. The default cut detector also checks local changes within a mostly fixed layout. `--threshold` selects the global change detector alone.
+
 Rea checks Bloodshot’s Vulkan readback before video compression. `proof.json` records a SHA-256 digest for every reconstructed display frame and the number of color pixels that needed replacement. If filtering introduces a one-level error near an edge, Rea retries with four identical texture samples per correction pixel and checks the whole timeline again. The example MP4 above is a lossy viewing copy.
 
-`./rea render editor` asks the native compositor for each finished picture and uses `clock.json` to restore the original presentation intervals in a silent lossless BGRA8 MOV. It needs only the editor folder. A changed composition, invalid clock or failed decode blocks delivery. Use `./rea frame editor 0 -o still.png` for one picture. After changing `layers.json`, use `./rea render editor --edit -o revised.mov` to omit the correction track. The edited movie is checked against the edited GPU render. The returned verdict measures the changes against the reference. Keep `take/master.mov` for full native sample depth and any opted-in sound.
+`./rea render editor` asks the native compositor for each finished picture and uses `clock.json` to restore the original presentation intervals in a lossless BGRA8 MOV. Add `--silent` to drop any included sound. It needs only the editor folder. A changed composition, invalid clock or failed decode blocks delivery. Use `./rea frame editor 0 -o still.png` for one picture. After changing `layers.json`, use `./rea render editor --edit -o revised.mov` to omit the correction track. The edited movie is checked against the edited GPU render. The returned verdict measures the changes against the reference. Keep `take/master.mov` for full native sample depth.
 
 A take also includes **edit.json** after a successful remake. It cuts the checked master into one picture-addressed clip per shot. If Rea found drawable geometry, **take/layers.json** substitutes native generators for those portions. These quick projects can reference the master. The separate `editor` folder above is self-contained.
 
@@ -75,6 +96,31 @@ Only `film` compiles the take’s `film.blood`. Review third-party code first. I
 
 Sound delivery is opt-in. Use `--sound` for supplied speech or effects. The first audio stream becomes time-aligned PCM24 with a checked sample hash. Use `--silent` to omit sound on replay. An embedded text track or `--srt FILE` supplies timed SRT and ASS files. Edit `captions.srt` and run `./rea render take --edit --burn-captions -o titled.mov` to typeset the cues with Bloodshot.
 
+### Edit recognized lettering
+
+```sh
+./rea setup-ocr
+./rea lettering take -o type-draft
+./rea project validate type-draft/type.json
+./rea project still type-draft/type.json --engine vulkan --at f0 -o lettering.png
+```
+
+This optional pass looks at held pieces on a solid background. It compares English OCR on a contrast mask and the original art, estimates lines, size, alignment and color spans, and writes candidate native text clips into **type.json**. Inspect **recognition.json** for each decision and **layers.json** for the original artwork. Uncertain pieces stay images. Review the spelling, font and placement before using the draft. These type substitutions are approximate. Keep the checked editor for exact playback.
+
+On the tested Linux host, `setup-ocr` uses an existing Tesseract installation with English data or extracts packages from the local APT indexes under `target/ocr`. `REA_TESSERACT` can point to an existing executable. Only `lettering` needs this tool.
+
+### Inspect the delivered movie
+
+```sh
+./rea audit delivery.mp4 --loop --strict --sound > audit.json
+./rea verify input.mp4 take/master.mov --sound
+./rea verify input.mp4 from-bloodshot.mov --bgra --sound
+```
+
+Use the sound checks for a take imported with `--sound`. `verify` checks the audio’s decoded PCM24 hash, sample rate, channels and timing against the source. `audit` checks one delivery on its own. It streams decoded RGB through Bloodshot’s picture scanner, with frame spans and positions for flashes, black edges, low luminance and freezes. Small-patch flash notices stay advisory. `--strict` makes picture-health warnings fatal. `--loop` adds a separate tail-to-head scan without changing the frame count in the main result. The scanner expects constant-rate video from 1 to 240 fps and allows timestamp rounding. Reconstruction and comparison still support variable timing.
+
+For delivery audio, `audit --sound` analyzes up to 256 MiB of decoded stereo at 48 kHz with the engine’s loudness, clipping, DC, seam, stereo and noise checks. Inspect both the report and the actual footage. Automated checks cannot judge the script, casting, permissions or whether every person will find a moving pattern comfortable.
+
 ## Installation and limits
 
 The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, unzip, xz, APT indexes including Universe, GCC host libraries, the usual X11, Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. Software Vulkan works. Setup downloads Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1.4 shared, fonts and headers below `target/`. The release archives have pinned checksums. The [pinned Bloodshot revision](https://github.com/anomalyco/bloodshot/commit/d3585dc2473cb2bb86b89c405bec1aa82001fc01) supplies Blood 0.0.23 and its packages. Setup needs a network connection and does no system installation. The first project or film command can compile additional local tools.
@@ -101,7 +147,7 @@ Use `./rea render editor` or `./rea frame editor` to apply the following display
 ./rea lint
 ./rea test
 ./rea test --release
-REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film
+REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_TEST_OCR=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film
 ```
 
-The end-to-end suite uses `jq` and generates its own footage locally. `--film` also renders a standalone editor for every fixture. `REA_TEST_CODECS=1` exercises the additional encoders in the pinned Linux toolchain. `REA_TEST_LARGE=1` includes UHD, long sequences and an 8K boundary test. The optional package validator uses `uvx videomd==1.2.0`. Verification returns 0 for a match and 1 for a mismatch or processing failure. Invalid CLI arguments return 2. `compare` writes diagnostics even when videos differ. See [verification results](docs/verification.md) for the tested scope and upstream failures.
+The end-to-end suite uses `jq` and generates its own footage locally. `--film` also renders a standalone editor for every fixture. After `./rea setup-ocr`, `REA_TEST_OCR=1` includes editable lettering. `REA_TEST_CODECS=1` exercises the additional encoders in the pinned Linux toolchain. `REA_TEST_LARGE=1` includes UHD, long sequences and an 8K boundary test. The optional package validator uses `uvx videomd==1.2.0`. Verification returns 0 for a match and 1 for a mismatch or processing failure. Invalid CLI arguments return 2. `compare` writes diagnostics even when videos differ. See [verification results](docs/verification.md) for the tested scope and upstream failures.

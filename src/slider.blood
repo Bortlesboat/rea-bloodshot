@@ -1,0 +1,144 @@
+namespace rea
+
+/// A slider is a long unbroken line with a moving, raised thumb. The
+/// foreground can be extremely small relative to a high resolution frame.
+@derive(Copy)
+pub struct Slider {
+    pub lo: u64
+    pub hi: u64
+    pub y: u64
+    pub x: u64
+    pub diameter: u64
+    pub thickness: u64
+    pub ink: u32
+    pub left: u32
+    pub right: u32
+}
+
+priv fn color_at(px: [u8], w: u64, x: u64, y: u64) -> u32 {
+    px.load_u32_le((y*w+x)*4)&0xffffffu32
+}
+
+// Reject rules, underlines, dashed paths and text. The handle must protrude
+// above AND below the baseline in one compact, roughly round cluster.
+pub fn slider_at(px: [u8], w: u64, h: u64, y: u64, bg: u32) -> Option<Slider> {
+    let margin=std.num.max(8u64,std.num.min(64u64,h/50))
+    if y<margin || y+margin>=h { return .None }
+    let lo=w
+    let hi=0u64
+    let count=0u64
+    for x in 0..w {
+        if delta_rgb(color_at(px,w,x,y),bg)<50 { continue }
+        lo=std.num.min(lo,x)
+        hi=x+1
+        count+=1
+    }
+    if count<w/3 || count*10<(hi-lo)*9 { return .None }
+    let top=y
+    let last=y
+    for k in 0..2 {
+        for j in 1..margin {
+            let row=if k==0 { y-j } else { y+j }
+            let ink=0u64
+            for x in lo..hi {
+                if delta_rgb(color_at(px,w,x,row),bg)>55 { ink+=1 }
+            }
+            if ink*2<hi-lo { break }
+            top=std.num.min(top,row)
+            last=std.num.max(last,row)
+        }
+    }
+    let thick=last-top+1
+    if thick*3>margin || thick*20>count { return .None }
+    let l=w
+    let r=0u64
+    let at=(top+last)/2
+    let longest=0u64
+    for x in lo..hi {
+        let start=at
+        let end=at
+        while start>y-margin && delta_rgb(color_at(px,w,x,start-1),bg)>170 { start-=1 }
+        while end<y+margin && delta_rgb(color_at(px,w,x,end+1),bg)>170 { end+=1 }
+        if start+1>=top || end<=last+1 { continue }
+        l=std.num.min(l,x)
+        r=std.num.max(r,x+1)
+        longest=std.num.max(longest,end-start+1)
+    }
+    if r<=l+3 || longest<thick+4 || longest*2<r-l || longest*2>3*(r-l) || (r-l)*8>count {
+        return .None
+    }
+    let x=(l+r)/2
+    .Some(Slider { lo,hi,x,y:at,thickness:thick,diameter:longest,ink:color_at(px,w,x,at),
+        left:color_at(px,w,(lo+l)/2,at),right:color_at(px,w,(r+hi)/2,at) })
+}
+
+priv fn mid(mut values: Vec<u64>) -> u64 {
+    values.sort()
+    values[values.len()/2]
+}
+
+pub fn trace_slider(samples: Vec<Slider>) -> Vec<Vec<Shape>> {
+    if samples.len()<3 { return [] }
+    let first=samples[0]
+    let left: Vec<u64> = []
+    let right: Vec<u64> = []
+    let diameters: Vec<u64> = []
+    let thickness: Vec<u64> = []
+    let middle: Vec<u64> = []
+    let low=first
+    let high=first
+    let last=first.x
+    for f in samples {
+        if f.y>first.y+2 || f.y+2<first.y || f.lo>first.lo+first.diameter || f.lo+first.diameter<first.lo ||
+            f.hi>first.hi+first.diameter || f.hi+first.diameter<first.hi ||
+            f.x>last+first.diameter*3 || f.x+first.diameter*3<last { return [] }
+        last=f.x
+        if f.x<low.x { low=f }
+        if f.x>high.x { high=f }
+        left.push(f.lo)
+        right.push(f.hi)
+        diameters.push(f.diameter)
+        thickness.push(f.thickness)
+        middle.push(f.y)
+    }
+    if high.x-low.x<3 { return [] }
+    let lo=mid(mut left)
+    let hi=mid(mut right)
+    let y=mid(mut middle)
+    let d=mid(mut diameters)
+    let h=mid(mut thickness)
+    if y<d/2 || y<h/2 || lo>=hi { return [] }
+    let ink=samples[samples.len()/2].ink
+    let out: Vec<Vec<Shape>> = []
+    for f in samples {
+        if f.x<d/2 || f.x<lo || f.x>=hi { return [] }
+        out.push([rect(lo,y-h/2,hi-lo,h,low.right),
+            rect(lo,y-h/2,std.num.max(1u64,f.x-lo),h,high.left),
+            disk(f.x-d/2,y-d/2,d,d,ink)])
+    }
+    move out
+}
+
+test "a real moving handle becomes three primitives while a static rule stays artwork" {
+    let pixels=Vec.filled(160*80*4,255u8)
+    let samples: Vec<Slider> = []
+    for at in 0..6 {
+        for y in 32..48 {
+            for x in 0..160 {
+                let u=x.to_i64()-50-at.to_i64()*2
+                let v=y.to_i64()-40
+                let level=if u*u+v*v<25 { 10u8 } else if x>=12 && x<148 && y>=39 && y<41 {
+                    if u<0 { 70u8 } else { 201u8 }
+                } else { 255u8 }
+                for c in 0..3 { pixels[(y*160+x)*4+c]=level }
+            }
+        }
+        let .Some(s)=slider_at(pixels,160,80,40,0xffffffu32) else { assert false;return }
+        samples.push(s)
+    }
+    let poses=trace_slider(samples)
+    assert poses.len()==6 && poses[0].len()==3
+    assert poses[5][2].x==poses[0][2].x+10
+    assert poses[0][0].rgb==0xc9c9c9u32
+    assert trace_slider([samples[0],samples[0],samples[0]]).is_empty()
+}

@@ -28,15 +28,9 @@ pub fn workbench(args: Vec<str>) -> u8 needs {
         p.poses[i].motion.zoom *= zoom
         p.poses[i].motion.angle += roll
     }
-    if p.plates.is_empty() {
-        let film = scene(move p, .None)?
-        film.rig.show_overlays = true
-        bloodshot.run_scene_cli(film, move opts)
-    } else {
-        let plates = open_plates(args[1], p)?
-        defer plates.close()
-        let film = scene(move p, .Some(plates.plate()))?
-        film.rig.show_overlays = true
-        bloodshot.run_scene_cli(film, move opts)
-    }
+    let sources=Vec.new_linear<bloodshot.VideoSource>()
+    defer close_sources(move sources)
+    let film=open_scene(args[1],move p,mut sources)?
+    film.rig.show_overlays=true
+    bloodshot.run_scene_cli(film,move opts)
 }

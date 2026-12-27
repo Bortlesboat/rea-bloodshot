@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Compile a trusted, self-contained Bloodshot film as a peer of the pinned engine.
+set -euo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+. "$root/scripts/environment"
+if [[ $# == 0 || ! -f "$1/main.blood" ]]; then
+    echo "Usage: rea direct DIRECTORY [--build|--dev|--test|--check|--lint] [--] [film arguments]" >&2
+    exit 2
+fi
+source_dir="$(cd -- "$1" && pwd -P)"
+shift
+if [[ ! -x "$BLOOD_BIN" || ! -f "$engine/workspace.blood" || "$(git -C "$engine" rev-parse HEAD)" != "$revision" ]]; then
+    "$root/scripts/build" setup >&2
+fi
+work="$root/target/direct"
+mkdir -p "$work" "$BLOOD_CACHE_DIR"
+if command -v flock >/dev/null; then
+    exec 9>"$root/target/direct.lock"
+    flock 9
+fi
+cd "$work"
+if [[ ! -f .engine || "$(cat .engine)" != "$revision" ]]; then
+    for tree in src pkg; do
+        if [[ -d "$tree" ]]; then mv "$tree" "$tree.old-$$"; fi
+        cp -R "$engine/$tree" "$tree"
+    done
+    sed 's/"tools",/"film",/' "$engine/workspace.blood" >workspace.blood
+    grep -q '"film",' workspace.blood
+    printf '%s\n' "$revision" >.engine
+fi
+mkdir -p film
+for old in film/*.blood; do
+    [[ ! -f "$old" || -f "$source_dir/${old##*/}" || "$old" == film/package.blood ]] || unlink "$old"
+done
+for file in "$source_dir"/*.blood; do
+    [[ "${file##*/}" != package.blood ]] || continue
+    cmp -s "$file" "film/${file##*/}" || cp -- "$file" film/
+done
+cp "$root/scripts/film.package" film/package.blood
+case "${1:-}" in
+    --test|--check|--lint)
+        mode="${1#--}"; shift
+        exec "$BLOOD_BIN" "$mode" film "$@" ;;
+esac
+flags=()
+if [[ "${1:-}" == --dev ]]; then flags+=(--dev); shift; fi
+bin="$work/shot"
+"$BLOOD_BIN" build film.main -o "$work/.shot-$$" "${flags[@]}" >&2
+mv -f -- "$work/.shot-$$" "$bin"
+if [[ "${1:-}" == --build ]]; then printf '%s\n' "$bin"; exit; fi
+# Let a film use the compiler's own option names, including --lint.
+if [[ "${1:-}" == -- ]]; then shift; fi
+cd "$source_dir"
+# Each process owns the executable it compiled. Later builds may run concurrently.
+ln "$bin" "$work/.run-$$"
+trap 'unlink "$work/.run-$$"' EXIT
+exec 9>&-
+"$work/.run-$$" "$@"

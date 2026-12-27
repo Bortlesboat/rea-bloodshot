@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Keep private Tesseract dependencies out of Bloodshot and the user's environment.
+set -euo pipefail
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+prefix="$root/target/ocr/usr"
+export LD_LIBRARY_PATH="$prefix/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export TESSDATA_PREFIX="$prefix/share/tesseract-ocr/5/tessdata"
+export OMP_THREAD_LIMIT=1
+exec "$prefix/bin/tesseract" "$@"

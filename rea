@@ -5,8 +5,13 @@ umask 077
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 . "$root/scripts/environment"
 case "${1:-}" in
+    setup-ocr)
+        exec "$root/scripts/setup-ocr" ;;
     setup|build|test|check|lint|dev|engine|project|film|demo)
         exec "$root/scripts/build" "$@" ;;
+    direct)
+        shift
+        exec "$root/scripts/direct" "$@" ;;
     e2e)
         shift
         exec "$root/tests/e2e" "$@" ;;

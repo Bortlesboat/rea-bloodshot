@@ -6,6 +6,14 @@ pub fn Project.paint(mut p: Project, i: u64, bg: u32, move shapes: Vec<Shape>) {
     p.poses[i].drawing = .Some(Drawing { background: bg, shapes: move shapes, coverage: 1.0 })
 }
 
+/// Offset a recovered graphic or moving clip without altering its source samples.
+pub fn Project.adjust(mut p: Project, id:u64, dx:f64, dy:f64, opacity:f64) {
+    if id>=p.pieces.len() {return}
+    p.pieces[id].dx=dx
+    p.pieces[id].dy=dy
+    p.pieces[id].opacity=opacity
+}
+
 pub fn rect(x: u64, y: u64, width: u64, height: u64, rgb: u32) -> Shape {
     Shape { x, y, width, height, rgb, kind: "rect", confidence: 1.0 }
 }

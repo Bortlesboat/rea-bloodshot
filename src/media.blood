@@ -102,7 +102,7 @@ pub fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { bloodshot.
 pub fn scratch(parent: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
     let (pid, nonce) = std.sys.Fs.temp_seed("rea")
     let dir = std.path.join(parent, ".rea-$pid-$nonce")
-    std.sys.Fs.create_dir(dir) catch { e => fail bloodshot.err(.Io, "cannot create work directory '$dir'") }
+    std.sys.Fs.create_dir_mode(dir, 448u32) catch { e => fail bloodshot.err(.Io, "cannot create work directory '$dir'") }
     dir
 }
 

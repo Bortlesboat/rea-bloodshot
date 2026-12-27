@@ -27,7 +27,74 @@ pub fn edit_rate(c: Clock) -> str {
     rate_string((n.to_f64() / d.to_f64() * 1000000.0).round().to_u64(), 1000000)
 }
 
+// The native renderer binds 64 stills. Above that budget use the same
+// lossless rolls and hold a picture for the duration of each independent
+// clip. A freeze uses project time, whereas moving shots use picture indices.
+priv fn Project.bank(p:Project)->bool {
+    let count=p.plates.len()
+    for a in p.pieces { if a.hold {count+=1} }
+    count>64
+}
+
+priv fn hold_time(c:Clock,index:u64)->str {
+    // At 30 fps the original roll clock already matches the project.
+    // Other rates have 1-second source exposures and are sampled near
+    // the centre of each exposure. Every project has a rate of at least 1.
+    let rate=edit_rate(c)
+    let k=index
+    if rate!="30" {
+        let parts=rate.split("/")
+        let num=std.num.parse_u64(parts[0]) ?? 1
+        let den=if parts.len()>1 {std.num.parse_u64(parts[1]) ?? 1} else {1}
+        k=((2*index+1)*num)/(2*den)
+    }
+    "\"in\":$k,\"audio\":false,\"speed\":\"0\""
+}
+
+priv fn hold_file(p:Project,r:u64)->str {
+    if edit_rate(p.clock)=="30" {"art-$r.mov"} else {"hold-$r.mov"}
+}
+
+priv fn retime(src:str,out:str) needs {std.sys.Process} fails {bloodshot.Error} {
+    let _=tool("ffmpeg",["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file","-i",src.clone(),
+        "-map","0:v:0","-an","-vf","settb=1,setpts=N","-r","1","-fps_mode","cfr",
+        "-c:v","ffv1","-g","1","-level","3","-pix_fmt","bgra","-threads:v","1",out.clone()],1048576)?
+}
+
+pub fn prepare_banks(source:str,dir:str,p:Project) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    if !p.bank() {return}
+    let same=edit_rate(p.clock)=="30"
+    if !p.plates.is_empty() {
+        let file=local_file("$source/plates.mov")?
+        if same {
+            let _=std.sys.Fs.copy_file(file,"$dir/frames/anchors.mov") catch {e=>fail bloodshot.err(.Io,"cannot copy anchor roll")}
+        } else {retime(file,"$dir/frames/anchors.mov")?}
+    }
+    if !same {
+        let used=Vec.filled(p.rolls.len(),false)
+        for a in p.pieces {
+            if !a.hold || used[a.roll] {continue}
+            used[a.roll]=true
+            retime(local_file("$source/frames/art-${a.roll}.mov")?,"$dir/frames/hold-${a.roll}.mov")?
+        }
+    }
+}
+
+priv fn Edit.anchor(mut e:Edit,p:Project,id:str,key:u64)->str {
+    if e.packed {
+        if !e.anchors {
+            e.media.push("\"anchors\":\"frames/anchors.mov\"")
+            e.anchors=true
+        }
+        return "\"src\":\"anchors\",${hold_time(p.clock,key)}"
+    }
+    e.media.push("\"$id\":\"frames/$key-plate.png\"")
+    "\"src\":\"$id\",\"in\":0"
+}
+
 pub struct Edit {
+    packed: bool = false
+    anchors: bool = false
     media: Vec<str> = []
     markers: Vec<str> = []
     clips: Vec<str> = []
@@ -109,8 +176,8 @@ priv fn Edit.tracked(mut e: Edit, p: Project, first: u64, end: u64, key: u64) {
     }
     let scale = curve(z,1000000)
     let transform = "{\"tx\":${curve(x,1000000)},\"ty\":${curve(y,1000000)},\"rotation\":${curve(r,1000000)},\"scale_x\":$scale,\"scale_y\":$scale}"
-    e.media.push("\"$id\":\"frames/$key-plate.png\"")
-    e.clips.push("{\"id\":\"$id\",\"track\":0,\"src\":\"$id\",\"at\":$first,\"in\":0,\"duration\":${end-first},${rect}\"transform\":$transform}")
+    let src=e.anchor(p,id,key)
+    e.clips.push("{\"id\":\"$id\",\"track\":0,$src,\"at\":$first,\"duration\":${end-first},${rect}\"transform\":$transform}")
 }
 
 priv fn Edit.span(mut e: Edit, p: Project, first: u64, stop: u64, portable: bool) {
@@ -119,10 +186,10 @@ priv fn Edit.span(mut e: Edit, p: Project, first: u64, stop: u64, portable: bool
         if p.poses[i].drawing is .Some(d) {
             let end = paint_end(p, i, stop, d)
             let id = "canvas_$i"
-            if p.poses[i].plate is .Some(k) {
-                e.media.push("\"$id\":\"frames/$k-plate.png\"")
-            } else { e.solid(id, d.background, 0) }
-            e.clips.push("{\"id\":\"$id\",\"track\":0,\"src\":\"$id\",\"at\":$i,\"in\":0,\"duration\":${end-i}}")
+            let src=if p.poses[i].plate is .Some(k) {
+                e.anchor(p,id,k)
+            } else { e.solid(id, d.background, 0); "\"src\":\"$id\",\"in\":0" }
+            e.clips.push("{\"id\":\"$id\",\"track\":0,$src,\"at\":$i,\"duration\":${end-i}}")
             for j in 0..d.shapes.len() { e.layer(p, i, end, j, d.shapes[j]) }
             i = end
         } else if portable {
@@ -140,6 +207,58 @@ priv fn Edit.span(mut e: Edit, p: Project, first: u64, stop: u64, portable: bool
     }
 }
 
+// A held graphic is a single transparent PNG. Animated subjects are clips
+// addressed by picture number, with no dependency on the take or master.
+priv fn Edit.artwork(mut e: Edit, p: Project, labels: Vec<Lettering>) {
+    let used=Vec.filled(p.rolls.len(),false)
+    let held=Vec.filled(p.rolls.len(),false)
+    for j in 0..p.pieces.len() {
+        let a=p.pieces[j]
+        if j<labels.len() && labels[j].editable {
+            e.letter(j,a,labels[j])
+            continue
+        }
+        let r=p.rolls[a.roll]
+        let id=if a.hold { "graphic_$j" } else { "motion_$j" }
+        let media=if a.hold { id.clone() } else { "roll_${a.roll}" }
+        if a.hold && e.packed {
+            media="hold_${a.roll}"
+            if !held[a.roll] {
+                held[a.roll]=true
+                e.media.push("\"$media\":\"frames/${hold_file(p,a.roll)}\"")
+            }
+        } else if a.hold {
+            e.media.push("\"$media\":\"frames/$j-art.png\"")
+        } else if !used[a.roll] {
+            used[a.roll]=true
+            e.media.push("\"$media\":\"frames/art-${a.roll}.mov\"")
+        }
+        let timing=if a.hold && e.packed {hold_time(p.clock,a.index)} else if a.hold { "\"in\":0" } else { "\"in\":${a.index},\"audio\":false,\"clock\":\"pictures\"" }
+        let tx=std.json.encode(a.x.to_f64()+a.dx)
+        let ty=std.json.encode(a.y.to_f64()+a.dy)
+        let opacity=std.json.encode(a.opacity)
+        e.clips.push("{\"id\":\"$id\",\"track\":${34+a.lane},\"src\":\"$media\",\"at\":${a.start},$timing,\"duration\":${a.end-a.start},\"rect\":[0,0,${r.width},${r.height}],\"transform\":{\"tx\":$tx,\"ty\":$ty},\"opacity\":$opacity}")
+    }
+}
+
+pub fn carry_art(source: str, dir: str, p: Project) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let used=Vec.filled(p.rolls.len(),false)
+    let packed=p.bank()
+    let original=edit_rate(p.clock)=="30"
+    for j in 0..p.pieces.len() {
+        let a=p.pieces[j]
+        if a.hold && packed && !original {continue}
+        let png=a.hold && !packed
+        if !png && used[a.roll] { continue }
+        if !png { used[a.roll]=true }
+        let file=if png { "$j-art.png" } else { "art-${a.roll}.mov" }
+        let path=local_file("$source/frames/$file")?
+        let _=std.sys.Fs.copy_file(path,"$dir/frames/$file") catch {
+            e => fail bloodshot.err(.Io,"cannot copy $file to the editor")
+        }
+    }
+}
+
 priv fn Edit.json(e: Edit, c: Clock) -> str fails { bloodshot.Error } {
     let spec = canvas(c.width, c.height)?
     let out = "{\n  \"version\":1,\n  \"size\":[${spec.width_px.to_u64()},${spec.height_px.to_u64()}],\n  \"rate\":\"${edit_rate(c)}\",\n"
@@ -152,9 +271,10 @@ priv fn Edit.json(e: Edit, c: Clock) -> str fails { bloodshot.Error } {
 /// The cut references the verified master by relative path. The alternative
 /// layer project replaces traced imagery with native generators and keyframes.
 /// No reference to the master is needed for a fully drawn, silent film.
-pub fn native_projects(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs } fails { bloodshot.Error } {
+pub fn native_projects(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs,std.sys.Process } fails { bloodshot.Error } {
     let cut = Edit {}
-    let layers = Edit {}
+    prepare_banks(dir,dir,p)?
+    let layers = Edit {packed:p.bank()}
     cut.media.push("\"master\":\"master.mov\"")
     let footprint = for pose in p.poses { if pose.drawing.is_none() { break true } } else { false }
     if footprint || b.audio_included { layers.media.push("\"master\":\"master.mov\"") }
@@ -170,8 +290,9 @@ pub fn native_projects(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs } 
         cut.markers.push("\"$id\":{\"clip\":\"$id\"},\"$key\":{\"clip\":\"$id\",\"offset\":${shot.key-shot.start}}")
         layers.markers.push("\"$id\":${shot.start},\"$key\":${shot.key}")
         layers.span(p, shot.start, shot.end, false)
-        if shot.frames_traced + shot.frames_hybrid > 0 { drawn = true }
+        if shot.frames_traced + shot.frames_hybrid + shot.frames_layered > 0 { drawn = true }
     }
+    layers.artwork(p,[])
     write_new("$dir/edit.json", cut.json(p.clock)?)?
     if drawn { write_new("$dir/layers.json", layers.json(p.clock)?)? }
 }
@@ -180,14 +301,52 @@ pub fn native_projects(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs } 
 /// only the differing pixels above the generators. Hiding that track exposes
 /// the original recovered motion for further editing in Bloodshot.
 pub fn portable_edits(dir: str, p: Project, b: Breakdown) -> Edit needs { std.sys.Fs } fails { bloodshot.Error } {
-    let edit = Edit {}
+    let edit = editable(p,b,[])
+    write_new("$dir/layers.json", edit.json(p.clock)?)?
+    move edit
+}
+
+priv fn editable(p: Project, b: Breakdown, labels: Vec<Lettering>) -> Edit {
+    let edit = Edit {packed:p.bank()}
     for j in 0..b.shots.len() {
         let s = b.shots[j]
         edit.markers.push("\"shot${j+1}\":${s.start},\"key${j+1}\":${s.key}")
         edit.span(p, s.start, s.end, true)
     }
-    write_new("$dir/layers.json", edit.json(p.clock)?)?
+    edit.artwork(p,labels)
     move edit
+}
+
+pub fn write_lettering(dir:str, p:Project, b:Breakdown, labels:Vec<Lettering>)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let edit=editable(p,b,labels)
+    write_new("$dir/type.json",edit.json(p.clock)?)?
+}
+
+// External text is data, never executable source or a command line.
+priv fn Edit.letter(mut e:Edit,j:u64,a:Piece,label:Lettering) {
+    for i in 0..label.spans.len() {
+        let s=label.spans[i]
+        let height=label.size*3/2
+        let one=Lettering{text:s.text.clone(),size:label.size,color:s.color.clone(),width:s.width,
+            height:height+height%2,line_height:label.line_height,center_x:s.center_x,center_y:s.center_y}
+        e.ink_source(j,a,one,i)
+    }
+    if label.spans.is_empty() { e.ink_source(j,a,label,0) }
+}
+
+priv fn Edit.ink_source(mut e:Edit,j:u64,a:Piece,label:Lettering,part:u64) {
+    let id="text_$j"
+    if part!=0 {id.push("_$part")}
+    let track=34+a.lane+16*part
+    let tx=std.json.encode(label.center_x-label.width.to_f64()*0.5)
+    let ty=std.json.encode(label.center_y-label.height.to_f64()*0.5)
+    let opacity=std.json.encode(a.opacity)
+    let text=std.json.encode(label.text)
+    let media="\"$id\":{\"type\":\"text\",\"text\":$text,\"size\":${label.size},\"line_height\":${label.line_height},\"weight\":\"bold\",\"color\":\"${label.color}\",\"align\":\"center\"}"
+    let clip="{\"id\":\"$id\",\"src\":\"$id\",\"track\":$track,\"at\":${a.start},\"duration\":${a.end-a.start},\"in\":0,\"rect\":[0,0,${label.width},${label.height}],\"transform\":{\"tx\":$tx,\"ty\":$ty},\"opacity\":$opacity}"
+    e.media.push(move media)
+    e.clips.push(move clip)
 }
 
 // A normalized texture coordinate on a sharp, high-contrast edge can land

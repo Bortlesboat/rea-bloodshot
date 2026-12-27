@@ -1,0 +1,349 @@
+namespace rea
+
+@derive(std.Json)
+pub struct InkSpan {
+    pub text:str
+    pub color:str
+    pub width:u64
+    pub center_x:f64
+    pub center_y:f64
+}
+
+// Recognition is optional and never participates in the exact render. Retain
+// the complete source layer whenever the text or its footprint is uncertain.
+@derive(std.Json)
+pub struct Lettering {
+    pub piece:u64 = 0
+    pub editable:bool = false
+    pub text:str = ""
+    pub confidence:f64 = 0.0
+    pub coverage:f64 = 0.0
+    pub color:str = ""
+    pub size:u64 = 0
+    pub line_height:u64 = 0
+    pub center_x:f64 = 0.0
+    pub center_y:f64 = 0.0
+    pub width:u64 = 0
+    pub height:u64 = 0
+    pub spans:Vec<InkSpan> = []
+}
+
+@derive(Copy, std.Json)
+pub struct TypeDraft {
+    pub inspected:u64 = 0
+    pub editable:u64 = 0
+    pub lines:u64 = 0
+}
+
+@derive(Copy)
+priv struct RunBox { left:u64, top:u64, right:u64, bottom:u64 }
+
+priv struct Runs {
+    text: str = ""
+    boxes: Vec<RunBox> = []
+    score:f64 = 0.0
+    lines:u64 = 0
+    candidate:bool = false
+    accepted:bool = false
+}
+
+priv fn digits_or_letters(word:str)->bool {
+    for ch in word.chars() {
+        if (ch>=48 && ch<=57) || (ch>=65 && ch<=90) || (ch>=97 && ch<=122) {return true}
+    }
+    false
+}
+
+// Tesseract emits a line record followed by one or more level-five words.
+// Reject malformed geometry before it can be used to index a pixel buffer.
+priv fn words(tsv:str,w:u64,h:u64)->Runs {
+    let r=Runs{}
+    let newline=false
+    let letters=0u64
+    let min_h=h
+    let max_h=0u64
+    let lowest=100.0
+    let budget=2*w*h
+    for row in tsv.lines() {
+        let cols=row.split("\t")
+        if cols.len()<1 {continue}
+        if cols[0]=="4" {newline=true;continue}
+        if cols[0]!="5" {continue}
+        if cols.len()!=12 {return Runs{}}
+        let word=cols[11].trim()
+        if word.is_empty() {continue}
+        let x=std.num.parse_u64(cols[6]) ?? w
+        let y=std.num.parse_u64(cols[7]) ?? h
+        let dx=std.num.parse_u64(cols[8]) ?? 0
+        let dy=std.num.parse_u64(cols[9]) ?? 0
+        let q=std.num.parse_f64(cols[10]) ?? -1.0
+        if x>=w || y>=h || dx==0 || dy==0 || dx>w-x || dy>h-y || !(q>=0.0 && q<=100.0) {return Runs{}}
+        if dx*dy>budget {return Runs{}}
+        budget-=dx*dy
+        if r.text.len()+word.len()+1>2048 || r.boxes.len()>=128 {return Runs{}}
+        for ch in word.chars() {if ch<32 || ch==127 {return Runs{}}}
+        if r.text.is_empty() {r.lines=1}
+        else if newline {r.lines+=1;r.text.push("\n")}
+        else {r.text.push(" ")}
+        newline=false
+        r.text.push(word)
+        if digits_or_letters(word) {
+            min_h=std.num.min(min_h,dy)
+            max_h=std.num.max(max_h,dy)
+            letters+=word.len()
+        }
+        lowest=std.num.min(lowest,q)
+        r.score+=q
+        r.boxes.push(RunBox{left:x,top:y,right:x+dx,bottom:y+dy})
+    }
+    if r.boxes.is_empty() {return Runs{}}
+    r.score/=r.boxes.len().to_f64()
+    r.candidate=letters>=2 && r.lines<=8 && min_h>=8 && max_h<=min_h*2
+    r.accepted=r.candidate && lowest>=55.0 && r.score>=82.0
+    move r
+}
+
+// A high-contrast mask reads reversed type but can fuse two words. Re-read
+// the unmodified pixels. Accept extra spaces only when the glyphs and the
+// line breaks agree. Keep the confidence of the character recognition.
+priv fn consensus(move mask:Runs,move original:Runs)->Runs {
+    if mask.candidate && original.candidate &&
+        mask.text.replace(" ","")==original.text.replace(" ","") {
+        if mask.accepted || original.accepted || (mask.score>=76.0 && original.score>=76.0 && mask.text==original.text) {
+            if original.boxes.len()>mask.boxes.len() {
+                original.accepted=true
+                original.score=std.num.max(mask.score,original.score)
+                return move original
+            }
+            mask.accepted=true
+            mask.score=std.num.max(mask.score,original.score)
+            return move mask
+        }
+    }
+    if original.accepted && !mask.accepted {return move original}
+    move mask
+}
+
+// Bloodshot's project text has one color per source. Split a phrase only
+// where ink changes. Measure with the same face the editor will draw.
+priv fn accents(label:Lettering,colors:Vec<u32>)->Vec<InkSpan> needs {bloodshot.TextHost} {
+    let spans:Vec<InkSpan>=[]
+    if colors.len()<=1 {return []}
+    if !(for c in colors {if delta_rgb(c,colors[0])>100 {break true}}else{false}) {return []}
+    let lines=label.text.split("\n")
+    let y=label.center_y-(lines.len()-1).to_f64()*label.line_height.to_f64()*0.5
+    let index=0u64
+    let px=label.size.to_f32()
+    for line in lines {
+        let fields=line.split(" ")
+        if index+fields.len()>colors.len() {return []}
+        let x=label.center_x-bloodshot.exact_advance(line,px,ui.FACE_BOLD).to_f64()*0.5
+        let first=0u64
+        let prefix=""
+        while first<fields.len() {
+            let ink=colors[index+first]
+            let end=first+1
+            let text=fields[first].clone()
+            while end<fields.len() && delta_rgb(ink,colors[index+end])<=100 {
+                text.push(" ");text.push(fields[end]);end+=1
+            }
+            let color="#";color.push_hex_u64(ink.to_u64(),6)
+            let dx=if first==0 {0.0} else {bloodshot.exact_advance(prefix,px,ui.FACE_BOLD).to_f64()}
+            let advance=bloodshot.exact_advance(text,px,ui.FACE_BOLD).to_f64()
+            let w=std.num.max(18u64,advance.to_u64()+8)
+            prefix.push(text);prefix.push(" ")
+            spans.push(InkSpan{text:move text,color:move color,width:w+w%2,
+                center_x:x+dx+advance*0.5,center_y:y})
+            if spans.len()>8 {return []}
+            first=end
+        }
+        index+=fields.len()
+        y+=label.line_height.to_f64()
+    }
+    move spans
+}
+
+priv fn recognize(input:str,tool_path:str,w:u64,h:u64)->Runs
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    let bytes=tool(tool_path,[input.clone(),"stdout","-l","eng","--psm","6","tsv"],1048576)?
+    let tsv=std.text.from_utf8(bytes) catch {_=>fail bloodshot.err(.Io,"invalid OCR response")}
+    words(tsv,w,h)
+}
+
+// Flat artwork and labels can coexist on a frame. Require that most of the
+// foreground belongs to the recognized words, with enough air inside the
+// boxes for actual glyphs. A filled control or a mixed logo stays artwork.
+priv fn classify(mut label:Lettering,r:Runs,raw:[u8],stride:u64,a:Piece,paper:u32)
+    needs {bloodshot.TextHost} {
+    label.text=r.text.clone()
+    label.confidence=r.score
+    if !r.accepted {return}
+    let left=a.width
+    let top=a.height
+    let right=0u64
+    let bottom=0u64
+    let mask=Vec.filled(a.width*a.height,false)
+    let area=0u64
+    for box in r.boxes {
+        left=std.num.min(left,box.left);top=std.num.min(top,box.top)
+        right=std.num.max(right,box.right);bottom=std.num.max(bottom,box.bottom)
+        for y in box.top..box.bottom {
+            for x in box.left..box.right {
+                if !mask[y*a.width+x] {area+=1;mask[y*a.width+x]=true}
+            }
+        }
+    }
+    let ink=0u64
+    let inside=0u64
+    let counts=Vec.filled(4096,0u64)
+    let peak=0u64
+    let rgb=0u32
+    for y in 0..a.height {
+        for x in 0..a.width {
+            let k=raw.load_u32_le((y*stride+x)*4)
+            if k>>24==0 {continue}
+            let c=k&0xffffffu32
+            if delta_rgb(c,paper)<144 {continue}
+            ink+=1
+            if !mask[y*a.width+x] {continue}
+            inside+=1
+            let b=(((c>>12)&3840u32)|((c>>8)&240u32)|((c>>4)&15u32)).to_u64()
+            counts[b]+=1
+            if counts[b]>peak {peak=counts[b];rgb=c}
+        }
+    }
+    if ink<28 || area==0 {return}
+    label.coverage=inside.to_f64()/ink.to_f64()
+    if label.coverage<0.91 || inside*100<area*7 || inside*100>area*73 {return}
+    let dx=right-left
+    let dy=bottom-top
+    let line=if r.lines==1 {dy} else {(dy+dy/(r.lines*4))/r.lines}
+    let width=std.num.max(18u64,dx+std.num.max(6u64,dx/18))
+    let nominal=std.num.min(1024u64,if r.lines==1 {dy*13/10} else {line*85/100})
+    if nominal<6 {return}
+    let size=nominal
+    for s in r.text.lines() {
+        let measured=bloodshot.exact_advance(s,nominal.to_f32(),ui.FACE_BOLD).to_f64()
+        if !(measured>0.0) {return}
+        if measured>dx.to_f64() {
+            size=std.num.min(size,(dx.to_f64()*nominal.to_f64()/measured).to_u64())
+        }
+    }
+    if size<6 || size*2<nominal {return}
+    let color="#";color.push_hex_u64(rgb.to_u64(),6)
+    label.color=move color
+    label.size=size
+    label.line_height=line
+    label.width=width+width%2
+    let height=(r.lines-1)*line+size*3/2
+    label.height=height+height%2
+    label.center_x=a.x.to_f64()+a.dx+(left+right).to_f64()*0.5
+    label.center_y=a.y.to_f64()+a.dy+(top+bottom).to_f64()*0.5
+    let colors:Vec<u32>=[]
+    for box in r.boxes {
+        let bins=Vec.filled(4096,0u64)
+        let strength=0u64
+        let tint=rgb
+        for y in box.top..box.bottom {
+            for x in box.left..box.right {
+                let k=raw.load_u32_le((y*stride+x)*4)
+                let c=k&0xffffffu32
+                if k>>24==0 || delta_rgb(c,paper)<144 {continue}
+                let b=(((c>>12)&3840u32)|((c>>8)&240u32)|((c>>4)&15u32)).to_u64()
+                bins[b]+=1
+                if bins[b]>strength {strength=bins[b];tint=c}
+            }
+        }
+        colors.push(if strength>=6 {tint} else {rgb})
+    }
+    label.spans=accents(label,colors)
+    label.editable=true
+}
+pub fn lettering(source:str,output:str)->TypeDraft
+    needs {std.sys.Fs,std.sys.Process,std.sys.Env,bloodshot.Host,bloodshot.TextHost} fails {bloodshot.Error} {
+    let p=load_project(source)?
+    let b=load_breakdown(source)?
+    check_pair(p,b)?
+    if !p.overlays.is_empty() {fail bloodshot.err(.Timeline,"use a take without added overlays")}
+    let engine=std.sys.Env.var("REA_TESSERACT") ?? "tesseract"
+    let _=tool(engine,["--version"],65536) catch {_=>fail bloodshot.err(.Io,"local Tesseract is required for lettering. Run ./rea setup-ocr or install Tesseract with English data")}
+    let dir=prepare(output)?
+    errdefer {std.sys.Fs.remove_tree(dir) ?? ()}
+    let scratch_dir=scratch(dir)?
+    defer {std.sys.Fs.remove_tree(scratch_dir) ?? ()}
+    let proof=TypeDraft{}
+    let labels:Vec<Lettering>=[Lettering{piece:j} for j in 0..p.pieces.len()]
+    for k in 0..p.rolls.len() {
+        let wanted=for a in p.pieces {if a.roll==k && a.hold {break true}}else{false}
+        if !wanted {continue}
+        let src=bloodshot.VideoSource.open(local_file("$source/frames/art-$k.mov")?)?
+        defer src.close()
+        let r=p.rolls[k]
+        if src.info.width.to_u64()!=r.width || src.info.height.to_u64()!=r.height || src.info.frame_count!=r.frames {
+            fail bloodshot.err(.Verify,"label source roll $k has the wrong shape")
+        }
+        let buffer=std.bytes.Bytes.zeroed(src.info.frame_bytes())
+        for j in 0..p.pieces.len() {
+            let a=p.pieces[j]
+            if !a.hold || a.roll!=k || a.width<20 || a.height<10 || a.height>3*a.width {continue}
+            let .Some(d)=p.poses[a.sample].drawing else {continue}
+            let raw=buffer.slice_mut(0,buffer.len())
+            read_frame(mut src,a.index,mut raw)?
+            // Lift both light and dark glyphs off their actual backing.
+            let matte=Vec.filled(a.width*a.height*4,255u8)
+            for y in 0..a.height {
+                for x in 0..a.width {
+                    let px=raw.load_u32_le((y*r.width+x)*4)
+                    if px>>24==0 {continue}
+                    let v=delta_rgb(px&0xffffffu32,d.background)
+                    let ink=(255-std.num.min(255u64,v/2)).to_u8()
+                    let pos=(y*a.width+x)*4
+                    for c in 0..3 {matte[pos+c]=ink}
+                }
+            }
+            let path="$scratch_dir/label-$j.png"
+            write_new(path,png(matte.view_of(),a.width,a.height))?
+            let first=recognize(path,engine,a.width,a.height)?
+            std.sys.Fs.remove(path) ?? ()
+            let words_found=if first.candidate || first.text.is_empty() || first.score>=50.0 {
+                for y in 0..a.height {
+                    for x in 0..a.width {
+                        let pos=(y*a.width+x)*4
+                        let from=(y*r.width+x)*4
+                        for c in 0..4 {matte[pos+c]=raw[from+c]}
+                    }
+                }
+                write_new(path,png(matte.view_of(),a.width,a.height))?
+                let second=recognize(path,engine,a.width,a.height)?
+                std.sys.Fs.remove(path) ?? ()
+                consensus(move first,move second)
+            } else {move first}
+            proof.inspected+=1
+            classify(mut labels[j],words_found,raw,r.width,a,d.background)
+            if labels[j].editable {proof.editable+=1;proof.lines+=words_found.lines}
+        }
+    }
+    let _=editor_assets(source,dir,p,b)?
+    write_lettering(dir,p,b,labels)?
+    write_new("$dir/recognition.json",std.json.encode_pretty(labels))?
+    proof
+}
+
+test "local OCR keeps punctuation, confidence and explicit line breaks" {
+    let a="4\t1\n5\t1\t1\t1\t1\t1\t2\t1\t90\t14\t98.2\tHello,\n"
+    let b="4\t1\n5\t1\t1\t1\t2\t1\t3\t19\t92\t14\t95.3\tworld!\n"
+    let result=words("$a$b",100,40)
+    assert result.text=="Hello,\nworld!" && result.accepted && result.lines==2
+    assert !words("$a$b",50,40).accepted
+    assert !words(b.replace("95.3","54.9"),100,40).accepted
+    assert !words(b.replace("19","18446744073709551615"),100,40).accepted
+}
+
+test "recognition joins evidence for spacing without guessing new letters" {
+    let a="4\t1\n5\t1\t1\t1\t1\t1\t2\t1\t90\t14\t98.2\tApump\n"
+    let b="4\t1\n5\t1\t1\t1\t1\t1\t2\t1\t16\t14\t0\tA\n5\t1\t1\t1\t1\t2\t24\t1\t65\t14\t0\tpump\n"
+    let good=consensus(words(a,100,20),words(b,100,20))
+    assert good.text=="A pump" && good.accepted && good.boxes.len()==2
+    assert consensus(words(a,100,20),words(b.replace("pump","jump"),100,20)).text=="Apump"
+    assert !consensus(words(b,100,20),words(b,100,20)).accepted
+}

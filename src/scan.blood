@@ -27,7 +27,7 @@ priv fn select_keys(mut p: Project, hashes: Vec<str>) {
     }
 }
 
-pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, threshold: f64, manual: Vec<u64>, quick: bool) -> Scan
+pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, options: Import, manual: Vec<u64>, quick: bool) -> Scan
     needs { bloodshot.Host } fails { bloodshot.Error } {
     let n = clock.pts.len()
     if n != video.info.frame_count {
@@ -39,6 +39,8 @@ pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, threshold: f64,
     let samples = Vec.with_capacity<Observation>(n)
     let poses = Vec.with_capacity<Pose>(if quick { 0 } else { n })
     let hashes = Vec.with_capacity<str>(if quick { 0 } else { n })
+    let layouts: Vec<Layout> = []
+    let inspect = n<=16384 && n*std.num.min(960u64,clock.height)<=12582912
     let pixels = std.bytes.Bytes.zeroed(video.info.frame_bytes())
     let prior = std.bytes.Bytes.zeroed(video.info.frame_bytes())
     for i in 0..n {
@@ -66,12 +68,19 @@ pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, threshold: f64,
                 poses.push(Pose { drawing: move drawing })
             }
         }
+        if inspect {
+            if poses[i].drawing.is_none() {
+                layouts.push(layout_sample(px,prior.view_of()[0..end],clock.width,clock.height))
+            } else { layouts.push(Layout {}) }
+        }
         hashes.push(move hash)
         let swap = move prior
         prior = move pixels
         pixels = move swap
     }
-    let starts = if manual.is_empty() { cuts(samples, threshold) } else { manual.clone() }
+    let starts = if manual.is_empty() {
+        shot_starts(samples, options.threshold, options.adaptive)
+    } else { manual.clone() }
     if starts.is_empty() || starts[0] != 0 { fail bloodshot.err(.Timeline, "manual cuts must begin at zero") }
     for k in 0..starts.len() {
         if starts[k] >= n || (k > 0 && starts[k] <= starts[k - 1]) {
@@ -79,6 +88,7 @@ pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, threshold: f64,
         }
     }
     let project = Project { clock: move clock, cuts: move starts, poses: move poses }
+    if !quick { plan_artwork(mut project,layouts) }
     select_keys(mut project, hashes)
     Scan { project: move project, samples: move samples, hashes: move hashes }
 }

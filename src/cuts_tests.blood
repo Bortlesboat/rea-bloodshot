@@ -1,5 +1,32 @@
 namespace rea
 
+priv fn cuts(observations: Vec<Observation>, threshold: f64) -> Vec<u64> {
+    shot_starts(observations, threshold, false)
+}
+
+test "local cuts handle a fixed layout without turning blinks or motion into edits" {
+    let a = Vec.filled(48*32*4,255u8)
+    let b = a.clone()
+    for y in 12..20 {
+        for x in 10..38 {
+            for c in 0..3 { b[(y*48+x)*4+c]=186 }
+        }
+    }
+    let still = observe(a,48,32,a)
+    let jump = observe(b,48,32,a)
+    let hold = observe(b,48,32,b)
+    let back = observe(a,48,32,b)
+    assert jump.change < 0.12
+    assert shot_starts([still.clone(),still.clone(),jump.clone(),hold.clone(),hold.clone()],0.12,true)==[0,2]
+    assert cuts([still.clone(),still.clone(),jump.clone(),hold.clone(),hold.clone()],0.12)==[0]
+    assert shot_starts([still.clone(),still.clone(),jump.clone(),back,still.clone()],0.12,true)==[0]
+    assert shot_starts([still.clone(),jump.clone(),jump.clone(),jump.clone(),jump.clone()],0.12,true)==[0]
+    let small = jump.clone()
+    small.static_fraction=0.96
+    assert shot_starts([still.clone(),still,small,hold.clone(),hold],0.12,true)==[0]
+    assert shot_starts(cut_grays([0,0,20,20,20]),0.12,true)==[0]
+}
+
 test "cuts preserve BGRA ordering and ignore alpha" {
     let red = observe([0, 0, 255, 0], 1, 1, [0, 0, 255, 255])
     assert red.color == "#ff0000"

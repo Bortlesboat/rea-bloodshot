@@ -1,0 +1,177 @@
+namespace rea
+
+/// Opaque foreground samples on a transparent canvas. Each piece has one
+/// source, its own position, visibility and lifetime. A held piece occupies
+/// one picture on its roll regardless of the number of displayed frames.
+@derive(Copy,std.Json)
+pub struct Roll {
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub frames: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Piece {
+    pub start: u64
+    pub end: u64
+    pub sample: u64
+    pub lane: u64
+    pub kind: str
+    pub x: u64
+    pub y: u64
+    pub width: u64
+    pub height: u64
+    pub hold: bool
+    pub roll: u64 = 0
+    pub index: u64 = 0
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    pub opacity: f64 = 1.0
+}
+
+pub fn Piece.length(a: Piece) -> u64 { if a.hold { 1 } else { a.end-a.start } }
+
+pub fn validate_art(p: Project) fails { bloodshot.Error } {
+    if p.rolls.len()>16 || p.pieces.len()>8192 {
+        fail bloodshot.err(.Timeline,"too many graphic layers")
+    }
+    for r in p.rolls {
+        if r.width<16 || r.height<16 || r.width>4096 || r.height>4096 || r.width*r.height>8388608 ||
+            r.width%2!=0 || r.height%2!=0 || r.frames==0 || r.frames>16777216 {
+            fail bloodshot.err(.Timeline,"invalid artwork dimensions or duration")
+        }
+    }
+    let last=Vec.filled(16,0u64)
+    for a in p.pieces {
+        if (a.hold && a.kind!="graphic") || (!a.hold && a.kind!="motion") ||
+            a.lane>=16 || a.roll>=p.rolls.len() || a.start>=a.end || a.end>p.poses.len() ||
+            a.start<last[a.lane] || a.sample<a.start || a.sample>=a.end || a.width==0 || a.height==0 ||
+            a.width>p.rolls[a.roll].width || a.height>p.rolls[a.roll].height ||
+            a.x>p.clock.width || a.width>p.clock.width-a.x || a.y>p.clock.height || a.height>p.clock.height-a.y ||
+            a.index>=p.rolls[a.roll].frames || a.length()>p.rolls[a.roll].frames-a.index ||
+            !(a.opacity>=0.0 && a.opacity<=1.0 && a.dx.abs()<=65536.0 && a.dy.abs()<=65536.0) {
+            fail bloodshot.err(.Timeline,"invalid or overlapping artwork at frame ${a.start}")
+        }
+        last[a.lane]=a.end
+    }
+}
+
+// Write one independently seekable lossless media stream per roll. Alpha
+// is binary. Pixels under holes and padding are always zero.
+priv fn roll_encoder(dir: str, k: u64, r: Roll) -> std.sys.PipeChild
+    needs { std.sys.Process } fails { bloodshot.Error } {
+    let cmd=std.sys.command("ffmpeg")
+    cmd.args=["-nostdin","-n","-v","error","-xerror","-f","rawvideo","-pixel_format","bgra",
+        "-video_size","${r.width}x${r.height}","-framerate","30","-i","-","-an","-c:v","ffv1",
+        "-g","1","-level","3","-pix_fmt","bgra","-threads:v","1","-f","mov","$dir/frames/art-$k.mov"]
+    std.sys.spawn_stdin(cmd) catch { e => fail bloodshot.err(.Encode,"cannot start the artwork encoder") }
+}
+
+priv fn cut_piece(a: Piece, r: Roll, frame: [u8], width: u64, bg: u32) -> Vec<u8> {
+    let image=Vec.filled(r.width*r.height*4,0u8)
+    let paper=bg | 0xff000000u32
+    for y in 0..a.height {
+        let row=((a.y+y)*width+a.x)*4
+        let dst=y*r.width*4
+        for x in 0..a.width {
+            let pos=row+4*x
+            if frame.load_u32_le(pos)==paper { continue }
+            for c in 0..4 { image[dst+4*x+c]=frame[pos+c] }
+        }
+    }
+    move image
+}
+
+pub fn bake_art(p: Project, mut video: bloodshot.VideoSource, dir: str)
+    needs { std.sys.Fs,std.sys.Process,bloodshot.Host } fails { bloodshot.Error } {
+    if p.pieces.is_empty() { return }
+    validate_art(p)?
+    let writers: Vec<std.sys.PipeChild> = []
+    for k in 0..p.rolls.len() {
+        let pipe=roll_encoder(dir,k,p.rolls[k]) catch {
+            e => { for child in move writers { child.abort() }; fail e }
+        }
+        writers.push(move pipe)
+    }
+    try {
+        let pixels=std.bytes.Bytes.zeroed(video.info.frame_bytes())
+        let counts=Vec.filled(p.rolls.len(),0u64)
+        for i in 0..p.poses.len() {
+            let pose=p.poses[i]
+            if !pose.separated { continue }
+            let .Some(d)=pose.drawing else { fail bloodshot.err(.Timeline,"missing artwork background") }
+            let raw=pixels.slice_mut(0,pixels.len())
+            let ready=false
+            for j in 0..p.pieces.len() {
+                let a=p.pieces[j]
+                if i<a.start || i>=a.end || (a.hold && i!=a.sample) { continue }
+                if !ready {
+                    read_frame(mut video,i,mut raw)?
+                    ready=true
+                }
+                let r=p.rolls[a.roll]
+                let dst=cut_piece(a,r,raw,p.clock.width,d.background)
+                let at=a.index + if a.hold { 0 } else { i-a.start }
+                if counts[a.roll]!=at { fail bloodshot.err(.Timeline,"out-of-order artwork") }
+                counts[a.roll]+=1
+                writers[a.roll].write_all(dst.view_of()) catch { e => fail bloodshot.err(.Encode,"writing layer $j failed") }
+                if a.hold { still(dir,j,"art",r.width,r.height,dst)? }
+            }
+        }
+        for i in 0..counts.len() {
+            if counts[i]!=p.rolls[i].frames { fail bloodshot.err(.Timeline,"incomplete artwork") }
+        }
+    } catch { e => { for child in move writers { child.abort() }; fail e } }
+    let ok=true
+    for child in move writers {
+        if (try child.close()) is .Ok(result) {
+            if !(result.status is .Code { code:0u8 }) { ok=false }
+        } else { ok=false }
+    }
+    if !ok { fail bloodshot.err(.Encode,"artwork encoding failed") }
+}
+
+/// Open every decoder once for a render. Borrow handles only while the owning
+/// sources remain alive, including when a later asset fails validation.
+pub fn close_sources(move sources: Vec<bloodshot.VideoSource>) needs { bloodshot.Host } {
+    for src in move sources { src.close() }
+}
+
+pub fn open_scene(dir: str, move p: Project, mut sources: Vec<bloodshot.VideoSource>)
+    -> bloodshot.Scene<Rig> needs { std.sys.Fs,bloodshot.Host } fails { bloodshot.Error } {
+    let plate: Option<bloodshot.VideoPlate> = .None
+    if !p.plates.is_empty() {
+        let src=open_plates(dir,p)?
+        plate=.Some(src.plate())
+        sources.push_linear(move src)
+    }
+    let rolls: Vec<bloodshot.VideoPlate> = []
+    for k in 0..p.rolls.len() {
+        let src=bloodshot.VideoSource.open(local_file("$dir/frames/art-$k.mov")?)?
+        let r=p.rolls[k]
+        if src.info.width.to_u64()!=r.width || src.info.height.to_u64()!=r.height || src.info.frame_count!=r.frames {
+            src.close()
+            fail bloodshot.err(.Verify,"artwork roll $k has the wrong shape")
+        }
+        rolls.push(src.plate())
+        sources.push_linear(move src)
+    }
+    let film=scene(move p,plate)?
+    film.rig.rolls=move rolls
+    move film
+}
+
+pub fn draw_art(rig: Rig, frame: u64, clip: ui.Rect, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>) {
+    stage.bleed_begin(v)
+    for a in rig.project.pieces {
+        if frame<a.start || frame>=a.end || a.opacity<=0.0 { continue }
+        let r=rig.project.rolls[a.roll]
+        let x=(a.x.to_f64()+a.dx).to_f32()-rig.ox
+        let y=(a.y.to_f64()+a.dy).to_f32()-rig.oy
+        let rect=ui.Rect.new(x,y,r.width.to_f32(),r.height.to_f32())
+        let index=a.index+if a.hold { 0 } else { frame-a.start }
+        let t=bloodshot.frame_to_ns(index,bloodshot.Fps(30u32))
+        stage.video_clipped(rig.rolls[a.roll],t,rect,clip,a.opacity.to_f32(),false)
+    }
+    stage.bleed_end(v)
+}

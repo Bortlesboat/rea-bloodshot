@@ -5,6 +5,8 @@ priv struct Stream {
     codec_type: str = ""
     codec_name: str = ""
     start_time: str = "0"
+    sample_rate: str = ""
+    channels: u64 = 0
 }
 
 @derive(std.Json)
@@ -12,7 +14,7 @@ priv struct Tracks { streams: Vec<Stream> }
 
 priv fn streams(src: str) -> Tracks needs { std.sys.Process } fails { bloodshot.Error } {
     let bytes = tool("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-show_entries",
-        "stream=codec_type,codec_name,start_time", "-of", "json", "-i", src.clone()], 1048576)?
+        "stream=codec_type,codec_name,start_time,sample_rate,channels", "-of", "json", "-i", src.clone()], 1048576)?
     std.json.decode_bytes<Tracks>(bytes) catch { e => fail bloodshot.err(.Io, "cannot inspect media tracks") }
 }
 
@@ -31,9 +33,23 @@ priv fn embedded_text(path: str) -> str needs { std.sys.Process } fails { bloods
 // Ignore sub-millisecond packet rounding common in Matroska.
 priv const SYNC: str = "aresample=async=1:min_hard_comp=0.0015"
 
+// The audio check runs on the delivered first track at a fixed monitoring
+// format. It never overwrites the take or the original channel layout.
+pub fn audit_sound(path:str,dir:str) -> bloodshot.AudioQaReport
+    needs {std.sys.Process,std.sys.Fs} fails {bloodshot.Error} {
+    let wav="$dir/monitor.wav"
+    let _=tool("ffmpeg",["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file",
+        "-i",path.clone(),"-map","0:a:0","-map_metadata","-1","-af",SYNC,
+        "-ar","48000","-ac","2","-c:a","pcm_s24le","-fs","268435456",wav.clone()],1048576)?
+    let st=std.sys.Fs.stat(wav) catch { e=>fail bloodshot.err(.Audio,"cannot inspect monitoring WAV") }
+    if st.len>=268435456 {fail bloodshot.err(.Audio,"audio audit exceeds 256 MiB of decoded stereo")}
+    let track=bloodshot.read_wav(wav)?
+    bloodshot.analyze_audio_qa(track,bloodshot.AudioGateConfig.default(),bloodshot.AudioQaConfig.default())
+}
+
 priv fn audio_bytes(path: str) -> str needs { std.sys.Process } fails { bloodshot.Error } {
     let raw = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
-        "-i", path.clone(), "-map", "0:a:0", "-c:a", "pcm_s24le", "-f", "hash", "-hash", "sha256", "-"], 65536)?
+        "-i", path.clone(), "-map", "0:a:0", "-af", SYNC, "-c:a", "pcm_s24le", "-f", "hash", "-hash", "sha256", "-"], 65536)?
     let line = std.text.from_utf8(raw) catch { e => fail bloodshot.err(.Audio, "cannot read sound digest") }
     let fields = line.trim().split("=")
     if fields.len() != 2 || fields[1].len() != 64 { fail bloodshot.err(.Audio, "missing sound digest") }
@@ -86,10 +102,58 @@ pub fn inspect_tracks(path: str, dir: str, include: bool, subtitle: str, mut rep
     }
 }
 
-pub fn mux(dir: str, movie: str, folder: str, report: Breakdown, scale: u64) -> str
+@derive(std.Json)
+pub struct AudioProof {
+    pub audio_sha256: str
+    pub audio_start_us: i64
+    pub sample_rate: str
+    pub channels: u64
+}
+
+pub fn audio_proof(path: str) -> AudioProof needs { std.sys.Process } fails { bloodshot.Error } {
+    let info=streams(path)?
+    let video: Option<i64> = .None
+    for stream in info.streams {
+        if stream.codec_type=="video" { video=.Some(start_us(stream)); break }
+    }
+    for stream in info.streams {
+        if stream.codec_type=="audio" {
+            return AudioProof { audio_sha256:audio_bytes(path)?, audio_start_us:start_us(stream)-(video ?? 0),
+                sample_rate:stream.sample_rate.clone(),channels:stream.channels }
+        }
+    }
+    fail bloodshot.err(.Audio,"no audio stream in '$path'")
+}
+
+pub fn take_sound(dir:str, b:Breakdown) -> AudioProof needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    if !b.audio_included { fail bloodshot.err(.Audio,"no included sound. Import with --sound") }
+    let proof=audio_proof(local_file("$dir/audio.wav")?)?
+    if proof.audio_sha256!=b.audio_sha256 {fail bloodshot.err(.Audio,"sound has changed since import")}
+    proof.audio_start_us=b.audio_start_us
+    move proof
+}
+
+pub fn check_sound(reference:str,candidate:str) -> bool needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let meta=std.sys.Fs.stat(reference) catch {e=>fail bloodshot.err(.Io,"cannot inspect reference")}
+    let original=if meta.kind is .Dir {
+        if editor_folder(reference) {
+            let (_,_,_,sound)=editor_reference(reference)?
+            let .Some(track)=sound else {fail bloodshot.err(.Audio,"no included editor sound")}
+            track
+        } else { take_sound(reference,load_breakdown(reference)?)? }
+    } else { audio_proof(local_file(reference)?)? }
+    let other=audio_proof(local_file(candidate)?)?
+    // A MOV track can begin only at a tick boundary. Permit at most one
+    // audio sample plus the rounding of a microsecond timestamp.
+    let hz=std.num.parse_u64(original.sample_rate) ?? 0
+    if hz==0 || original.audio_start_us.unsigned_abs()>1000000000000000 {return false}
+    original.audio_sha256==other.audio_sha256 && original.sample_rate==other.sample_rate &&
+        original.channels==other.channels && (original.audio_start_us-other.audio_start_us).unsigned_abs()<=2+1000000/hz
+}
+
+pub fn mux(dir: str, movie: str, folder: str, report: AudioProof, scale: u64) -> str
     needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
     let sound = local_file("$dir/audio.wav")?
-    if audio_bytes(sound)? != report.audio_sha256 { fail bloodshot.err(.Audio, "sound has changed since import") }
     let dest = "$folder/master.mov"
     if report.audio_start_us < -1000000000000000 || report.audio_start_us > 1000000000000000 {
         fail bloodshot.err(.Audio, "invalid sound offset")
@@ -113,7 +177,10 @@ pub fn mux(dir: str, movie: str, folder: str, report: Breakdown, scale: u64) -> 
         "-i", sound, "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "-1", "-c", "copy",
         "-video_track_timescale", "$scale", "-movie_timescale", "$timescale", "-avoid_negative_ts", "disabled",
         "-movflags", "write_colr", "-brand", "qt  ", "-f", container, dest.clone()], 1048576)?
-    if audio_bytes(dest)? != report.audio_sha256 { fail bloodshot.err(.Audio, "export changed the decoded sound") }
+    let printed=audio_proof(dest)?
+    if printed.audio_sha256!=report.audio_sha256 || printed.channels!=report.channels || printed.sample_rate!=report.sample_rate {
+        fail bloodshot.err(.Audio,"export changed the decoded sound")
+    }
     let written = streams(dest)?
     if written.streams.len() != 2 { fail bloodshot.err(.Audio, "expected two exported tracks") }
     let offset = start_us(written.streams[1]) - start_us(written.streams[0])

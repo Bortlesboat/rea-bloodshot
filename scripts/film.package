@@ -1,0 +1,12 @@
+Package {
+    name: "film"
+    entry: "film.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
+    deps: [
+        Dep { name: "bloodshot", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "audio", caps: [.Fs] }
+        Dep { name: "audio.sfx", caps: [.Fs] }
+    ]
+}

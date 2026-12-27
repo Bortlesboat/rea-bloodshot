@@ -18,6 +18,10 @@ pub struct Shot {
     pub plan: str,
     pub frames_traced: u64,
     pub frames_hybrid: u64 = 0
+    pub frames_layered: u64 = 0
+    pub still_graphics: u64 = 0
+    pub motion_graphics: u64 = 0
+    pub frames_with_shapes: u64 = 0
     pub changed_pixels: u64,
     pub detail_bytes: u64,
 }

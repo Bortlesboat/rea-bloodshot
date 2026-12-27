@@ -1,6 +1,7 @@
 /target/
 /.blood/
 /out/
+/examples/original/poses/
 *.mov
 *.mp4
 *.mkv

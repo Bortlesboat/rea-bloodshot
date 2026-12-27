@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Only used by lettering. Install locally from the host's signed apt indexes.
+set -euo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+dest="$root/target/ocr"
+mkdir -p "$root/target"
+if command -v flock >/dev/null; then
+    exec 8>"$root/target/ocr.lock"
+    flock 8
+fi
+if [[ -x "$dest/usr/bin/tesseract" ]]; then
+    exec "$root/scripts/rea-ocr" --list-langs
+fi
+if command -v tesseract >/dev/null && tesseract --list-langs 2>/dev/null | grep -qx eng; then
+    exec tesseract --list-langs
+fi
+if [[ "$(uname -sm)" != "Linux x86_64" ]] || ! command -v apt-get >/dev/null || ! command -v dpkg-deb >/dev/null; then
+    echo "Install Tesseract 5 and its English language data for local lettering." >&2
+    exit 1
+fi
+tmp="$(mktemp -d "$root/target/.ocr-XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+apt-get download tesseract-ocr tesseract-ocr-eng libtesseract5 liblept5 libgif7
+mkdir -p ocr
+for deb in ./*.deb; do dpkg-deb -x "$deb" ocr; done
+lib="$tmp/ocr/usr/lib/x86_64-linux-gnu"
+TESSDATA_PREFIX="$tmp/ocr/usr/share/tesseract-ocr/5/tessdata" \
+    LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    ocr/usr/bin/tesseract --list-langs | grep -x eng
+[[ ! -e "$dest" ]] || { echo "Incomplete OCR installation at $dest" >&2; exit 1; }
+mv ocr "$dest"
+"$root/scripts/rea-ocr" --list-langs

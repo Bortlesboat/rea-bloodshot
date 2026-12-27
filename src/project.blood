@@ -2,6 +2,7 @@ namespace rea
 
 pub struct Import {
     pub threshold: f64 = 0.12
+    pub adaptive: bool = true
     pub cuts: Vec<u64> = []
     pub sound: bool = false
     pub review: str = ""
@@ -15,6 +16,10 @@ pub struct Summary {
     pub shots: u64
     pub traced: u64
     pub hybrid: u64
+    pub layered: u64 = 0
+    pub pieces: u64 = 0
+    pub with_shapes: u64 = 0
+    pub rejected_motion: u64 = 0
     pub plates: u64
     pub exact_before_detail: u64
     pub detail_bytes: u64
@@ -42,12 +47,18 @@ pub fn summarize(p: Project, b: Breakdown) -> Summary {
         bytes += frame.detail_bytes
     }
     let hybrid = 0u64
-    for shot in b.shots { traced += shot.frames_traced; hybrid += shot.frames_hybrid }
+    let layered=0u64
+    let with_shapes=0u64
+    for pose in p.poses {
+        if pose.drawing is .Some(d) && !d.shapes.is_empty() { with_shapes+=1 }
+    }
+    for shot in b.shots { traced += shot.frames_traced; hybrid += shot.frames_hybrid; layered+=shot.frames_layered }
     Summary {
         frames: b.frames.len(), shots: b.shots.len(), traced, hybrid, plates: p.plates.len(),
         exact_before_detail: exact, detail_bytes: bytes, native_detail_bytes: native_bytes, native_format,
         width: b.width, height: b.height, duration_ns: b.duration_ns,
-        audio_included: b.audio_included, captions: b.cues.len()
+        audio_included: b.audio_included, captions: b.cues.len(),
+        layered,pieces:p.pieces.len(),with_shapes,rejected_motion:b.rejected_motion
     }
 }
 
@@ -69,35 +80,29 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
     let base = Fingerprints { width: project.clock.width, height: project.clock.height, hashes: hashes.clone() }
     let check = compare(project.clock, base, project.clock, fingerprints(src)?)?
     insist(check)?
-    std.sys.Stdio.eprintln("${project.cuts.len()} shots, ${project.plates.len()} key pictures")
+    std.sys.Stdio.eprintln("${project.cuts.len()} shots, ${project.plates.len()} key pictures, ${project.pieces.len()} graphic layers")
+    bake_art(project,mut video,dir)?
     bake_plates(mut project, mut video, dir)?
     project.validate()?
     let report = Breakdown {
         source: filename.clone(), source_sha256: hash.clone(), clock_sha256: time_digest(project.clock),
         width: project.clock.width, height: project.clock.height, duration_ns: project.clock.ns(n),
-        variable: project.clock.variable, shots: [], frames: [], looks: [], threshold: options.threshold, review: review.clone()
+        variable: project.clock.variable, shots: [], frames: [], looks: [], threshold: options.threshold, review: review.clone(),
+        adaptive_cuts: options.adaptive && options.review.is_empty() && options.cuts.is_empty()
     }
     if options.native ?? preserve_planes(project.clock.format) {
         std.sys.Stdio.eprintln("Preserving native ${project.clock.format} samples")
         report.native = .Some(collect_native(dir, src, take, project.clock)?)
     }
     inspect_tracks(src, dir, options.sound, options.subtitle, mut report)?
-    bloodshot.write_text_file("$dir/scene.json", std.json.encode_pretty(project))?
-    bloodshot.write_text_file("$dir/film.blood", authored(project))?
     std.sys.Stdio.eprintln("Checking Bloodshot geometry and measuring per-frame detail")
     let previews: Vec<Preview> = []
     let aspect = project.clock.aspect_x.to_f64() / project.clock.aspect_y.to_f64()
-    let summary = if project.plates.is_empty() {
-        let film = scene(move project, .None)?
-        measure_scene(dir, mut film, mut video, hashes, samples, mut report, mut previews)?
-        summarize(film.rig.project, report)
-    } else {
-        let keys = open_plates(dir, project)?
-        defer keys.close()
-        let film = scene(move project, .Some(keys.plate()))?
-        measure_scene(dir, mut film, mut video, hashes, samples, mut report, mut previews)?
-        summarize(film.rig.project, report)
-    }
+    let sources=Vec.new_linear<bloodshot.VideoSource>()
+    defer close_sources(move sources)
+    let film=open_scene(dir,move project,mut sources)?
+    measure_scene(dir, mut film, mut video, hashes, samples, mut report, mut previews)?
+    let summary=summarize(film.rig.project,report)
     if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during import") }
     bloodshot.write_text_file("$dir/breakdown.json", std.json.encode(report))?
     write_videomd(dir, filename, hash, report.shots) catch {
