@@ -94,12 +94,17 @@ pub fn plane_reader(file: str, format: str, predict: bool) -> std.sys.IoChild
     }
 }
 
+priv fn wait_for_plane(mut pipe:std.sys.IoChild,mut pending:std.bytes.Bytes,n:u64)
+    fails {bloodshot.Error} {
+    while pending.len()<n {
+        let got=pipe.read_stdout_some(mut pending) catch {e=>fail bloodshot.err(.Io,"native sample read failed")}
+        if got==0 {fail bloodshot.err(.Verify,"short native video frame")}
+    }
+}
+
 pub fn read_planes(mut pipe: std.sys.IoChild, mut pending: std.bytes.Bytes, n: u64) -> Vec<u8>
     fails { bloodshot.Error } {
-    while pending.len() < n {
-        let got = pipe.read_stdout_some(mut pending) catch { e => fail bloodshot.err(.Io, "native sample read failed") }
-        if got == 0 { fail bloodshot.err(.Verify, "short native video frame") }
-    }
+    wait_for_plane(mut pipe,mut pending,n)?
     let pixels = Vec.filled((n + 3) / 4 * 4, 0u8)
     pixels.items.copy_from_slice(0, pending.view_of(), 0, n)
     pending.consume(n)
@@ -122,6 +127,13 @@ pub fn decoder_version() -> str needs {std.sys.Process} fails {bloodshot.Error} 
     fields.get_cloned(2) ?? "unrecorded"
 }
 
+// The common aligned case can use the two input buffers in place.
+// Unaligned samples still get explicit zeroes before the four-byte codec.
+priv fn plane_delta(rendered:[u8],raw:[u8],mut track:Native) -> Detail fails {bloodshot.Error} {
+    track.hashes.push(digest(raw[0..track.bytes]))
+    delta_stats(rendered,raw,.Planes) catch {e=>fail bloodshot.err(.Verify,e.detail)}
+}
+
 pub fn collect_native(dir: str, original: str, conform_path: str, clock: Clock) -> Native
     needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
     let fmt = clock.format
@@ -134,10 +146,18 @@ pub fn collect_native(dir: str, original: str, conform_path: str, clock: Clock) 
         let a = std.bytes.Bytes.with_capacity(n)
         let b = std.bytes.Bytes.with_capacity(n)
         for i in 0..clock.pts.len() {
-            let raw = read_planes(mut src, mut a, n)?
-            let rendered = read_planes(mut guess, mut b, n)?
-            track.hashes.push(digest(raw.view_of()[0..n]))
-            let delta = delta_stats(rendered, raw, .Planes) catch { e => fail bloodshot.err(.Verify, e.detail) }
+            let delta=if n%4==0 {
+                wait_for_plane(mut src,mut a,n)?
+                wait_for_plane(mut guess,mut b,n)?
+                let measured=plane_delta(b.view_of()[0..n],a.view_of()[0..n],mut track)?
+                a.consume(n)
+                b.consume(n)
+                move measured
+            } else {
+                let raw=read_planes(mut src,mut a,n)?
+                let rendered=read_planes(mut guess,mut b,n)?
+                plane_delta(rendered,raw,mut track)?
+            }
             track.detail_bytes.push(delta.payload.len())
             if !delta.payload.is_empty() { write_new("$dir/detail/$i.native.zst", delta.payload.view_of())? }
         }
@@ -149,7 +169,7 @@ pub fn collect_native(dir: str, original: str, conform_path: str, clock: Clock) 
     move track
 }
 
-priv fn recover_planes(dir: str, i: u64, track: Native, mut pixels: Vec<u8>) needs { std.sys.Fs,std.sys.Process } fails { bloodshot.Error } {
+priv fn recover_planes(dir: str, i: u64, track: Native, mut pixels: [u8]) needs { std.sys.Fs,std.sys.Process } fails { bloodshot.Error } {
     let n = track.bytes
     let size = track.detail_bytes[i]
     if size > 0 {
@@ -159,10 +179,9 @@ priv fn recover_planes(dir: str, i: u64, track: Native, mut pixels: Vec<u8>) nee
             fail bloodshot.err(.Verify, "invalid native detail size at frame $i")
         }
         let bytes = std.sys.Fs.read(path) catch { e => fail bloodshot.err(.Io, "cannot read native detail") }
-        let dst = pixels.items.slice_mut(0, pixels.len())
-        restore(mut dst, bytes) catch { e => fail bloodshot.err(.Verify, "native frame $i: ${e.detail}") }
+        restore(mut pixels, bytes) catch { e => fail bloodshot.err(.Verify, "native frame $i: ${e.detail}") }
     }
-    if digest(pixels.view_of()[0..n]) != track.hashes[i] {
+    if digest(pixels[0..n]) != track.hashes[i] {
         let decoder=decoder_version()?
         fail bloodshot.err(.Verify, "native plane mismatch at frame $i. Check detail files and FFmpeg (import: ${track.decoder}, current: $decoder). Use the original decoder or reimport the source with ./rea")
     }
@@ -185,7 +204,8 @@ priv fn native_encoder(file: str, c: Clock) -> std.sys.PipeChild needs { std.sys
     let container = if c.range == "pc" || c.range == "tv" { "mp4" } else { "mov" }
     cmd.args = ["-nostdin", "-n", "-v", "error", "-xerror", "-f", "rawvideo", "-pixel_format", c.format.clone(),
         "-video_size", "${c.width}x${c.height}", "-framerate", "30", "-colorspace", matrix.clone(),
-        "-color_range", range.clone(), "-color_primaries", "${c.primaries}", "-color_trc", "${c.transfer}", "-i", "-",
+        "-color_range", range.clone(), "-color_primaries", "${c.primaries}", "-color_trc", "${c.transfer}",
+        "-thread_queue_size","1","-threads:v","1","-i","-",
         "-filter_threads", "1", "-vf", "format=$storage,setsar=${c.aspect_x}/${c.aspect_y}:max=2147483647,setparams=range=${range}:color_primaries=${c.primaries}:color_trc=${c.transfer}:colorspace=${matrix}", "-an", "-c:v", "ffv1", "-g", "1",
         "-level", level, "-strict", "experimental", "-slicecrc", "1", "-pix_fmt", storage, "-threads:v", "2", "-color_primaries",
         "${c.primaries}", "-color_trc", "${c.transfer}", "-colorspace", matrix.clone(), "-color_range", range.clone(),
@@ -255,7 +275,7 @@ priv fn convert_planes(c:Clock) -> std.sys.IoChild needs {std.sys.Process} fails
     let cmd=std.sys.command("ffmpeg")
     cmd.args=["-nostdin","-v","error","-xerror","-filter_threads","1","-protocol_whitelist","pipe",
         "-f","rawvideo","-pixel_format","bgra","-video_size","${c.width}x${c.height}",
-        "-framerate","30","-threads:v","1","-i","pipe:0","-map","0:v:0","-fps_mode","passthrough",
+        "-framerate","30","-thread_queue_size","1","-threads:v","1","-i","pipe:0","-map","0:v:0","-fps_mode","passthrough",
         "-threads:v","1","-pix_fmt",c.format.clone(),"-vf",plane_filter(c.format),
         "-flush_packets","1","-f","rawvideo","pipe:1"]
     std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {
@@ -281,9 +301,19 @@ priv fn output_planes(dir:str,track:Native,mut pipe:std.sys.IoChild,mut pending:
             }
             if got==0 {fail bloodshot.err(.Verify,"short native video frame")}
         }
-        let px=read_planes(mut pipe,mut pending,track.bytes)?
-        recover_planes(dir,next,track,mut px)?
-        writer.write_all(px.view_of()[0..track.bytes]) catch {e=>fail bloodshot.err(.Encode,"FFV1 write failed")}
+        let n=track.bytes
+        if n%4==0 {
+            wait_for_plane(mut pipe,mut pending,n)?
+            let px=pending.slice_mut(0,n)
+            recover_planes(dir,next,track,mut px)?
+            writer.write_all(px) catch {e=>fail bloodshot.err(.Encode,"FFV1 write failed")}
+            pending.consume(n)
+        } else {
+            let padded=read_planes(mut pipe,mut pending,n)?
+            let px=padded.items.slice_mut(0,padded.len())
+            recover_planes(dir,next,track,mut px)?
+            writer.write_all(px[0..n]) catch {e=>fail bloodshot.err(.Encode,"FFV1 write failed")}
+        }
         next+=1
     }
     if final {check_reader(mut pipe,mut pending)?}
