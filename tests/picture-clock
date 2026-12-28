@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# An untrusted packet index may speed up a scan. It cannot change the
+# presentation clock, shot decisions, duration, or the frame hashes.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/target/rea"
+tmp="$(mktemp -d "$root/target/clock.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+ff() { ffmpeg -nostdin -v error -n -xerror -filter_threads 1 -f lavfi -i 'testsrc2=size=144x90:rate=24:duration=1' "$@"; }
+ff -threads 1 -bf 3 -c:v libx264 -g 12 -pix_fmt yuv420p -video_track_timescale 24000 film.mp4
+ff -vf 'setpts=PTS+gte(N\,9)*2' -fps_mode passthrough -c:v ffv1 -threads 1 -pix_fmt bgr0 step.mkv
+PROBE_REAL="$(command -v ffprobe)"
+export PROBE_REAL
+export CALL_LOG="$tmp/calls"
+mkdir bin
+cat > bin/ffprobe <<'SH'
+#!/usr/bin/env bash
+set -eo pipefail
+case " $* " in
+    *:packet=pts,duration,flags*)
+        echo packet >> "$CALL_LOG"
+        case "$INJECT" in
+            tick)   "$PROBE_REAL" "$@" | jq '.packets[1].pts += 1' ;;
+            lost)   "$PROBE_REAL" "$@" | jq 'del(.packets[2])' ;;
+            extra)  "$PROBE_REAL" "$@" | jq '.packets += [(.packets[1] | .pts+=1)]' ;;
+            broken) printf '{}\n' ;;
+            skip)   "$PROBE_REAL" "$@" | jq '.packets[4].flags = "KD_"' ;;
+            *)      exec "$PROBE_REAL" "$@" ;;
+        esac
+        exit ;;
+    *:frame=best_effort_timestamp,pts,*) echo decoded >> "$CALL_LOG" ;;
+esac
+exec "$PROBE_REAL" "$@"
+SH
+chmod 700 bin/ffprobe
+export PATH="$tmp/bin:$PATH"
+for src in film.mp4 step.mkv;do
+    "$rea" probe "$src" | jq -cS . >expected
+    for kind in clean tick lost extra broken skip;do
+        dst="$src-$kind"
+        : >"$CALL_LOG"
+        INJECT="$kind" "$rea" decompose "$src" --measure-only -o "$dst" >out 2>log || { cat log >&2;exit 1; }
+        grep -qx packet "$CALL_LOG"
+        if [[ $kind == clean ]];then
+            if grep -qx decoded "$CALL_LOG";then echo "fast path was skipped for $src" >&2;exit 1;fi
+        else
+            grep -qx decoded "$CALL_LOG"
+            for path in breakdown.json review.json scene.json production.json;do
+                cmp "$src-clean/$path" "$dst/$path"
+            done
+        fi
+        jq -cS .clock "$dst/scene.json" | cmp expected -
+        jq -e '.frames==24' out >/dev/null
+    done
+done
+echo 'PASS  independent presentation clock, B frames, VFR, missing and extra packets, wrong ticks and discard flags'

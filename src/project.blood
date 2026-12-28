@@ -83,7 +83,7 @@ priv fn read_input(src:str,take:str,move clock:Clock,options:Import,hash:str)
     reviewed_scan(mut video,move clock,options,hash)?
 }
 
-priv fn analyze(dir: str, src: str, move clock: Clock, options: Import, hash:str)
+priv fn analyze(dir: str, src: str, move clock: Clock, confirm:bool, options: Import, hash:str)
     -> Study needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let aac: Option<AacCopy> = if options.copy_aac {
@@ -98,20 +98,28 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import, hash:str
     let take = "$tmp/conform.mov"
     std.sys.Stdio.eprintln("Reading $n frames")
     let (input,proof)=scope {
-        let checking=fork {try fingerprints(src)}
+        let marks=clock.clone()
+        let checking=fork {try confirm_input(src,marks,confirm)}
         let input=try read_input(src,take,move clock,options,hash)
         (move input,std.tasks.Task.join_ok(move checking))
     }
-    let (result,review)=match move input {
-        .Ok(value)=>move value
-        .Err(e)=>fail e
-    }
-    let independent=match move proof {
+    let (independent,confirmed)=match move proof {
         .Ok(value)=>move value
         .Err(e)=>fail e
     }
     let video = bloodshot.VideoSource.open(take)?
     defer video.close()
+    let (result,review)=if confirmed {
+        match move input {
+            .Ok(value)=>move value
+            .Err(e)=>fail e
+        }
+    } else {
+        // No source-bound decision can survive a different time base.
+        let actual=probe(src)?
+        checked_clock(actual)?
+        reviewed_scan(mut video,move actual,options,hash)?
+    }
     let Scan { project, samples, hashes } = move result
     let base = Fingerprints { width: project.clock.width, height: project.clock.height, hashes: hashes.clone() }
     let check = compare(project.clock, base, project.clock, independent)?
@@ -123,7 +131,7 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import, hash:str
     project.validate()?
     let report = Breakdown {
         measure_only: options.measure_only, decoder: decoder_version()?, source: filename.clone(), source_sha256: hash.clone(), clock_sha256: time_digest(project.clock),
-        width: project.clock.width, height: project.clock.height, duration_ns: project.clock.ns(n),
+        width: project.clock.width, height: project.clock.height, duration_ns: project.clock.ns(project.clock.pts.len()),
         variable: project.clock.variable, shots: [], frames: [], looks: [], threshold: options.threshold, review: review.clone(),
         adaptive_cuts: options.adaptive && options.review.is_empty() && options.shot_map.is_empty() && options.cuts.is_empty()
     }
@@ -165,12 +173,13 @@ pub fn decompose(path: str, output: str, options: Import)
     -> Study needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let src = local_file(path)?
-    let (clock,hash)=all {probe(src)?,file_digest(src)?}
+    let (proposal,hash)=all {import_clock(src)?,file_digest(src)?}
+    let (clock,confirm)=move proposal
     checked_clock(clock)?
     let dir = prepare(output)?
     errdefer { std.sys.Fs.remove_tree(dir) ?? () }
     std.sys.Fs.create_dir("$dir/detail") catch { e => fail bloodshot.err(.Io, "cannot create detail directory") }
-    analyze(dir, src, move clock, options, hash)?
+    analyze(dir, src, move clock,confirm,options, hash)?
 }
 
 pub fn prepare(output: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {

@@ -145,6 +145,10 @@ pub fn parse_clock(raw: str) -> Clock fails { ClockError } {
     let probe = std.json.decode<ClockProbe>(raw) catch {
         e => fail ClockError { detail: "invalid ffprobe JSON: ${e.format()}" }
     }
+    indexed_clock(probe)?
+}
+
+priv fn indexed_clock(probe:ClockProbe) -> Clock fails {ClockError} {
     if probe.streams.len() != 1 || probe.frames.is_empty() {
         fail ClockError { detail: "expected one video stream with at least one frame" }
     }

@@ -1,0 +1,109 @@
+namespace rea
+
+// A packet is not necessarily a presentation. For an import that already
+// needs an independent decode, try its packet index first. Require every
+// decoded PTS in the *original* time base before using that index.
+@derive(std.Json)
+priv struct IndexStamp {
+    pts:Option<i64>=.None
+    duration:Option<i64>=.None
+    flags:str=""
+}
+
+@derive(std.Json)
+priv struct PacketList {
+    streams:Vec<ClockStream>
+    packets:Vec<IndexStamp>
+}
+
+priv fn packet_proposal(move list:PacketList) -> Option<Clock> {
+    if list.streams.len()!=1 || list.packets.is_empty() || list.packets.len()>16777216 {return .None}
+    let s=list.streams[0]
+    let allowed=match s.codec_name {
+        "ffv1"|"rawvideo"|"qtrle"|"png"|"h264"|"hevc"=>true
+        _=>false
+    }
+    if !allowed || (s.start_pts ?? -1)!=0 {return .None}
+    let ordered=true
+    let previous=0i64-1
+    for packet in list.packets {
+        let .Some(t)=packet.pts else {return .None}
+        if t<0 || packet.flags.is_empty() || packet.flags.contains("D") || packet.flags.contains("C") {return .None}
+        if t<=previous {ordered=false}
+        previous=t
+    }
+    if !ordered {list.packets.sort_by_key() {p=>(p.pts ?? 0).to_u64()}}
+    if (list.packets[0].pts ?? -1)!=0 {return .None}
+    let last=list.packets[list.packets.len()-1].duration ?? 0
+    if last<1 {return .None}
+    let frames=Vec.with_capacity<ClockFrame>(list.packets.len())
+    for p in list.packets {
+        frames.push(ClockFrame {pts:p.pts,duration:p.duration,best_effort_timestamp:.None,pkt_duration:.None})
+    }
+    let proposal=ClockProbe {streams:move list.streams,frames:move frames}
+    let c=indexed_clock(proposal) catch {ClockError {..}=>return .None}
+    if !(try checked_clock(c)).is_ok() || c.duration-c.pts[c.pts.len()-1]!=last {return .None}
+    .Some(move c)
+}
+
+priv fn import_clock(src:str) -> (Clock,bool) needs {std.sys.Process} fails {bloodshot.Error} {
+    let fields="${VIDEO_STREAM_FIELDS}:packet=pts,duration,flags"
+    let args:Vec<str>=["-v","error","-protocol_whitelist","file","-select_streams","v:0",
+        "-show_entries",fields,"-of","json","-i",src.clone()]
+    if (try tool("ffprobe",move args,536870912)) is .Ok(bytes) &&
+        (try std.json.decode_bytes<PacketList>(bytes)) is .Ok(list) &&
+        packet_proposal(move list) is .Some(c) {return (move c,true)}
+    (probe(src)?,false)
+}
+
+priv fn clock_confirmed(c:Clock,raw:str) -> bool {
+    let tb=false
+    let i=0u64
+    let tail=0i64
+    for line in raw.lines() {
+        if line.starts_with("#tb 0:") {
+            if tb || line[6..].trim()!="${c.num}/${c.den}" {return false}
+            tb=true
+        }
+        if line.is_empty() || line.starts_with("#") {continue}
+        if !tb || i>=c.pts.len() {return false}
+        let fields=line.split(",")
+        if fields.len()!=6 || fields[0].trim()!="0" {return false}
+        let t=std.num.parse_i64(fields[2].trim()) ?? -1
+        if t<0 || t!=c.pts[i] {return false}
+        if i+1==c.pts.len() {tail=std.num.parse_i64(fields[3].trim()) ?? 0}
+        i+=1
+    }
+    tb && i>0 && i==c.pts.len() && tail>0 && tail==c.duration-c.pts[i-1]
+}
+
+priv fn read_timed(src:str,c:Clock) -> (Fingerprints,bool) needs {std.sys.Process} fails {bloodshot.Error} {
+    let out=tool("ffmpeg",hash_options(src,"","-",true),536870912)?
+    let raw=std.text.from_utf8(out) catch {e=>fail bloodshot.err(.Verify,"invalid frame hash output")}
+    let (printed,_)=framehash_table(raw,"")?
+    (move printed,clock_confirmed(c,raw))
+}
+
+priv fn confirm_input(src:str,c:Clock,confirm:bool) -> (Fingerprints,bool) needs {std.sys.Process} fails {bloodshot.Error} {
+    if !confirm {return (fingerprints(src)?,true)}
+    if (try read_timed(src,c)) is .Ok(result) {return move result}
+    (fingerprints(src)?,false)
+}
+
+test "a B-frame packet order alone cannot establish a presentation clock" {
+    let raw=r#"{"streams":[{"width":320,"height":180,"codec_name":"h264","pix_fmt":"yuv420p","start_pts":0,"time_base":"1/1000"}],
+        "packets":[{"pts":0,"duration":42,"flags":"K__"},{"pts":100,"duration":42,"flags":"___"},{"pts":42,"duration":58,"flags":"___"}]}"#
+    let list=std.json.decode<PacketList>(raw)?
+    let .Some(c)=packet_proposal(move list) else {assert false;return}
+    assert c.variable && c.pts[1]==42 && c.duration==142
+    let evidence="#tb 0: 1/1000\n0,0,0,42,1,b\n0,42,42,58,1,c\n0,100,100,42,1,d\n"
+    assert clock_confirmed(c,evidence)
+    assert !clock_confirmed(c,evidence.replace("1/1000","1/900"))
+    assert !clock_confirmed(c,evidence.replace("42,42","42,41"))
+    assert !clock_confirmed(c,evidence.replace("42,1,d","41,1,d"))
+    assert !clock_confirmed(c,evidence.replace("0,42,42,58,1,c\n",""))
+    assert !clock_confirmed(c,"${evidence}0,142,142,42,1,e\n")
+    for bad in [raw.replace("K__","KD_"),raw.replace("___","C__"),raw.replace("100,","42,")] {
+        assert packet_proposal(std.json.decode<PacketList>(bad)?).is_none()
+    }
+}
