@@ -15,7 +15,8 @@ priv const NOTES_HELP:str="""
     --keep-source-text includes captions and notes. In a draft it also includes source pictures.
 
     Reuse a saved history with --reviewed DIR or --reviewed decisions.json.
-    Optional speech alignment and the external VideoMD validator require setup-tools.
+    Add --speech SPEECH.json to review, apply-review, correct, moments or pdf.
+    Only the external VideoMD validator (--check) requires setup-tools.
 """
 
 priv struct BookArgs {
@@ -66,7 +67,7 @@ priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
             if o.dpi<72 || o.dpi>600 {fail usage("use 72 to 600 dpi")}
         }
         else if key=="--font" && cmd=="pdf" {o.font=move val}
-        else if key=="--speech" && cmd=="pdf" {o.speech=move val}
+        else if key=="--speech" && (cmd=="review" || cmd=="apply-review" || cmd=="correct" || cmd=="moments" || cmd=="pdf") {o.speech=move val}
         else if key=="--title" && cmd=="pdf" {book_text(val,180,true)?;o.title=move val}
         else if key=="--title" && cmd=="review" {book_text(val,512,true)?;o.title=move val}
         else if key=="--reader" && cmd=="review" {setting("reader",val)?;o.reader=move val}
@@ -162,7 +163,7 @@ priv fn output_record<T:std.Json>(record:T,path:str) needs {std.sys.Fs,std.os.Li
 }
 
 priv fn book_cli(args:Vec<str>)
-    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,Paper,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,Paper,Lexicon,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
     fails {bloodshot.Error} {
     if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$NOTES_HELP\n")?;return}
     let o=book_args(args)?
@@ -174,7 +175,8 @@ priv fn book_cli(args:Vec<str>)
     check_pair(p,b)?
     let book=plan_hints(root,p,b)?
     let r=revisions(root,b,book,o.reviewed)?
-    if o.command=="pdf" {print_book(root,book,b,p.clock,r,o)?;return}
+    let spoken=dialogue(o.speech,b,p.clock,book)?
+    if o.command=="pdf" {print_book(root,book,b,p.clock,r,o,spoken)?;return}
     if o.command=="capsule" || o.command=="capsule-draft" {capsule_export(root,book,b,r,o)?;return}
     if o.command=="memory" {
         if !o.out.is_empty() {output_record(r.ledger,o.out)?}
@@ -190,7 +192,7 @@ priv fn book_cli(args:Vec<str>)
     defer {std.sys.Fs.remove_tree(tmp) ?? ()}
     let out="$tmp/review"
     if o.command=="moments" {
-        let (count,stored)=moment_package(root,out,b,p.clock,book,r,o.pictures)?
+        let (count,stored)=moment_package(root,out,b,p.clock,book,r,o.pictures,spoken)?
         commit_folder(out,o.out)?
         bloodshot.measure_stdout("{\"events\":$count,\"frames\":$stored}\n")?
         return
@@ -207,7 +209,7 @@ priv fn book_cli(args:Vec<str>)
     } else {
         export_index(root,out,book,b,r)?
     }
-    if o.command!="videomd" {review_page(out,book,b,p.clock,r,reader,o)?}
+    if o.command!="videomd" {review_page(out,book,b,p.clock,r,reader,o,spoken)?}
     if o.standalone {publish("$out/report.html",o.out)?}
     else {commit_folder(out,o.out)?}
     bloodshot.measure_stdout("{\"shots\":${book.shots.len()},\"reader\":\"$reader\",\"reviews\":${r.ledger.history.len()}}\n")?

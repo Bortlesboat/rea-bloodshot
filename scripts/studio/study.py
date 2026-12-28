@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from common import ROOT, Take, parse, run, check, decode, directory, inside, load, local, native, save, sha
-from editorial import check_book, moments, page, print_book, speech_for, write_index
+from editorial import check_book, moments, page, print_book, questions, write_index
 from lettering import scan
 from sound import audio_input, stream
 
@@ -165,7 +165,7 @@ def prepare(take, out, args):
         answer = run(ROOT / "rea", "asr", take.root, *flags, "-o", folder)
         details["asr"] = parse(answer)
         args.speech = folder
-    speech = speech_for(take, args.speech)
+    book = questions(take, args.speech)
     if args.speech and not args.asr:
         path = args.speech / "speech.json" if args.speech.is_dir() else args.speech
         folder = out / "speech"
@@ -173,6 +173,7 @@ def prepare(take, out, args):
         shutil.copyfile(local(path), folder / "speech.json")
         subtitle(folder / "speech.srt", load(folder / "speech.json")["segments"])
     if args.audio_previews:
+        speech = {s["id"]: s["events"] for s in book["tasks"]}
         details["audio_excerpts"] = excerpts(take, out, extra, verified, speech)
     if args.ocr:
         details["ocr"] = scan(take, out, extra, args)
@@ -190,7 +191,7 @@ def prepare(take, out, args):
         )
     save(pack / "timeline.json", take.record(captions=take.b["cues"], shots=timeline))
     details["captions"] = len(take.b["cues"])
-    details["review"] = page(take, out, args, speech, extra)
+    details["review"] = page(take, out, args, book, extra)
     details["events"] = moments(
         take, SimpleNamespace(speech=args.speech, output=out / "story", pictures=False)
     )["events"]

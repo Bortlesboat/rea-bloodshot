@@ -16,9 +16,30 @@ priv struct Moment {
     text:Option<str>=.None
     end_ns:Option<u64>=.None
     continues:Option<bool>=.None
+    words:Vec<WordMark>=[]
+    speaker:Option<str>=.None
+    anchors:u64=0
+    check_script:Vec<str>=[]
+    script_note:str=""
 }
 
-priv fn shot_events(c:Clock,b:Breakdown,s:Beat,row:Map<str,std.json.Value>) -> Vec<Moment>
+// Absent values stay absent on the wire. A picture mark is not a
+// zero-length utterance and must never be offered for audio playback.
+priv fn event_fields(events:Vec<Moment>) -> Vec<Map<str,std.json.Value>> fails {bloodshot.Error} {
+    let result:Vec<Map<str,std.json.Value>>=[]
+    for event in events {
+        let row=read_fields<Map<str,std.json.Value>>(as_field(event)?)?
+        for k in row.keys() {
+            if (row.get(k) ?? .Null) is .Null {let _=row.remove(k)}
+        }
+        if event.words.is_empty() {let _=row.remove("words");let _=row.remove("anchors")}
+        if event.check_script.is_empty() {let _=row.remove("check_script");let _=row.remove("script_note")}
+        result.push(move row)
+    }
+    move result
+}
+
+priv fn shot_events(c:Clock,b:Breakdown,s:Beat,row:Map<str,std.json.Value>,spoken:Vec<Moment>) -> Vec<Moment>
     fails {bloodshot.Error} {
     let key=chosen_key(row,s)?
     let events:Vec<Moment>=[Moment {kind:"start",frame:s.start,time_ns:s.start_ns},Moment {kind:"key",frame:key,time_ns:c.ns(key)}]
@@ -58,6 +79,7 @@ priv fn shot_events(c:Clock,b:Breakdown,s:Beat,row:Map<str,std.json.Value>) -> V
             end_ns:.Some(std.num.min(s.end_ns,cue.end_ns)),continues:.Some(cue.end_ns>s.end_ns)})
     }
     events.push(Moment {kind:"close",frame:s.end-1,time_ns:c.ns(s.end-1)})
+    for line in spoken {events.push(line.clone())}
     events.sort_by_key() {e=>e.time_ns}
     move events
 }
@@ -69,7 +91,7 @@ priv struct StoryRow {
     role:str
     interpretation:str
     action:Option<str>
-    events:Vec<Moment>
+    events:Vec<Map<str,std.json.Value>>
 }
 
 @derive(std.Json)
@@ -80,15 +102,16 @@ priv struct StoryBook {
     shots:Vec<StoryRow>=[]
 }
 
-priv fn story_text(mut text:str,line:StoryRow,pictures:bool) {
+priv fn story_text(mut text:str,line:StoryRow,events:Vec<Moment>,pictures:bool) {
     let name=line.title ?? line.role.clone()
     text.push("\n## ${line.id} · ${page_text(name)} (${line.interpretation})\n\n")
     if line.action is .Some(value) && !value.is_empty() {text.push("${page_text(value)}\n\n")}
-    for e in line.events {
+    for e in events {
         let time=bloodshot.measure.fmt_f(e.time_ns.to_f64()/1000000000.0,3)
         let label="F${e.frame} · ${time}s"
         if pictures {label="[$label](frames/f${e.frame}.png)"}
-        let detail=e.text ?? (e.action ?? "")
+        let detail=e.text.clone() ?? (e.action.clone() ?? "")
+        if !e.words.is_empty() {detail=speech_detail(e)}
         if e.duration_ns is .Some(t) {detail="${bloodshot.measure.fmt_f(t.to_f64()/1000000000.0,3)}s"}
         text.push("- $label · ${e.kind}")
         if !detail.is_empty() {text.push(" ${page_text(detail)}")}
@@ -96,27 +119,29 @@ priv fn story_text(mut text:str,line:StoryRow,pictures:bool) {
     }
 }
 
-priv fn moment_package(root:str,out:str,b:Breakdown,c:Clock,book:Production,r:Revisions,pictures:bool)
+priv fn moment_package(root:str,out:str,b:Breakdown,c:Clock,book:Production,r:Revisions,pictures:bool,spoken:Vec<Vec<Moment>>)
     -> (u64,u64) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     let _=prepare(out)?
     let data=StoryBook {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone()}
     let text="# Story review\n\nTimes use the take clock. Structural hints need editorial review.\n"
     let keep=Vec.filled(b.frames.len(),false)
     let count=0u64
-    for s in book.shots {
+    for j in 0..book.shots.len() {
+        let s=book.shots[j]
         let row=r.ledger.decisions.get(s.id) ?? Map.new()
+        let events=shot_events(c,b,s,row,spoken[j])?
         let entry=StoryRow {id:s.id.clone(),title:string_field(row,"label"),role:string_field(row,"role") ?? s.role_hint.clone(),
             interpretation:if row.contains("role") {"reviewed"} else {"candidate"},action:string_field(row,"action"),
-            events:shot_events(c,b,s,row)?}
+            events:event_fields(events)?}
         count+=entry.events.len()
         if pictures {
-            for e in entry.events {
+            for e in events {
                 keep[e.frame]=true
                 if e.before is .Some(a) {keep[a]=true}
                 if e.after is .Some(z) {keep[z]=true}
             }
         }
-        story_text(mut text,entry,pictures)
+        story_text(mut text,entry,events,pictures)
         data.shots.push(move entry)
     }
     let picks:Vec<u64>=[]

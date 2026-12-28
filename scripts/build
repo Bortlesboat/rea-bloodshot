@@ -17,6 +17,13 @@ if [[ "$mode" == ensure ]]; then
     if ! rea_needs_build; then exit 0; fi
     mode=build
 fi
+# Mark the start of the snapshot after acquiring the compiler lock.
+# An edit that lands during the link must invalidate the next invocation.
+case "$mode" in
+    build|setup|dev)
+        started="$(mktemp "$target/.compile.XXXXXXXX")"
+        trap 'rm -f -- "$started" "$target/.rea-$$" "$target/.rea-dev-$$"' EXIT ;;
+esac
 if [[ "$mode" == setup && -z "${REA_NATIVE:-}" ]]; then
     "$root/scripts/native-linux"
     . "$root/scripts/environment"
@@ -81,6 +88,7 @@ case "$mode" in
         bin=rea
         if [[ "$mode" == dev ]]; then flags+=(--dev); bin=rea-dev; fi
         "$BLOOD_BIN" build rea.main -o "$target/.$bin-$$" "${flags[@]}" "$@"
+        touch -r "$started" "$target/.$bin-$$"
         mv -f "$target/.$bin-$$" "$target/$bin"
         if [[ "$mode" == setup ]]; then "$target/$bin" stack; fi
         ;;

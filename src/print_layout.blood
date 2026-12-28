@@ -95,8 +95,9 @@ priv fn print_evidence(mut p:PrintPage,m:Moment) needs {Paper} fails {bloodshot.
         "hold"=>("Hold",stamp(m.duration_ns ?? 0),PAGE_MUTED)
         "caption"=>("Caption","${m.text.clone() ?? ""}${if m.continues ?? false {"   ·   continues"} else {""}}",PAGE_INK)
         "speech gap"=>("Speech gap",stamp(m.duration_ns ?? 0),PAGE_MUTED)
-        "speech estimate"=>("ASR estimate",m.text.clone() ?? "",PAGE_MUTED)
-        "check speech"=>("Check ASR",m.text.clone() ?? "",PAGE_WARN)
+        "speech estimate"=>if m.anchors>0 || !m.check_script.is_empty() {
+            ("Check ASR",speech_detail(m),PAGE_WARN)
+        } else {("ASR estimate",speech_detail(m),PAGE_MUTED)}
         "unaligned segment"=>("Unaligned",m.text.clone() ?? "",PAGE_WARN)
         _=>fail usage("unknown event in shot book")
     }

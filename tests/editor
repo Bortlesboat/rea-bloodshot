@@ -115,6 +115,41 @@ ok story/moments.json '.shots[1].interpretation=="reviewed" and
     ([.shots[].events[]|select(.kind=="caption")|.continues]==[true,false]) and
     any(.shots[0].events[];.kind=="reviewed" and .frame==6)'
 test -s story/frames/f6.png
+# A borrowed segment crosses a shot boundary. The sharp cut owns the
+# second word. Its claimed frame number must never override the clock.
+mkdir transcript
+jq '{version:1,source_sha256,clock_sha256,audio_sha256,audio_start_ns:(.audio_start_us*1000),
+    language:"zh",segments:[{text:"光来了",start_ns:-1000000,end_ns:910000000}],
+    words:[{segment:0,text:"光",start_ns:-1000000,end_ns:520000000},
+    {segment:0,text:"来",frame:18,start_ns:500000000,end_ns:500000000,anchor_only:true,check_script:true},
+    {segment:0,text:"了",start_ns:620000000,end_ns:910000000,check_script:true}],
+    pauses:[{start_ns:910000000,end_ns:1000000000}]}' take/breakdown.json >transcript/speech.json
+"$rea" moments take --speech transcript -o timed >count
+ok timed/moments.json '
+    [.shots[].events[].words[]?.frame]==[0,12,14] and
+    any(.shots[0].events[];.text=="光" and .continues and .end_ns==500000000) and
+    any(.shots[1].events[];.text=="来了" and .anchors==1 and .check_script==["来","了"]) and
+    any(.shots[1].events[];.kind=="speech gap" and .duration_ns==90000000)'
+grep -Fq 'Check “来” (F12), “了” (F14) against the script.' timed/moments.md
+"$rea" review take --reader text --speech transcript/speech.json -o timed-review >book
+diff -u <(jq -S '[.shots[].events]' timed/moments.json) <(jq -S '[.tasks[].events]' timed-review/review_tasks.json)
+"$rea" review take --standalone --speech transcript -o timed.html >book
+grep -Fq 'Check “来” (F12), “了” (F14) against the script.' timed.html
+"$rea" pdf take --speech transcript -o timed.pdf >book
+ok book '.pages==2'
+"$rea" apply-review take a --speech transcript -o timed-edits >book
+"$rea" correct take s0 --set label=Light --speech transcript -o timed-correction >book
+for result in timed-edits timed-correction;do
+    ok "$result/review_tasks.json" '[.tasks[].events[].words[]?.frame]==[0,12,14]'
+done
+for rule in '.audio_start_ns=1' '.audio_sha256="other"' '.clock_sha256=""' '.source_sha256=""' \
+    '.version=2' '.words[0].segment=1' '.words[1].anchor_only=false' '.words[2].start_ns=0' \
+    '.pauses[0].end_ns=0' '.segments[0].end_ns=-20000000'; do
+    jq "$rule" transcript/speech.json >invalid
+    reject review take --speech invalid -o bad
+    test ! -e bad
+done
+echo 'PASS  cut-spanning words, signed pre-roll, script checks and review history in Blood'
 "$rea" plan take --reviewed final --workspace room -o plan >summary
 ok plan/plan.json '.jobs[0].route=="manual" and .jobs[1].route=="Baku" and .jobs[1].title=="Arrival"'
 "$rea" videomd take --reviewed final -o handoff >summary

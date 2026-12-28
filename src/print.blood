@@ -1,54 +1,5 @@
 namespace rea
 
-// Dialogue is an optional annotation. Keep the provenance checks of the
-// speech reader, and add just its estimates and gaps to our native events.
-@derive(std.Json)
-priv struct SpokenMark {text:str,anchor_only:bool=false}
-@derive(std.Json)
-priv struct SoundEvent {
-    kind:str
-    frame:u64
-    time_ns:u64
-    duration_ns:Option<u64>=.None
-    text:Option<str>=.None
-    script_note:str=""
-    words:Vec<SpokenMark>=[]
-}
-@derive(std.Json)
-priv struct SpokenRow {id:str,events:Vec<SoundEvent>}
-@derive(std.Json)
-priv struct SpokenBook {version:u64,source_sha256:str,clock_sha256:str,shots:Vec<SpokenRow>}
-
-priv fn print_speech(root:str,out:str,o:BookArgs,b:Breakdown) -> Vec<SpokenRow>
-    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
-    if o.speech.is_empty() {return []}
-    let args:Vec<str>=["moments",root.clone(),"--speech",o.speech.clone(),"-o","$out/speech"]
-    if !o.reviewed.is_empty() {args.push("--reviewed");args.push(o.reviewed.clone())}
-    let _=tool(local_file("${install_root()?}/rea")?,move args,1048576)?
-    let data=batch_json<SpokenBook>("$out/speech/moments.json")?
-    batch_identity(b,data.version,data.source_sha256,data.clock_sha256)?
-    if data.shots.len()!=b.shots.len() {fail usage("different speech shot count")}
-    move data.shots
-}
-
-priv fn add_spoken(mut events:Vec<Moment>,shot:Beat,row:SpokenRow) fails {bloodshot.Error} {
-    if shot.id!=row.id {fail usage("different speech shot order")}
-    for e in row.events {
-        if e.kind!="speech estimate" && e.kind!="speech gap" && e.kind!="unaligned segment" {continue}
-        if e.frame<shot.start || e.frame>=shot.end || e.time_ns<shot.start_ns || e.time_ns>=shot.end_ns {
-            fail usage("speech outside printed shot")
-        }
-        let words=e.text.clone() ?? ""
-        let kind=e.kind.clone()
-        for w in e.words {
-            if w.anchor_only {words.push("    ·   Onset only for ${w.text}");kind="check speech"}
-        }
-        if !e.script_note.is_empty() {words.push("    ·   ${e.script_note}");kind="check speech"}
-        events.push(Moment {kind:move kind,frame:e.frame,time_ns:e.time_ns,duration_ns:e.duration_ns,text:.Some(move words)})
-    }
-    events.sort_by_key() {e=>e.time_ns}
-}
-
 priv fn print_shot(mut p:PrintPage,s:Beat,b:Shot,key:u64,dir:str,dpi:u64,row:Map<str,std.json.Value>,events:Vec<Moment>,
     width:u64,height:u64) needs {Paper} fails {bloodshot.Error} {
     let c=p.c
@@ -97,7 +48,7 @@ priv fn print_shot(mut p:PrintPage,s:Beat,b:Shot,key:u64,dir:str,dpi:u64,row:Map
     for mark in events {print_evidence(mut p,mark)?}
 }
 
-priv fn print_pages(book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs,root:str,file:str,speech:Vec<SpokenRow>)
+priv fn print_pages(book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs,root:str,file:str,speech:Vec<Vec<Moment>>)
     -> u64 needs {Paper} fails {bloodshot.Error} {
     let pdf=provide {std.mem.Arena} {Paper.new_pdf(label_z(file)?,595.0,842.0)}
     defer Paper.destroy(pdf)
@@ -115,8 +66,7 @@ priv fn print_pages(book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs,r
         let shot=book.shots[j]
         let row=r.ledger.decisions.get(shot.id) ?? Map.new()
         let key=chosen_key(row,shot)?
-        let events=shot_events(c,b,shot,row)?
-        if !speech.is_empty() {add_spoken(mut events,shot,speech[j])?}
+        let events=shot_events(c,b,shot,row,speech[j])?
         page.shot=j+1
         print_shot(mut page,shot,b.shots[j],key,root,o.dpi,row,events,book.width,book.height)?
     }
@@ -126,13 +76,12 @@ priv fn print_pages(book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs,r
     page.number
 }
 
-priv fn print_book(root:str,book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs)
+priv fn print_book(root:str,book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs,speech:Vec<Vec<Moment>>)
     needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,Paper,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
     fails {bloodshot.Error} {
     let tmp=scratch(output_parent(o.out)?)?
     defer {std.sys.Fs.remove_tree(tmp) ?? ()}
     print_fonts(o.font)?
-    let speech=print_speech(root,tmp,o,b)?
     let images="$tmp/study"
     export_index(root,images,book,b,r)?
     let file="$tmp/print.pdf"

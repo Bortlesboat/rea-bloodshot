@@ -88,16 +88,6 @@ def audio_input(location):
     return path, doc
 
 
-def validate_speech(take, doc):
-    take.validate(doc)
-    check(
-        take.b["audio_included"]
-        and doc.get("audio_sha256") == take.b["audio_sha256"]
-        and doc.get("audio_start_ns") == take.b["audio_start_us"] * 1000,
-        "Speech must be measured on this take's audio",
-    )
-
-
 def ns_label(ns):
     milliseconds = round(max(0, ns) / 1e6)
     seconds, ms = divmod(milliseconds, 1000)

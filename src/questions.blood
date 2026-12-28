@@ -15,7 +15,7 @@ priv struct QuestionBook {
 
 // The reader sees track summaries and timing, never the whole track sample
 // array or paths supplied by a caller. Picture links are local fixed names.
-priv fn question(s:Beat,base:Shot,r:Revisions,c:Clock,b:Breakdown,j:u64,reader:str)
+priv fn question(s:Beat,base:Shot,r:Revisions,c:Clock,b:Breakdown,j:u64,reader:str,spoken:Vec<Moment>)
     -> Map<str,std.json.Value> fails {bloodshot.Error} {
     let row=r.ledger.decisions.get(s.id) ?? Map.new()
     let fields=read_fields<Map<str,std.json.Value>>(as_field(s)?)?
@@ -30,7 +30,7 @@ priv fn question(s:Beat,base:Shot,r:Revisions,c:Clock,b:Breakdown,j:u64,reader:s
     let path=fields.remove("camera") ?? .Null
     fields.insert("camera_path",move path)
     fields.insert("key",as_field(chosen_key(row,s)?)?)
-    fields.insert("events",as_field(shot_events(c,b,s,row)?)?)
+    fields.insert("events",as_field(event_fields(shot_events(c,b,s,row,spoken)?)?)?)
     fields.insert("revision",as_field(revision_id(r,s.id)?)?)
     fields.insert("decisions",as_field(row)?)
     fields.insert("motion",as_field(base.motion)?)
@@ -66,7 +66,7 @@ priv fn video_review(root:str,out:str,b:Breakdown)
     let _=tool("ffmpeg",move cmd,1048576)?
 }
 
-priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,reader:str,options:BookArgs)
+priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,reader:str,options:BookArgs,spoken:Vec<Vec<Moment>>)
     needs {std.sys.Fs} fails {bloodshot.Error} {
     let data=QuestionBook {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
         reader:reader.clone(),title:options.title.clone(),fields:edit_fields(),routes:["shapes","layers","tracked plate","plate","Baku","typography","manual"],
@@ -74,7 +74,7 @@ priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,read
     let answers=Answers {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),answers:[]}
     for j in 0..book.shots.len() {
         let s=book.shots[j]
-        data.tasks.push(question(s,b.shots[j],r,c,b,j,reader)?)
+        data.tasks.push(question(s,b.shots[j],r,c,b,j,reader,spoken[j])?)
         answers.answers.push(Response {id:s.id.clone(),revision:revision_id(r,s.id)?,changes:Map.new()})
     }
     bloodshot.write_text_file("$out/review_tasks.json",std.json.encode_pretty(data))?

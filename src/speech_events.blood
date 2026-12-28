@@ -1,0 +1,180 @@
+namespace rea
+
+// The local decoder and imported transcripts need only agree on this
+// evidence. Always compute frame numbers again from the presentation clock.
+@derive(std.Json)
+priv struct WordMark {
+    text:str
+    segment:u64
+    start_ns:i64
+    end_ns:i64
+    anchor_only:bool=false
+    probability:Option<f64>=.None
+    speaker:Option<str>=.None
+    check_script:bool=false
+    frame:u64=0
+}
+
+@derive(std.Json)
+priv struct SpeechTrack {
+    version:u64
+    source_sha256:str
+    clock_sha256:Option<str>=.None
+    audio_sha256:Option<str>=.None
+    audio_start_ns:i64
+    language:str
+    segments:Vec<Phrase>
+    words:Vec<WordMark>
+    pauses:Vec<QuietSpan>
+}
+
+priv fn speech_owner(shots:Vec<Beat>,t:u64) -> u64 {
+    let lo=0u64
+    let hi=shots.len()
+    while lo+1<hi {
+        let mid=lo+(hi-lo)/2
+        if shots[mid].start_ns<=t {lo=mid} else {hi=mid}
+    }
+    lo
+}
+
+priv fn speech_label(w:WordMark) -> str {
+    let n=w.text.len()
+    while n>0 {
+        let c=w.text.byte(n-1)
+        if c!=46 && c!=44 && c!=33 && c!=63 {break}
+        n-=1
+    }
+    "“${w.text[0..n]}” (F${w.frame})"
+}
+
+priv fn speech_detail(e:Moment) -> str {
+    let result=e.text.clone() ?? ""
+    for w in e.words {
+        if w.anchor_only {result.push("    ·   Onset only for ${w.text}")}
+    }
+    if !e.script_note.is_empty() {result.push("    ·   ${e.script_note}")}
+    move result
+}
+
+// Incomplete recognition stays visible as a whole segment. Guessing the
+// missing word's time would turn an uncertain reading into false evidence.
+priv fn same_utterance(heard:str,part:str) -> bool needs {Lexicon} fails {bloodshot.Error} {
+    if heard.is_empty() {return false}
+    if heard==part {return true}
+    let left=word_tokens(heard)?
+    let right=word_tokens(part)?
+    if left.len()!=right.len() {return false}
+    for j in 0..left.len() {if left[j]!=right[j] {return false}}
+    true
+}
+
+priv fn speech_lines(doc:SpeechTrack,c:Clock,shots:Vec<Beat>,mut groups:Vec<Vec<Moment>>)
+    needs {Lexicon} fails {bloodshot.Error} {
+    if shots.is_empty() {fail usage("speech requires shots")}
+    let limit=shots[shots.len()-1].end_ns
+    let sep=if doc.language=="zh" || doc.language=="ja" || doc.language=="yue" {""} else {" "}
+    let parts=Vec.filled(doc.segments.len(),"")
+    let previous=std.i64.MIN
+    for w in doc.words {
+        if w.start_ns>w.end_ns || w.start_ns<previous || (w.start_ns==w.end_ns)!=w.anchor_only {
+            fail usage("invalid word timing")
+        }
+        previous=w.start_ns
+        if w.segment>=parts.len() {fail usage("invalid word segment")}
+        book_text(w.text,65536,true)?
+        if !parts[w.segment].is_empty() {parts[w.segment].push(sep)}
+        parts[w.segment].push(w.text)
+    }
+    let aligned=Vec.filled(parts.len(),false)
+    for j in 0..parts.len() {
+        let s=doc.segments[j]
+        if s.end_ns<s.start_ns {fail usage("invalid segment timing")}
+        book_text(s.text,16777216,false)?
+        aligned[j]=same_utterance(parts[j],s.text)?
+        let a=std.num.max(0i64,s.start_ns).to_u64()
+        if aligned[j] || s.end_ns<=0 || a>=limit {continue}
+        let k=speech_owner(shots,a)
+        let b=s.end_ns.to_u64()
+        let end=shots[k].end_ns
+        groups[k].push(Moment {kind:"unaligned segment",frame:exposure_at(c,a),time_ns:a,
+            end_ns:.Some(std.num.min(end,b)),continues:.Some(b>end),text:.Some(s.text.clone()),speaker:s.speaker.clone()})
+    }
+
+    // The word belongs to the shot containing its onset, even if its
+    // duration runs across the cut. Keep signed times inside the word.
+    for w in doc.words {
+        let a=std.num.max(0i64,w.start_ns).to_u64()
+        if !aligned[w.segment] || (w.end_ns<=0 && w.start_ns<0) || a>=limit {continue}
+        let k=speech_owner(shots,a)
+        let b=w.end_ns.to_u64()
+        let end=shots[k].end_ns
+        let mark=w.clone()
+        mark.frame=exposure_at(c,a)
+        let n=groups[k].len()
+        let join=false
+        if n>0 {
+            let last=groups[k][n-1]
+            let stop=last.end_ns ?? 0
+            join=!last.words.is_empty() && last.words[0].segment==w.segment && last.speaker==w.speaker &&
+                (stop>=a || a-stop<240000000)
+        }
+        if !join {
+            groups[k].push(Moment {kind:"speech estimate",frame:mark.frame,time_ns:a,speaker:w.speaker.clone()})
+        }
+        let i=groups[k].len()-1
+        add_spoken_word(mut groups[k][i],mark,b,end)
+    }
+    for gap in doc.pauses {
+        if gap.end_ns<gap.start_ns {fail usage("invalid pause timing")}
+        let a=std.num.max(0i64,gap.start_ns).to_u64()
+        if gap.end_ns<=0 || a>=limit {continue}
+        let k=speech_owner(shots,a)
+        let b=gap.end_ns.to_u64()
+        let end=shots[k].end_ns
+        groups[k].push(Moment {kind:"speech gap",frame:exposure_at(c,a),time_ns:a,duration_ns:.Some(b-a),
+            end_ns:.Some(std.num.min(end,b)),continues:.Some(b>end)})
+    }
+    for j in 0..groups.len() {
+        for i in 0..groups[j].len() {finish_line(mut groups[j][i],sep)}
+    }
+}
+
+priv fn add_spoken_word(mut e:Moment,w:WordMark,b:u64,end:u64) {
+    let stop=std.num.max(e.end_ns ?? 0,b)
+    e.end_ns=.Some(std.num.min(end,stop))
+    e.continues=.Some((e.continues ?? false) || stop>end)
+    if w.anchor_only {e.anchors+=1}
+    if w.check_script {e.check_script.push(w.text.clone())}
+    e.words.push(w.clone())
+}
+
+priv fn finish_line(mut e:Moment,sep:str) {
+    if e.words.is_empty() {return}
+    let text=""
+    for word in e.words {
+        if !text.is_empty() {text.push(sep)}
+        text.push(word.text)
+        if word.check_script {
+            if e.script_note.is_empty() {e.script_note.push("Check ")} else {e.script_note.push(", ")}
+            e.script_note.push(speech_label(word))
+        }
+    }
+    if !e.script_note.is_empty() {e.script_note.push(" against the script.")}
+    e.text=.Some(text.trim())
+}
+
+priv fn dialogue(path:str,b:Breakdown,c:Clock,book:Production) -> Vec<Vec<Moment>>
+    needs {std.sys.Fs,Lexicon} fails {bloodshot.Error} {
+    let groups:Vec<Vec<Moment>>=[]
+    for _ in book.shots {groups.push([])}
+    if path.is_empty() {return move groups}
+    let doc=batch_json<SpeechTrack>(document(path,"speech.json")?)?
+    let origin=b.audio_start_us.checked_mul(1000) ?? fail usage("invalid audio start")
+    if doc.version!=1 || doc.source_sha256!=b.source_sha256 || doc.clock_sha256!=.Some(b.clock_sha256.clone()) ||
+        !b.audio_included || doc.audio_sha256!=.Some(b.audio_sha256.clone()) || doc.audio_start_ns!=origin {
+        fail usage("speech must be measured on this take's audio")
+    }
+    speech_lines(doc,c,book.shots,mut groups)?
+    move groups
+}
