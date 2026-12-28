@@ -85,7 +85,7 @@ pub fn Project.validate(p: Project) fails { bloodshot.Error } {
             for s in d.shapes {
                 if (s.kind != "circle" && s.kind != "rect") || s.rgb > 0xffffffu32 ||
                     s.x > 65536 || s.y > 65536 || s.width == 0 || s.height == 0 ||
-                    s.width > 65536 || s.height > 65536 {
+                    s.width > 65536 || s.height > 65536 || !valid_disk(s) {
                     fail bloodshot.err(.Timeline, "invalid shape at frame $i")
                 }
             }
@@ -247,6 +247,10 @@ impl bloodshot.Painter for Rig {
             if pose.drawing is .Some(d) {
                 for j in 0..d.shapes.len() {
                     let s = d.shapes[j]
+                    if s.diameter>0 {
+                        draw_sampled_disk(mut v,mut stage,"shape$j",s,rig.ox,rig.oy)
+                        continue
+                    }
                     let r = ui.Rect.new(s.x.to_f32()-rig.ox, s.y.to_f32()-rig.oy, s.width.to_f32(), s.height.to_f32())
                     shape(mut v, mut stage, "shape$j", r, s.kind, ui.Color.from_rgb(s.rgb, 1.0))
                 }

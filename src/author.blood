@@ -48,7 +48,8 @@ priv fn linear(a: u64, b: u64, c: u64) -> bool { a + c == 2 * b }
 priv fn same_layers(a: Drawing, b: Drawing) -> bool {
     if a.background != b.background || a.shapes.len() != b.shapes.len() { return false }
     for i in 0..a.shapes.len() {
-        if a.shapes[i].kind != b.shapes[i].kind || a.shapes[i].rgb != b.shapes[i].rgb { return false }
+        if a.shapes[i].kind != b.shapes[i].kind || a.shapes[i].rgb != b.shapes[i].rgb ||
+            (a.shapes[i].diameter==0)!=(b.shapes[i].diameter==0) { return false }
     }
     true
 }
@@ -77,7 +78,10 @@ priv fn coordinate(first: u64, a: u64, b: u64) -> str {
 }
 
 priv fn attr(s: Shape, field: str) -> u64 {
-    match field { "x" => s.x, "y" => s.y, "w" => s.width, _ => s.height }
+    match field {
+        "cx2" => 2*s.x+s.width, "cy2" => 2*s.y+s.height, "d" => s.diameter,
+        "x" => s.x, "y" => s.y, "w" => s.width, _ => s.height
+    }
 }
 
 // A non-linear trajectory should still be editable in one place. Constant
@@ -104,6 +108,14 @@ priv fn emit_paint(p: Project, mut out: str, first: u64, end: u64, d: Drawing) {
     body.push("        p.paint(i, ${literal(d.background)}, [")
     for j in 0..d.shapes.len() {
         let a = d.shapes[j]
+        if a.diameter!=0 {
+            out.push("    // sampled_disk uses doubled center coordinates and a pixel diameter.\n")
+            let cx = path_expr(p,mut out,first,end,j,"cx2")
+            let cy = path_expr(p,mut out,first,end,j,"cy2")
+            let size = path_expr(p,mut out,first,end,j,"d")
+            body.push("\n            sampled_disk($cx, $cy, $size, ${literal(a.rgb)}),")
+            continue
+        }
         let f = if a.kind == "rect" { "rect" } else { "disk" }
         let x = path_expr(p, mut out, first, end, j, "x")
         let y = path_expr(p, mut out, first, end, j, "y")

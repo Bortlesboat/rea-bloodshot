@@ -200,6 +200,7 @@ priv fn panels(mask: [u8], colors: Vec<u32>, w: u64, h: u64, mut out: Vec<Shape>
 
 pub fn foreground_inset(s: Shape, y: u64) -> u64 {
     if s.kind == "rect" { return 0 }
+    if s.diameter!=0 {return disk_inset(s.width,s.height,s.diameter,y-s.y)}
     let d = s.width
     let dy = d-1 - 2*std.num.min(y-s.y, s.y+d-1-y)
     (d - (d*d-dy*dy).isqrt())/2
@@ -284,11 +285,11 @@ priv fn small_disks(px: [u8], mask: [u8], colors: Vec<u32>, w: u64, h: u64, mut 
 }
 
 priv fn stabilize(s: Shape, previous: [Shape], w: u64, h: u64) -> Shape {
-    if s.kind != "circle" { return s.clone() }
+    if s.kind != "circle" || s.diameter!=0 { return s.clone() }
     let best = s.clone()
     let nearest = std.u64.MAX
     for old in previous {
-        if old.kind != s.kind || old.rgb != s.rgb || (old.width.to_i64()-s.width.to_i64()).unsigned_abs()!=1 { continue }
+        if old.diameter!=0 || old.kind != s.kind || old.rgb != s.rgb || (old.width.to_i64()-s.width.to_i64()).unsigned_abs()!=1 { continue }
         let dx = (old.x.to_i64()-s.x.to_i64()).unsigned_abs()
         let dy = (old.y.to_i64()-s.y.to_i64()).unsigned_abs()
         if dx+dy >= nearest || dx+dy > s.width/3 { continue }

@@ -1,0 +1,82 @@
+namespace rea
+
+// For flat art a circle may cover a sample iff its center lies inside
+// the radius. Doubled coordinates preserve half-pixel centers without
+// rounding a path or inventing antialiasing. The bounds are the tight
+// support of the actual sampled disk, which need not be square.
+pub fn sampled_disk(cx2:u64,cy2:u64,d:u64,rgb:u32) -> Shape {
+    let a=Shape {kind:"circle",x:0,y:0,width:0,height:0,rgb,confidence:1.0,diameter:d}
+    if d<4 || d>256 || cx2<d || cy2<d || cx2>196608 || cy2>196608 {return move a}
+    let rx=if cy2%2==1 {d} else {d-1}
+    let ry=if cx2%2==1 {d} else {d-1}
+    a.x=(cx2-rx)/2
+    a.y=(cy2-ry)/2
+    a.width=cx2-2*a.x
+    a.height=cy2-2*a.y
+    move a
+}
+
+priv fn valid_disk(s:Shape) -> bool {
+    if s.diameter==0 {return true}
+    if s.kind!="circle" {return false}
+    let model=sampled_disk(2*s.x+s.width,2*s.y+s.height,s.diameter,s.rgb)
+    model.width==s.width && model.height==s.height && model.x==s.x && model.y==s.y
+}
+
+priv fn disk_inset(w:u64,h:u64,d:u64,row:u64) -> u64 {
+    let dy=h-1-2*std.num.min(row,h-1-row)
+    (w-(d*d-dy*dy).isqrt())/2
+}
+
+// Test only a narrow neighborhood of the chord estimate. Every surviving
+// interval must match, including empty space. Higher layers have already
+// been peeled, so they provide no evidence about a covered extremity.
+priv fn exact_disk(runs:[TraceRun],b:TraceBox,w:u64,h:u64) -> Option<Shape> {
+    let size=b.right-b.x
+    if size<8 || size>255 || runs.len()>16384 {return .None}
+    let support=0u64
+    for v in runs {if v.rgb==b.rgb {support+=v.right-v.left}}
+    if support*4<size*size {return .None}
+    let choice:Option<Shape>=.None
+    for cx in (b.x+b.right-2)..(b.x+b.right+3) {
+        for cy in (b.y+b.bottom-2)..(b.y+b.bottom+3) {
+            for d in (size-1)..(size+2) {
+                let s=sampled_disk(cx,cy,d,b.rgb)
+                if s.width==0 || s.x+s.width>w || s.y+s.height>h {continue}
+                let ok=for run in runs {
+                    let visible=run.rgb==b.rgb
+                    if run.y<s.y || run.y>=s.y+s.height || run.left>=s.x+s.width || run.right<=s.x {
+                        if visible {break false}
+                        continue
+                    }
+                    let pad=disk_inset(s.width,s.height,d,run.y-s.y)
+                    let left=s.x+pad
+                    let right=s.x+s.width-pad
+                    if visible {
+                        if run.left<left || run.right>right {break false}
+                    } else if run.left<right && run.right>left {break false}
+                } else {true}
+                if ok {
+                    if choice.is_some() {return .None}
+                    choice=.Some(move s)
+                }
+            }
+        }
+    }
+    move choice
+}
+
+priv fn draw_sampled_disk(mut v:ui.View<bloodshot.PreviewMsg>,mut stage:bloodshot.Stage,
+    key:str,s:Shape,ox:f32,oy:f32) {
+    let fill=ui.Color.from_rgb(s.rgb,1.0)
+    let row=0u64
+    while row<s.height {
+        let pad=disk_inset(s.width,s.height,s.diameter,row)
+        let last=row+1
+        while last<s.height && disk_inset(s.width,s.height,s.diameter,last)==pad {last+=1}
+        let r=ui.Rect.new((s.x+pad).to_f32()-ox,(s.y+row).to_f32()-oy,
+            (s.width-2*pad).to_f32(),(last-row).to_f32())
+        shape(mut v,mut stage,"$key-$row",r,"rect",fill)
+        row=last
+    }
+}

@@ -233,6 +233,48 @@ def independent_case(parent):
     )
 
 
+def sampled_disc(parent, source):
+    # Integer/half-integer phase changes must preserve geometry. Check the
+    # portable timeline as a stand-alone edit with no master.
+    take = parent / "discs"
+    out = parent / "disc-editor"
+    subprocess.run([REA, "decompose", source, "-o", take], stdout=subprocess.DEVNULL, check=True)
+    project = json.loads((take / "scene.json").read_text())
+    assert len(project["poses"]) == 96 and not project["plates"]
+    for i, pose in enumerate(project["poses"]):
+        s, post = pose["drawing"]["shapes"]
+        assert (
+            s["diameter"] == 46 and 2 * s["x"] + s["width"] == 81 + 5 * i and 2 * s["y"] + s["height"] == 181
+        )
+        assert post["kind"] == "rect" and post["x"] == 150 and post["width"] == 20
+    assert not list((take / "detail").glob("*.zst"))
+    subprocess.run([REA, "timeline", take, "-o", out], check=True, stdout=subprocess.DEVNULL)
+    proof = json.loads((out / "proof.json").read_text())
+    assert proof["matched_before_detail"] == 96 and proof["corrected_pixels"] == 0
+    layer = out / "layers.json"
+    document = json.loads(layer.read_text())
+    ids = [
+        key
+        for key, item in document["media"].items()
+        if isinstance(item, dict) and item.get("color") == "#0a64ff"
+    ]
+    assert len(ids) == 1
+    document["media"][ids[0]]["color"] = "#d44126"
+    layer.write_text(json.dumps(document))
+    output = parent / "recolored.mov"
+    subprocess.run([REA, "render", out, "--edit", "-o", output], check=True, stdout=subprocess.DEVNULL)
+    draws = decode(output, 320, 180)
+    assert len(draws) == 96
+    y, x = np.ogrid[:180, :320]
+    for i, frame in enumerate(draws):
+        independent = np.full((180, 320, 4), 255, dtype=np.uint8)
+        independent[(x - 40 - 2.5 * i) ** 2 + (y - 90) ** 2 <= 23**2, :3] = [212, 65, 38]
+        independent[:, 150:170, :3] = 64
+        assert np.array_equal(frame, independent), i
+    print("The edited timeline matches all 5,529,600 pixel positions through the bar crossing")
+
+
 if __name__ == "__main__":
     check(Path(sys.argv[1]), Path(sys.argv[2]))
     independent_case(Path(sys.argv[1]).parent)
+    sampled_disc(Path(sys.argv[1]).parent, Path(sys.argv[2]).with_name("actor.mkv"))

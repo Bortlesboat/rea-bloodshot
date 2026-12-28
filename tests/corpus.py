@@ -226,7 +226,7 @@ def main():
                 truth=dict(frames=frames, cuts=cuts),
             )
         )
-        if name in ("scroll", "pan", "cards", "layers"):
+        if name in ("scroll", "pan", "cards", "layers", "actor"):
             cases[-1]["truth"]["min_base_exact"] = frames
         return out / file
 

@@ -74,7 +74,7 @@ priv fn bridge_sizes(mut drawings: Vec<Drawing>) {
             let a = drawings[j-1].shapes[k].clone()
             let b = drawings[j].shapes[k]
             let c = drawings[j+1].shapes[k]
-            if b.kind != "circle" || a.width!=c.width || b.width==a.width ||
+            if b.diameter!=0 || b.kind != "circle" || a.width!=c.width || b.width==a.width ||
                 (b.width.to_i64()-a.width.to_i64()).unsigned_abs()*20 > a.width { continue }
             let x = (a.x+c.x+1)/2
             let y = (a.y+c.y+1)/2

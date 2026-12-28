@@ -11,6 +11,8 @@ pub struct Shape {
     pub height: u64,
     pub rgb: u32,
     pub confidence: f64,
+    // A nonzero diameter requests a proved binary pixel-center fill.
+    pub diameter:u64=0
 }
 
 /// Layers in paint order. Coverage is a lower bound on mask RGB agreement,
@@ -314,6 +316,13 @@ pub fn trace(pixels: [u8], width: u64, height: u64) -> Option<Drawing> {
         if best.confidence < 0.85 { return .None }
         let b = best.bounds
         let _ = boxes.swap_remove(index) ?? b
+        if best.circle && !separate && exact_disk(runs.view_of(),b,width,height) is .Some(s) {
+            let rest:Vec<TraceRun>=[]
+            for piece in runs {if piece.rgb!=b.rgb {rest.push(piece)}}
+            runs=move rest
+            shapes.push(s.clone())
+            continue
+        }
         errors += tracePeel(mut runs, b, best.circle, !separate)
         shapes.push(Shape {
             kind: if best.circle { "circle" } else { "rect" },

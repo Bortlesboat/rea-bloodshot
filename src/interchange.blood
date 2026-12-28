@@ -93,6 +93,7 @@ priv fn Edit.anchor(mut e:Edit,p:Project,id:str,key:u64)->str {
 }
 
 pub struct Edit {
+    disks:Vec<DiskMatte>=[]
     packed: bool = false
     anchors: bool = false
     media: Vec<str> = []
@@ -124,9 +125,83 @@ priv fn curve(values: Vec<i64>, divisor: u64) -> str {
     "[${std.text.join(keys, ",")}]"
 }
 
+// Preserve a binary circular edge in the independent renderer. A solid
+// remains one editable fill. Its animated matte is generated entirely from
+// the fitted diameter and the position of the center on the pixel grid.
+// The matte carries no source picture, reference color or recovery bytes.
+priv struct DiskMatte {
+    name:str
+    first:u64
+    end:u64
+    layer:u64
+    w:u64
+    h:u64
+}
+
+priv fn Edit.hard_disk(mut e:Edit, p:Project, first:u64, end:u64, j:u64, id:str, rgb:u32) {
+    let name="${id}_mask"
+    let track=j+1
+    let xs:Vec<i64>=[]
+    let ys:Vec<i64>=[]
+    let w=16u64
+    let h=16u64
+    for i in first..end {
+        if p.poses[i].drawing is .Some(d) {
+            let s=d.shapes[j]
+            w=std.num.max(w,padded_size(s.width))
+            h=std.num.max(h,padded_size(s.height))
+            xs.push(s.x.to_i64())
+            ys.push(s.y.to_i64())
+        }
+    }
+    e.disks.push(DiskMatte {name:name.clone(),first,end,layer:j,w,h})
+    e.solid(id,rgb,0)
+    e.media.push("\"$name\":\"frames/$name.mov\"")
+    let timing="\"at\":$first,\"in\":0,\"duration\":${end-first}"
+    let xy="{\"tx\":${curve(xs,1)},\"ty\":${curve(ys,1)}}"
+    e.clips.push("{\"id\":\"$name\",\"track\":${64+track},\"src\":\"$name\",$timing,\"rect\":[0,0,$w,$h],\"transform\":$xy,\"clock\":\"pictures\",\"audio\":false}")
+    e.clips.push("{\"id\":\"$id\",\"track\":$track,\"src\":\"$id\",$timing,\"matte\":{\"clip\":\"$name\",\"mode\":\"alpha\"}}")
+}
+
+priv fn write_disk_masks(edit:Edit,dir:str,p:Project) needs {std.sys.Fs} fails {bloodshot.Error} {
+    for roll in edit.disks {
+        let path="$dir/frames/${roll.name}.mov"
+        try {
+            let fd=std.sys.Fs.open(path,.CreateNew)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let m=Movie.new(roll.w,roll.h,30)?
+            std.sys.Fs.write_all(fd,m.start())?
+            for i in roll.first..roll.end {
+                let .Some(drawing)=p.poses[i].drawing else {fail bloodshot.err(.Timeline,"missing disk drawing")}
+                let s=drawing.shapes[roll.layer]
+                let dst=Vec.zeroed_u8(roll.w*roll.h*4)
+                for y in 0..s.height {
+                    let pad=disk_inset(s.width,s.height,s.diameter,y)
+                    for x in pad..s.width-pad {
+                        let at=(y*roll.w+x)*4
+                        for c in 0..4u64 {dst[at+c]=255}
+                    }
+                }
+                let packet=png(dst.view_of(),roll.w,roll.h)
+                std.sys.Fs.write_all(fd,m.packet(packet.len(),1)?)?
+                std.sys.Fs.write_all(fd,packet.view_of())?
+            }
+            std.sys.Fs.write_all(fd,m.finish()?)?
+        } catch {
+            MovieError {detail}=>fail bloodshot.err(.Encode,detail)
+            std.sys.IoError {..}=>fail bloodshot.err(.Io,"cannot write a disk matte to $path")
+            bloodshot.Error {kind,detail}=>fail bloodshot.err(kind,detail)
+        }
+    }
+}
+
 priv fn Edit.layer(mut e: Edit, p: Project, first: u64, end: u64, j: u64, initial: Shape) {
     let track = j+1
     let id = "layer_${first}_$track"
+    if initial.diameter>0 && e.disks.len()<32 {
+        e.hard_disk(p,first,end,j,id,initial.rgb)
+        return
+    }
     let w = initial.width + initial.width % 2
     let h = initial.height + initial.height % 2
     let xs: Vec<i64> = []
@@ -321,6 +396,7 @@ pub fn native_projects(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs,st
         if shot.frames_traced + shot.frames_hybrid + shot.frames_layered > 0 { drawn = true }
     }
     layers.artwork(p,[])
+    write_disk_masks(layers,dir,p)?
     write_new("$dir/edit.json", cut.json(p.clock)?)?
     if drawn { write_new("$dir/layers.json", layers.json(p.clock)?)? }
 }
@@ -330,6 +406,7 @@ pub fn native_projects(dir: str, p: Project, b: Breakdown) needs { std.sys.Fs,st
 /// the original recovered motion for further editing in Bloodshot.
 pub fn portable_edits(dir: str, p: Project, b: Breakdown) -> Edit needs { std.sys.Fs } fails { bloodshot.Error } {
     let edit = editable(p,b,[])
+    write_disk_masks(edit,dir,p)?
     write_new("$dir/layers.json", edit.json(p.clock)?)?
     move edit
 }

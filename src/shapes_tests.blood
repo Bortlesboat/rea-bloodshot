@@ -18,9 +18,9 @@ priv fn traceMatches(d: Drawing, pixels: [u8], width: u64, height: u64) -> u64 {
             let rgb = d.background
             for s in d.shapes {
                 if x < s.x || x >= s.x + s.width || y < s.y || y >= s.y + s.height { continue }
-                let r = s.width.to_f64() / 2.0
-                let dx = (x - s.x).to_f64() + 0.5 - r
-                let dy = (y - s.y).to_f64() + 0.5 - r
+                let r = (if s.diameter>0 {s.diameter} else {s.width}).to_f64() / 2.0
+                let dx = (x - s.x).to_f64() + 0.5 - s.width.to_f64()/2.0
+                let dy = (y - s.y).to_f64() + 0.5 - s.height.to_f64()/2.0
                 if s.kind == "rect" || dx * dx + dy * dy <= r * r { rgb = s.rgb }
             }
             let i = (y * width + x) * 4
@@ -247,4 +247,44 @@ test "a moving rectangle reveals an occluded line without burning in another cop
     for i in 0..(96*72u64) {
         assert view.load_u32_le(i*4) == (if i/96==40 { 0xfffdee22u32 } else { 0xff112233u32 })
     }
+}
+
+test "pixel-center disks keep integral and half-integral paths through a foreground bar" {
+    for size in [28u64,35,46,59] {
+        for cx2 in [86u64,87] {
+            for cy2 in [84u64,85] {
+                let disk=sampled_disk(cx2,cy2,size,0xaabbcc)
+                assert valid_disk(disk)
+                let pixels=traceFrame(90,90) { x,y =>
+                    let dx=2.0*x.to_f64()+1.0-cx2.to_f64()
+                    let dy=2.0*y.to_f64()+1.0-cy2.to_f64()
+                    if x>=41 && x<47 {0x010203}
+                    else if dx*dx+dy*dy<=(size*size).to_f64() {0xaabbcc}
+                    else {0x112233}
+                }
+                let d=Drawing {background:0x112233,coverage:1.0,shapes:[disk.clone(),rect(41,0,6,90,0x010203)]}
+                assert traceMatches(d,pixels.view_of(),90,90)==8100
+                for y in 0..disk.height {
+                    let pad=foreground_inset(disk,y+disk.y)
+                    for x in 0..disk.width {
+                        let dx=2.0*(x+disk.x).to_f64()+1.0-cx2.to_f64()
+                        let dy=2.0*(y+disk.y).to_f64()+1.0-cy2.to_f64()
+                        assert (x>=pad && x<disk.width-pad)==(dx*dx+dy*dy<=(size*size).to_f64())
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "sampled disks reject inconsistent bounds and excessive diameter" {
+    let d=sampled_disk(231,144,60,0xcc5500)
+    assert valid_disk(d)
+    d.width+=3
+    assert !valid_disk(d)
+    let invalid=sampled_disk(30,30,1000,1)
+    assert invalid.width==0 && invalid.height==0
+    let box=rect(2,3,16,16,0x123456)
+    box.diameter=16
+    assert !valid_disk(box)
 }
