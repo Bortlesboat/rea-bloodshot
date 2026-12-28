@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Read back three Bloodshot effects independently on a cutout spanning x=256.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+tmp="$(mktemp -d "$root/target/sticker.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+"$root/rea" direct "$root/examples/sticker" --test
+"$root/rea" direct "$root/examples/sticker" --build-to "$tmp/sticker"
+
+picture() {
+    ffmpeg -nostdin -v error -xerror -f lavfi -i "$1" -frames:v 1 -threads:v 1 "$2"
+}
+pixel() {
+    od -An -tu1 -j "$((4 * ($2 * 385 + $1)))" -N4 decoded.rgba | xargs
+}
+picture 'color=c=black@0:s=385x273:r=1,format=rgba,drawbox=x=166:y=98:w=94:h=70:c=0x2493ed@1:t=fill:replace=1' art.png
+./sticker art.png result.png | jq -e '.width==385 and .height==273 and .composite_ns>0' >/dev/null
+./sticker art.png replay.png >/dev/null
+cmp result.png replay.png
+ffmpeg -nostdin -v error -xerror -i result.png -pix_fmt rgba -threads:v 1 -f rawvideo decoded.rgba
+test "$(wc -c <decoded.rgba)" -eq $((385 * 273 * 4))
+test "$(pixel 0 0)" = '0 0 0 0'
+test "$(pixel 205 121)" = '36 147 237 255'
+test "$(pixel 267 117)" = '255 255 255 255'
+# The half-pixel trim mixes the last blue column with the white outline.
+read -r red green blue alpha <<<"$(pixel 259 117)"
+((red > 36 && red < green && green < blue && blue < 255 && alpha == 255))
+read -r _ _ _ near <<<"$(pixel 210 193)"
+read -r _ _ _ far <<<"$(pixel 210 212)"
+((near < 100 && near > far && far > 0))
+test "$(pixel 210 260)" = '0 0 0 0'
+sha256sum art.png >original.sha256
+if ./sticker art.png art.png >out 2>err; then exit 1; fi
+grep -q 'could not create a new output' err
+sha256sum --quiet --check original.sha256
+picture 'color=c=red:s=32x32,format=rgba' opaque.png
+picture 'color=c=black@0:s=32x32,format=rgba' clear.png
+for input in opaque.png clear.png; do
+    if ./sticker "$input" rejected.png >out 2>err; then exit 1; fi
+    grep -q 'transparent background' err
+    test ! -e rejected.png
+done
+echo 'PASS  Bloodshot cutout, matte, crisp outline, soft shadow, deterministic replay and input protection'
