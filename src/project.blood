@@ -103,6 +103,8 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
     let film=open_scene(dir,move project,mut sources)?
     measure_scene(dir, mut film, mut video, hashes, samples, mut report, mut previews)?
     let summary=summarize(film.rig.project,report)
+    let timing = cadence(samples, film.rig.project.cuts, hash)
+    bloodshot.write_text_file("$dir/cadence.json", std.json.encode_pretty(timing))?
     if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during import") }
     bloodshot.write_text_file("$dir/breakdown.json", std.json.encode(report))?
     write_videomd(dir, filename, hash, report.shots) catch {

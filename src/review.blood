@@ -147,6 +147,8 @@ pub fn survey(path: str, output: str, options: Import) -> Review
         }
     }
     storyboard(dir, review, c)?
+    let timing = cadence(result.samples, result.project.cuts, hash)
+    bloodshot.write_text_file("$dir/cadence.json", std.json.encode_pretty(timing))?
     if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during survey") }
     move review
 }

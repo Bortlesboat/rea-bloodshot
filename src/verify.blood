@@ -69,7 +69,7 @@ pub fn reference(b: Breakdown) -> Fingerprints {
     Fingerprints { width: b.width, height: b.height, hashes }
 }
 
-priv fn same_instant(a: Clock, x: i64, b: Clock, y: i64) -> bool {
+pub fn same_instant(a: Clock, x: i64, b: Clock, y: i64) -> bool {
     let left = x.to_u64().mul_wide(a.num * b.den)
     let right = y.to_u64().mul_wide(b.num * a.den)
     left.hi == right.hi && left.lo == right.lo

@@ -18,10 +18,10 @@ if [[ "$mode" == setup && -z "${REA_NATIVE:-}" && ! -d "$native" ]]; then
     . "$root/scripts/environment"
 fi
 "$root/scripts/prepare-bloodshot"
-if [[ "$mode" == engine ]]; then cd "$engine"; exec ./scripts/bloodshot "$@"; fi
+if [[ "$mode" == engine ]]; then cd -P -- "$engine"; exec "$REA_ENGINE_DRIVER" "$@"; fi
 if [[ "$mode" == project ]]; then
     exec 9>&-
-    exec "$engine/scripts/bloodshot" project "$@"
+    exec "$REA_ENGINE_DRIVER" project "$@"
 fi
 for cmd in ffprobe ffmpeg; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd. See the build guide." >&2; exit 1; }
@@ -76,7 +76,7 @@ case "$mode" in
     film)
         cd "$caller"
         if [[ $# -eq 0 || ! -f "$1/film.blood" ]]; then
-            echo "Expected ./rea film PROJECT -o OUTPUT.mov [--edit | --base]" >&2
+            echo "Expected ./rea film PROJECT -o OUTPUT.mov [--edit [--patch VIDEO] | --base]" >&2
             exit 2
         fi
         project="$(cd -- "$1" && pwd -P)"

@@ -7,18 +7,19 @@ priv const HELP: str = """
       rea decompose VIDEO -o PROJECT [same options]
       rea survey VIDEO -o OUT [--threshold 0.12 | --cuts 0,23,84 | --review FILE]
       rea probe VIDEO
-      rea audit VIDEO [--loop] [--strict] [--sound]
-      rea render PROJECT -o MASTER.mov [--edit [--burn-captions] | --base] [--silent]
-      rea film PROJECT -o MASTER.mov [--edit [--burn-captions] | --base] [--silent]
-      rea frame PROJECT INDEX -o STILL.png [--edit [--burn-captions] | --base]
+      rea audit VIDEO [--loop] [--strict] [--sound] [--reference VIDEO]
+      rea render PROJECT -o MASTER.mov [--edit [--patch VIDEO] [--burn-captions] | --base] [--silent]
+      rea film PROJECT -o MASTER.mov [--edit [--patch VIDEO] [--burn-captions] | --base] [--silent]
+      rea frame PROJECT INDEX -o STILL.png [--edit [--patch VIDEO] [--burn-captions] | --base]
       rea verify VIDEO_OR_PROJECT CANDIDATE [--native | --bgra] [--sound]
+      rea verify ORIGINAL_VIDEO EDITED_VIDEO --patch VIDEO
       rea compare REFERENCE CANDIDATE -o OUT
       rea summary PROJECT
       rea timeline PROJECT -o OUT
       rea lettering PROJECT -o OUT
       rea setup-ocr
       rea demo [Bloodshot film options]
-      rea direct DIRECTORY [--test|--check|--lint|--build|--dev] [film options]
+      rea direct DIRECTORY [--test|--check|--lint|--build|--dev|--build-to FILE] [film options]
       rea stage PROJECT [Bloodshot film options]
       rea project VERB [Bloodshot project options]
 
@@ -33,6 +34,9 @@ priv const HELP: str = """
     verify --sound checks PCM, sample rate, channel count and offset.
     render, frame and verify accept the standalone editor folder as well as a take.
     --base shows the Bloodshot scene. --edit applies overlays after restoring detail.
+    --patch takes a straight RGBA video matching every frame of a decomposed take.
+    verify --patch checks source-over pixels without later captions or overlays.
+    audit --reference reports which flagged frames overlap on the same picture clock.
     Only film and direct compile user code. Run them on trusted Blood sources.
     --sound includes your supplied speech or effects. The default output is silent.
     Frame numbers start at zero. All destinations must be new.
@@ -124,7 +128,11 @@ priv fn export_video(args: Vec<str>)
         if flag == "-o" || flag == "--output" { job.out = flag_value(args, i)?; i += 1 }
         else if flag == "--silent" { job.silent = true }
         else if flag == "--burn-captions" { job.captions = true }
-        else if flag == "--base" || flag == "--edit" {
+        else if flag == "--patch" {
+            if job.patch.is_some() { fail usage("provide --patch only once") }
+            job.patch = .Some(flag_value(args, i)?)
+            i += 1
+        } else if flag == "--base" || flag == "--edit" {
             if !(job.mode is .Exact) { fail usage("choose either --base or --edit") }
             job.mode = if flag == "--base" { Mode.Base } else { Mode.Edit }
         } else { fail usage("unknown render option '$flag'") }
@@ -172,12 +180,17 @@ pub fn run(args: Vec<str>) -> u8
         }
         "verify" => {
             if args.len()<3 {fail usage("verify needs a reference and a candidate")}
+            if args.len()==5 && args[3]=="--patch" {
+                let checked = verify_patch(args[1], args[2], flag_value(args,3)?)?
+                bloodshot.measure_stdout("${std.json.encode(checked)}\n")?
+                return if checked.matches_patch { 0u8 } else { 1u8 }
+            }
             let native: Option<bool> = .None
             let sound=false
             for i in 3..args.len() {
                 if args[i]=="--sound" && !sound {sound=true}
                 else if (args[i]=="--native" || args[i]=="--bgra") && native.is_none() {native=.Some(args[i]=="--native")}
-                else {fail usage("verify accepts --native or --bgra and --sound once each")}
+                else {fail usage("verify accepts [--native | --bgra] [--sound] or a single --patch VIDEO")}
             }
             let v = verify_files(args[1], args[2], native)?
             if sound {

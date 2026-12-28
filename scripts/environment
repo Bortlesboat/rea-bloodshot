@@ -8,7 +8,12 @@ engine="$root/target/engine-$engine_key"
 tc="$root/target/toolchains/blood-$version/bin"
 BLOODSHOT_ROOT="${BLOODSHOT_ROOT:-}"
 export BLOOD_TOOLCHAIN=local
-export REA_ENGINE_DRIVER="$engine/scripts/bloodshot"
+# The project runner can invoke the driver a second time. Both invocations
+# must agree on the path of target/wgpu-cc, or it can wrap itself through
+# a symlink. Keep the logical install destination for prepare-bloodshot.
+driver_root="$engine"
+if [[ -d "$driver_root" ]]; then driver_root="$(cd -P -- "$driver_root" && pwd -P)"; fi
+export REA_ENGINE_DRIVER="$driver_root/scripts/bloodshot"
 if [[ -x "$root/target/ocr/usr/bin/tesseract" ]]; then
     export REA_TESSERACT="${REA_TESSERACT:-$root/scripts/rea-ocr}"
 fi

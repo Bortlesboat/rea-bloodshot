@@ -90,6 +90,10 @@ A take also includes **edit.json** after a successful remake. It cuts the checke
 | Inspect geometry before corrections | `./rea render take --base -o base.mov` |
 | Measure two videos and show the worst frame | `./rea compare input.mp4 base.mov -o diff` |
 | Export data-only edits | `./rea render take --edit -o revised.mov` |
+| Replace a moving region on a restored take | `./rea render take --edit --patch actor.mov -o revised.mov` |
+| Check a replacement independently of the take | `./rea verify input.mp4 revised.mov --patch actor.mov` |
+| Compare flash flags on the same frame clock | `./rea audit delivery.mp4 --strict --reference input.mp4` |
+| Record a replacement benchmark | `./tests/benchmark-recast input.mp4 actor.mov revised.mov evidence --delivery delivery.mp4` |
 | Compile trusted Blood edits | `./rea film take --edit -o authored.mov` |
 | Check the recovered rig with Bloodshot | `./rea stage take --lint --json` |
 | Adjust a shot in one still | `./rea stage take --still look.png --at f12 --set shot=1 --set zoom=1.1` |
@@ -103,6 +107,8 @@ Edit `scene.json` for a data-only workflow. Frame numbers begin at zero and end 
 ```
 
 Overlays support `rect`, `circle` and `text`. Positions and sizes use pixels, colors use packed RGB and opacity runs from 0 to 1. Text accepts `text` and `size`. In `--edit` mode, overlays composite after correction. If a drawing or camera transform changes, that frame skips its old correction. Edits and stills use display precision.
+
+For a flat source with a moving subject, see [Replacing a moving region](docs/timed-patch.md). Supply a straight-alpha video containing the repaired background and new action. `--edit --patch` verifies and restores the original base, composites one patch per presentation time and draws overlays last. Rea rejects a changed base or a different clock. Both `survey` and `decompose` write a [cadence report](docs/timed-patch.md#read-the-cadence) for checking repeated exposures.
 
 Only `film` compiles the take’s `film.blood`. Review third-party code first. It supplies loops, motion paths, colors and plate placement over the saved poses. Large irregular runs can remain data-driven. Use `./rea film take --stage --lint --json` to inspect authored geometry. Stage controls include `shot`, `zoom`, `pan.x`, `pan.y` and `roll`. Prefix frame positions with `f`.
 
@@ -122,6 +128,8 @@ This optional pass looks at held pieces on a solid background. It compares Engli
 On the tested Linux host, `setup-ocr` uses an existing Tesseract installation with English data or extracts packages from the local APT indexes under `target/ocr`. `REA_TESSERACT` can point to an existing executable. Only `lettering` needs this tool.
 
 ### Inspect the delivered movie
+
+For a moving replacement, run the [recast benchmark](docs/timed-patch.md#record-a-benchmark) before adding titles or additional effects. Its report separates unexpected edits, unchanged pixels and problems that also occurred in the source. A clean pixel comparison alone cannot establish that a gesture looks convincing or a hidden surface was reconstructed well.
 
 ```sh
 ./rea audit delivery.mp4 --loop --strict --sound > audit.json
@@ -160,6 +168,7 @@ Use `./rea render editor` or `./rea frame editor` to apply the following display
 ./rea test
 ./rea test --release
 ./tests/direct-private
+./tests/timed-patch --film
 REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_TEST_OCR=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film
 ```
 

@@ -7,6 +7,7 @@ pub struct Render {
     pub still: Option<u64> = .None
     pub silent: bool = false
     pub captions: bool = false
+    pub patch: Option<str> = .None
 }
 
 pub fn exposure(c: Clock, index: u64) -> u64 fails { bloodshot.Error } {
@@ -43,10 +44,18 @@ pub fn over(mut pixels: Vec<u8>, black: [u8], white: [u8]) {
 }
 
 priv fn compose(job: Render, mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>,
+    mut patches: Vec<bloodshot.VideoSource>, mut patch: std.bytes.Bytes,
     i: u64, frame: Frame, mut work: std.bytes.Bytes, mut pixels: Vec<u8>)
     needs { std.sys.Fs, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
     render_pose(mut reader, mut film, i, mut work, mut pixels)?
-    finish_pixels(job.dir, i, frame, job.mode, mut pixels)?
+    if !patches.is_empty() {
+        // A patch was painted against the restored picture. Fail on a
+        // stale base instead of silently skipping its correction data.
+        finish_pixels(job.dir, i, frame, .Exact, mut pixels)?
+        let frame_bytes = patch.slice_mut(0, patch.len())
+        read_frame(mut patches[0], i, mut frame_bytes)?
+        apply_patch(mut pixels, patch.view_of())
+    } else { finish_pixels(job.dir, i, frame, job.mode, mut pixels)? }
     let active = for o in film.rig.project.overlays {
         if i >= o.start && i < o.end && o.opacity > 0.0 { break true }
     } else { false }
@@ -64,16 +73,19 @@ priv fn compose(job: Render, mut reader: bloodshot.SceneReader, mut film: bloods
     }
 }
 
-priv fn write_movie(job: Render, mut film: bloodshot.Scene<Rig>, b: Breakdown, path: str)
+priv fn write_movie(job: Render, mut film: bloodshot.Scene<Rig>, b: Breakdown, path: str,
+    mut patches: Vec<bloodshot.VideoSource>, mut proof: Vec<str>)
     needs { std.sys.Fs, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
     let spec = viewport(film)?
     let reader = bloodshot.SceneReader.open(film, spec)?
     defer reader.close()
     let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
     let pixels = Vec.filled(b.width * b.height * 4, 0u8)
+    // The GPU workspace holds one tile. The replacement covers the entire frame.
+    let patch = std.bytes.Bytes.zeroed(if patches.is_empty() { 0u64 } else { pixels.len() })
     if job.still is .Some(i) {
         if i >= b.frames.len() { fail bloodshot.err(.Cli, "frame $i is out of range") }
-        compose(job, mut reader, mut film, i, b.frames[i], mut work, mut pixels)?
+        compose(job, mut reader, mut film, mut patches, mut patch, i, b.frames[i], mut work, mut pixels)?
         write_new(path, png(pixels.view_of(), b.width, b.height))?
         return
     }
@@ -86,8 +98,9 @@ priv fn write_movie(job: Render, mut film: bloodshot.Scene<Rig>, b: Breakdown, p
         let previous = ""
         let packet: Vec<u8> = []
         for i in 0..b.frames.len() {
-            compose(job, mut reader, mut film, i, b.frames[i], mut work, mut pixels)?
+            compose(job, mut reader, mut film, mut patches, mut patch, i, b.frames[i], mut work, mut pixels)?
             let hash = if job.mode is .Exact { b.frames[i].source_sha256.clone() } else { digest(pixels) }
+            if !patches.is_empty() { proof.push(hash.clone()) }
             if hash != previous {
                 packet = png(pixels, b.width, b.height)
                 previous = move hash
@@ -126,7 +139,11 @@ pub fn render(job: Render) -> Option<Verdict>
     let parent = output_parent(job.out)?
     let tmp = scratch(parent)?
     defer { std.sys.Fs.remove_tree(tmp) ?? () }
-    if editor_folder(job.dir) { return render_editor(job,tmp)? }
+    if job.patch.is_some() && !(job.mode is .Edit) { fail bloodshot.err(.Cli, "--patch requires --edit") }
+    if editor_folder(job.dir) {
+        if job.patch.is_some() { fail bloodshot.err(.Cli, "--patch requires a decomposed take, not an editor folder") }
+        return render_editor(job,tmp)?
+    }
     let project = load_project(job.dir)?
     direct_scene(mut project)
     let b = load_breakdown(job.dir)?
@@ -143,7 +160,11 @@ pub fn render(job: Render) -> Option<Verdict>
     let sources=Vec.new_linear<bloodshot.VideoSource>()
     defer close_sources(move sources)
     let film=open_scene(job.dir,move project,mut sources)?
-    write_movie(job, mut film, b, track)?
+    let patches = Vec.new_linear<bloodshot.VideoSource>()
+    defer close_sources(move patches)
+    if job.patch is .Some(file) { patches.push_linear(open_patch(file, tmp, clock)?) }
+    let proof: Vec<str> = []
+    write_movie(job, mut film, b, track, mut patches, mut proof)?
     let image = if job.still.is_none() && job.mode is .Exact && b.native is .Some(t) {
         native_master(job.dir, tmp, track, clock, t)?
     } else { track }
@@ -153,7 +174,13 @@ pub fn render(job: Render) -> Option<Verdict>
     let verdict: Option<Verdict> = .None
     if job.still.is_none() {
         let output_clock = probe(ready)?
-        let v = compare(clock, reference(b), output_clock, fingerprints(ready)?)?
+        let actual = fingerprints(ready)?
+        // The reference verdict describes intentional differences. Check
+        // the edited pixels independently before publishing the file.
+        if job.patch.is_some() && proof != actual.hashes {
+            fail bloodshot.err(.Verify, "encoded pictures differ from the patched frames")
+        }
+        let v = compare(clock, reference(b), output_clock, actual)?
         if job.mode is .Exact && b.native is .Some(t) {
             native_verdict(mut v, clock, t.hashes, ready, output_clock)?
         }

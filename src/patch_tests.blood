@@ -1,0 +1,29 @@
+namespace rea
+
+test "patch preserves hidden color and composites straight alpha without a second attenuation" {
+    let dst: Vec<u8> = [3u8,7,9,0, 21,50,76,19, 0,100,255,255, 77,34,1,0, 255,0,0,128]
+    let src: Vec<u8> = [6u8,8,2,0, 99,63,70,255, 255,200,0,128, 27,83,250,48, 0,255,0,128]
+    apply_patch(mut dst, src)
+    let expected: Vec<u8> = [3u8,7,9,0, 99,63,70,255, 128,150,127,255, 27,83,250,48, 85,170,0,192]
+    assert dst == expected
+}
+
+priv fn patch_clock() -> Clock {
+    Clock { width: 64, height: 32, codec: "qtrle", format: "argb", num: 1, den: 1000,
+        pts: [-40i64,0,80], duration: 160, variable: true }
+}
+
+test "patch accepts equivalent VFR instants with an independent track origin" {
+    let b = Clock { den: 30000, pts: [1000i64,2200,4600], duration: 4800, ..patch_clock() }
+    check_patch(patch_clock(), b)?
+}
+
+test "patch refuses time drift, missing alpha, unequal geometry and a short last exposure" {
+    let a = patch_clock()
+    assert !(try check_patch(a, Clock { pts: [-40i64,1,80], ..patch_clock() })).is_ok()
+    assert !(try check_patch(a, Clock { duration: 159, ..patch_clock() })).is_ok()
+    assert !(try check_patch(a, Clock { pts: [-40i64,0], ..patch_clock() })).is_ok()
+    assert !(try check_patch(a, Clock { width: 32, ..patch_clock() })).is_ok()
+    assert !(try check_patch(a, Clock { aspect_x: 2, ..patch_clock() })).is_ok()
+    assert !(try check_patch(a, Clock { format: "rgb24", ..patch_clock() })).is_ok()
+}

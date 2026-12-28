@@ -1,0 +1,71 @@
+namespace rea
+
+/// A take may contain only flat pictures. A timed patch replaces arbitrary
+/// regions AFTER detail recovery, without resampling the source or redrawing
+/// the rest of a frame. Position zero is the start of each visible track.
+pub fn check_patch(a: Clock, b: Clock) fails { bloodshot.Error } {
+    checked_clock(a)?
+    checked_clock(b)?
+    if b.format != "argb" && b.format != "rgba" && b.format != "bgra" && b.format != "abgr" {
+        fail bloodshot.err(.Verify, "patch needs 8-bit straight RGBA video, for example qtrle with -pix_fmt argb")
+    }
+    require_alignment(a,b,"patch")?
+}
+
+/// Compare visible intervals after validating both clocks. Patches and
+/// reference audits may have different time bases and track origins.
+pub fn require_alignment(a: Clock, b: Clock, label: str) fails { bloodshot.Error } {
+    if a.width != b.width || a.height != b.height ||
+        a.aspect_x.to_u64() * b.aspect_y.to_u64() != b.aspect_x.to_u64() * a.aspect_y.to_u64() {
+        fail bloodshot.err(.Verify, "$label dimensions or pixel aspect differ")
+    }
+    if a.pts.len() != b.pts.len() { fail bloodshot.err(.Verify, "$label frame count differs") }
+    for i in 0..a.pts.len() {
+        if !same_instant(a, a.pts[i] - a.pts[0], b, b.pts[i] - b.pts[0]) {
+            fail bloodshot.err(.Verify, "$label timestamp differs at frame $i")
+        }
+    }
+    if !same_instant(a, a.duration, b, b.duration) {
+        fail bloodshot.err(.Verify, "$label duration differs")
+    }
+}
+
+/// Straight-alpha source-over in display bytes. Never touch hidden color
+/// under zero coverage. Round once, including for translucent backdrops.
+pub fn apply_patch(mut dst: Vec<u8>, src: [u8]) {
+    assert dst.len() == src.len() && src.len() % 4 == 0
+    for i in 0..(src.len() / 4) {
+        let k = i * 4
+        let alpha = src[k+3].to_u64()
+        if alpha == 0 { continue }
+        if alpha == 255 {
+            for j in 0..4u64 { dst[k+j] = src[k+j] }
+            continue
+        }
+        let top = alpha * 255
+        let bottom = (255 - alpha) * dst[k+3].to_u64()
+        let sum = top + bottom
+        for j in 0..3u64 {
+            let value = top * src[k+j].to_u64() + bottom * dst[k+j].to_u64()
+            dst[k+j] = ((value + sum / 2) / sum).to_u8()
+        }
+        dst[k+3] = ((sum + 127) / 255).to_u8()
+    }
+}
+
+/// Use the same ordinal decoder as import, including variable-rate input.
+/// The temporary conform has no sound. Delivery uses the original clock.
+pub fn open_patch(file: str, tmp: str, c: Clock) -> bloodshot.VideoSource
+    needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
+    let path = local_file(file)?
+    check_patch(c, probe(path)?)?
+    let roll = "$tmp/patch.mov"
+    conform(path, roll)?
+    let src = bloodshot.VideoSource.open(roll)?
+    if src.info.width.to_u64() != c.width || src.info.height.to_u64() != c.height ||
+        src.info.frame_count != c.pts.len() {
+        src.close()
+        fail bloodshot.err(.Verify, "patch dimensions or frame count changed during decode")
+    }
+    move src
+}

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# A private, synthetic recast with independently calculated RGB values. The
+# real source and all model assets stay outside the repository.
+set -euo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+. "$root/scripts/environment"
+case "$*" in
+    "") compiled=0 ;;
+    --film) compiled=1 ;;
+    *) echo 'Usage: tests/timed-patch [--film]' >&2; exit 2 ;;
+esac
+"$root/rea" --help >/dev/null
+tmp=$(mktemp -d "$root/target/check-patch.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+ff() { ffmpeg -nostdin -v error -n -xerror -filter_threads 1 -threads 1 "$@"; }
+rgba() { ff -i "$1" -map 0:v:0 -pix_fmt rgba -fps_mode passthrough -threads:v 1 -f rawvideo "$2"; }
+
+canvas='nullsrc=s=160x96:r=24:d=1'
+base='between(X,20+3*N,67+3*N)*between(Y,20,59)'
+box='between(X,12+N,59+N)*between(Y,9,52)*lt(N,23)'
+ff -f lavfi -i "$canvas,format=gbrp,geq=r='if($base,255,22)':g='if($base,197,32)':b='if($base,51,50)'" \
+    -c:v png -pix_fmt rgb24 -threads:v 1 input.mov
+ff -f lavfi -i "$canvas,format=gbrap,geq=r=116:g=45:b=182:a='128*$box'" \
+    -c:v qtrle -pix_fmt argb -threads:v 1 'new actor.mov'
+# Expected on the old rectangle is (185,121,117). On the open background
+# it is (69,39,116). This expression directly draws those colours and never
+# invokes the renderer, the compositing operator or an alpha filter.
+red="if($box,if($base,185,69),if($base,255,22))"
+green="if($box,if($base,121,39),if($base,197,32))"
+blue="if($box,if($base,117,116),if($base,51,50))"
+ff -f lavfi -i "$canvas,format=gbrp,geq=r='$red':g='$green':b='$blue'" \
+    -pix_fmt rgba -threads:v 1 -f rawvideo expected.rgba
+test "$(stat -c %s expected.rgba)" = 1474560
+rea="$root/target/rea"
+"$rea" decompose input.mov -o take >summary.json
+"$rea" render take --edit --patch 'new actor.mov' -o result.mov >check.json
+jq -e '.frame_count==24 and .matched_frames==1 and .timing_errors==0 and .duration_matches' check.json >/dev/null
+rgba result.mov result.rgba
+cmp expected.rgba result.rgba
+"$rea" verify input.mov result.mov --patch 'new actor.mov' >proof.json
+jq -e '.matches_patch and .frames==24 and .matched_frames==24 and .unchanged_frames==1 and
+    .pixels==368640 and .covered_pixels==48576 and .changed_pixels==48576 and
+    .unexpected_inside==0 and .unexpected_outside==0 and .first_mismatch==null' proof.json >/dev/null
+# A stray pixel off the patch and a bad blend within it must both fail,
+# even if only the first error is outside the edit.
+ff -i result.mov -vf 'format=rgba,drawbox=x=3:y=4:w=1:h=1:t=fill:color=red:replace=1:enable=eq(n\,4),drawbox=x=38:y=40:w=1:h=1:t=fill:color=red:replace=1:enable=eq(n\,8)' \
+    -c:v png -pix_fmt rgba -threads:v 1 stray.mov
+status=0
+"$rea" verify input.mov stray.mov --patch 'new actor.mov' >stray.json || status=$?
+test "$status" = 1
+jq -e '(.matches_patch|not) and .matched_frames==22 and .unexpected_inside==1 and
+    .unexpected_outside==1 and .first_mismatch=={"frame":4,"x":3,"y":4}' stray.json >/dev/null
+echo 'PASS  independent patch proof detects single-pixel errors inside and outside the edit'
+bench="$root/tests/benchmark-recast"
+"$bench" input.mov 'new actor.mov' result.mov 'verification report' --delivery result.mov >report.json
+cmp report.json 'verification report/summary.json'
+jq -e '.passed and .master.passed and .delivery.passed and .untouched==320064 and
+    (.delivery.rgb_ssim|.frames==24 and .mean==1 and .minimum==1 and .passed==null)' report.json >/dev/null
+# A silent, flash-free file can still be the wrong cut. Score every frame.
+status=0
+"$bench" input.mov 'new actor.mov' result.mov wrong --delivery input.mov --min-ssim 0.9999 >wrong.json || status=$?
+test "$status" = 1
+jq -e '(.passed|not) and .master.passed and .delivery.passed and
+    (.delivery.rgb_ssim|.frames==24 and .below==23 and .passed==false and
+    .worst_frame>=0 and .worst_frame<23 and .minimum<.threshold)' wrong.json >/dev/null
+if "$bench" input.mov result.mov result.mov invalid --delivery input.mov --min-ssim 1.2 >/dev/null 2>&1; then exit 1; fi
+test ! -e invalid
+echo 'PASS  delivery comparison rejects an earlier cut with the same clock and a clean flash audit'
+status=0
+"$bench" input.mov 'new actor.mov' stray.mov bad-report >bad.json || status=$?
+test "$status" = 1
+jq -e '(.passed|not) and .unexpected_inside==1 and .unexpected_outside==1 and .delivery==null' bad.json >/dev/null
+if "$bench" input.mov 'new actor.mov' result.mov bad-report >/dev/null 2>&1; then exit 1; fi
+cmp bad.json bad-report/summary.json
+echo 'PASS  benchmark reports failures, checks optional delivery and refuses reused output'
+# Intentional changes are counted against the original. The base itself
+# must still be reproducible. A later overlay wins over the timed patch.
+"$rea" render take -o replay.mov >original.json
+jq -e '.exact and .matched_frames==24' original.json >/dev/null
+jq '.overlays=[{start:2,end:3,x:32,y:22,width:4,height:4,kind:"rect",rgb:16711680}]' take/scene.json >revised.json
+mv revised.json take/scene.json
+"$rea" frame take 2 --edit --patch 'new actor.mov' -o layered.png
+ff -i result.mov -vf 'select=eq(n\,2),format=rgba,drawbox=x=32:y=22:w=4:h=4:t=fill:color=red:replace=1' \
+    -frames:v 1 -pix_fmt rgba -threads:v 1 -f rawvideo layered.rgba
+rgba layered.png still.rgba
+cmp layered.rgba still.rgba
+echo 'PASS  24 frames, 1,474,560 channels, moving 128/255 alpha, replay and overlay order'
+if ((compiled)); then
+    "$root/rea" film take --edit --patch 'new actor.mov' -o compiled.mov >compiled.json
+    jq -e '.matched_frames==1 and .timing_errors==0' compiled.json >/dev/null
+    "$rea" render take --edit --patch 'new actor.mov' -o authored.mov >authored.json
+    rgba compiled.mov film.rgba
+    rgba authored.mov authored.rgba
+    cmp film.rgba authored.rgba
+    echo 'PASS  compiled Blood film and data-only rendering agree'
+fi

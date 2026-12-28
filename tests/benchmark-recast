@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Produce a private, machine-readable report for an unadorned CFR replacement.
+# No source frames, absolute paths or repair images are copied into the report.
+set -euo pipefail
+umask 077
+usage() {
+    echo 'Usage: ./tests/benchmark-recast ORIGINAL PATCH MASTER NEW_DIRECTORY [--delivery VIDEO [--min-ssim SCORE]]'
+}
+if [[ "$*" == --help ]]; then usage; exit 0; fi
+if [[ $# != 4 && ( ( $# != 6 && $# != 8 ) || ${5:-} != --delivery ) ]]; then usage >&2; exit 2; fi
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/environment"
+command -v jq >/dev/null || { echo 'Install jq for the benchmark report.' >&2; exit 2; }
+rea="$root/rea"
+source_file=$(realpath -e -- "$1")
+patch_file=$(realpath -e -- "$2")
+master=$(realpath -e -- "$3")
+delivery=''
+floor=null
+if [[ $# -ge 6 ]]; then delivery=$(realpath -e -- "$6"); fi
+if [[ $# == 8 ]]; then
+    if [[ $7 != --min-ssim || ! $8 =~ ^(0([.][0-9]+)?|1([.]0+)?)$ ]]; then
+        echo 'Use --min-ssim followed by a number from 0 to 1.' >&2; exit 2
+    fi
+    floor=$8
+fi
+mkdir -- "$4"
+out=$(realpath -e -- "$4")
+
+# Rea uses exit 1 for a measured mismatch and for some processing errors.
+# Accept a failure as evidence only when a complete negative verdict exists.
+measure() {
+    local name=$1 field=$2 status=0
+    shift 2
+    "$rea" "$@" >"$out/$name.tmp" || status=$?
+    if [[ "$status" -gt 1 ]] || ! jq -se --arg f "$field" --argjson status "$status" '
+        length==1 and (.[0][$f] | type)=="boolean" and .[0][$f]==($status==0)
+        ' "$out/$name.tmp" >/dev/null; then
+        echo "Incomplete $name measurement. No summary issued." >&2
+        exit 2
+    fi
+    mv -- "$out/$name.tmp" "$out/$name.json"
+}
+measure pixels matches_patch verify "$source_file" "$master" --patch "$patch_file"
+measure master passed audit "$master" --strict --reference "$source_file"
+reports=("$out/pixels.json" "$out/master.json")
+if [[ -n "$delivery" ]]; then
+    measure delivery passed audit "$delivery" --strict --reference "$master"
+    # The audit already checked each real timestamp. Give framesync an
+    # identical ordinal clock, including for streams with different starts.
+    # Convert to display bytes before splitting the RGB planes. A sound or
+    # alpha change needs its own check. Keep only numbers in this report.
+    ffmpeg -nostdin -v error -xerror -threads 2 -noautorotate -i "$delivery" \
+        -threads 2 -noautorotate -i "$master" -filter_complex_threads 1 \
+        -filter_complex '[0:v:0]settb=AVTB,setpts=N*1000000,format=bgra,format=gbrp[a];[1:v:0]settb=AVTB,setpts=N*1000000,format=bgra,format=gbrp[b];[a][b]ssim=stats_file=-:shortest=1:repeatlast=0[score]' \
+        -map '[score]' -fps_mode passthrough -an -sn -dn -threads:v 1 -f null - >"$out/ssim.tmp"
+    for f in master delivery; do
+        hash=$(sha256sum <"${!f}" | cut -d' ' -f1)
+        jq -e --arg h "$hash" '.source_sha256==$h' "$out/$f.json" >/dev/null || {
+            echo 'Video changed during delivery comparison.' >&2; exit 2
+        }
+    done
+    jq -Rne --argjson total "$(jq .frames "$out/pixels.json")" --argjson floor "$floor" '
+        reduce inputs as $line (
+            {frames:0, minimum:2, sum:0, worst_frame:null, threshold:$floor, below:0};
+            ($line | capture("^n:(?<n>[0-9]+) .* All:(?<s>-?[0-9]+[.][0-9]+) ")) as $r |
+            ($r.s|tonumber) as $s |
+            if ($r.n|tonumber)!=.frames+1 or $s < -1 or $s > 1 then error("Bad SSIM sample") else . end |
+            if $s < .minimum then .minimum=$s | .worst_frame=.frames else . end |
+            if $floor!=null and $s < $floor then .below+=1 else . end |
+            .frames+=1 | .sum+=$s)
+        | if .frames!=$total or .frames==0 then error("Incomplete SSIM measurement") else . end
+        | .mean=(.sum/.frames) | del(.sum)
+        | if $floor==null then .passed=null | .below=null else .passed=(.below==0) end
+    ' "$out/ssim.tmp" >"$out/similarity.tmp"
+    mv -- "$out/ssim.tmp" "$out/ssim.txt"
+    mv -- "$out/similarity.tmp" "$out/similarity.json"
+    reports+=("$out/delivery.json" "$out/similarity.json")
+fi
+jq -se '
+    def picture:
+        {passed,source_sha256,violations:.picture.flash_violations,warnings:.picture.flash_warnings,
+         compared_to:.reference.source_sha256,reference_only:.flash_frames.reference_only.frames,
+         both:.flash_frames.both.frames,candidate_only:.flash_frames.candidate_only.frames};
+    .[0] as $proof | .[1] as $master | .[2] as $delivery | .[3] as $similarity |
+    if $proof.source_sha256!=$master.reference.source_sha256 or
+       $proof.candidate_sha256!=$master.source_sha256 or
+       ($delivery!=null and $proof.candidate_sha256!=$delivery.reference.source_sha256)
+    then error("The media changed between checks")
+    else {
+        version:1, scope:"lossless patch pixels, strict picture audits and any requested RGB SSIM floor",
+        passed:($proof.matches_patch and $master.passed and
+            ($delivery==null or ($delivery.passed and $similarity.passed!=false))),
+        frames:$proof.frames, matched_frames:$proof.matched_frames, unchanged_frames:$proof.unchanged_frames,
+        pixels:$proof.pixels, covered:$proof.covered_pixels, changed:$proof.changed_pixels,
+        untouched:($proof.pixels-$proof.covered_pixels-$proof.unexpected_outside),
+        unexpected_inside:$proof.unexpected_inside, unexpected_outside:$proof.unexpected_outside,
+        first_mismatch:$proof.first_mismatch, patch_sha256:$proof.patch_sha256,
+        master:($master|picture), delivery:(if $delivery==null then null else ($delivery|picture)+{rgb_ssim:$similarity} end)
+    } end' "${reports[@]}" >"$out/summary.tmp"
+mv -- "$out/summary.tmp" "$out/summary.json"
+cat "$out/summary.json"
+jq -e '.passed' "$out/summary.json" >/dev/null

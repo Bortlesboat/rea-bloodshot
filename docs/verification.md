@@ -1,5 +1,16 @@
 # Verification
 
+## Moving replacements, 28 December 2026
+
+The [timed patch workflow](timed-patch.md) uses the production toolchain pinned below. All shared fixtures are generated locally. The original footage and artwork stay private.
+
+| Check | Observed result |
+| --- | --- |
+| `./rea check`, `./rea lint`, `./rea test`, `./rea test --release` | The type check passed with zero lint findings. All 97 tests passed in both modes. |
+| `./tests/timed-patch` | All 1,474,560 RGBA bytes across 24 frames matched a separate construction of the expected pictures. The unmodified take replayed exactly. An overlay remained above the replacement. |
+| Intentional corruption | The verifier found one bad pixel outside the edit at frame 4 and one inside at frame 8. The first mismatch was at x=3, y=4. A failing report was retained. An existing destination was refused. |
+| Delivery substitution | Scoring the correct master against itself returned 1.0 for all 24 frames. Substituting an earlier cut passed the same clock and flash checks, then failed the requested 0.9999 RGB SSIM floor on exactly 23 frames. One frame really was unchanged. |
+
 ## Production toolchain, 27 December 2026
 
 Rea uses [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), standard store `e480e909`, and [Bloodshot 1d59912](https://github.com/anomalyco/bloodshot/commit/1d59912a6bc881ed4fc8e35cdc9ce81bfc7edc42). The Linux compiler archive matched SHA-256 `0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84`. The [compatibility patch](../scripts/blood-0.0.25.patch) has the same content as the 0.0.24 patch. Its digest is `8dc26cf62e546e6a80257ead65a7a0aed4b40f5e274d3e0ba1b6e1d1e41edfc9`. Setup changes only Rea's build copy and verifies the workspace toolchain. The tests used Linux x86-64, software Vulkan and FFmpeg n8.1.4.

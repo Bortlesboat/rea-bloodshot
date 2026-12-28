@@ -1,0 +1,69 @@
+namespace rea
+
+/// Inclusive frame ranges. A scanner can report several spatial regions or
+/// channels at once. Count the union on the time axis exactly once.
+@derive(Copy, std.Json)
+pub struct FlaggedInterval {
+    pub start_frame: u64
+    pub end_frame: u64
+}
+
+@derive(std.Json)
+pub struct FlaggedFrames {
+    pub frames: u64 = 0
+    pub intervals: Vec<FlaggedInterval> = []
+}
+
+@derive(std.Json)
+pub struct FlashComparison {
+    pub reference_only: FlaggedFrames = FlaggedFrames {}
+    pub both: FlaggedFrames = FlaggedFrames {}
+    pub candidate_only: FlaggedFrames = FlaggedFrames {}
+}
+
+priv fn mark_spans(mut mask: Vec<u8>, spans: Vec<bloodshot.FlashSpan>, bit: u8) {
+    for span in spans {
+        if span.warning { continue }
+        for i in span.start_frame..=span.end_frame { mask[i] = mask[i] | bit }
+    }
+}
+
+priv fn record_flagged(mut group: FlaggedFrames, start: u64, end: u64) {
+    group.frames += end - start
+    group.intervals.push(FlaggedInterval { start_frame: start, end_frame: end - 1 })
+}
+
+pub fn compare_flash_flags(frames: u64, reference_spans: Vec<bloodshot.FlashSpan>,
+    candidate_spans: Vec<bloodshot.FlashSpan>) -> FlashComparison {
+    let mask = Vec.filled(frames, 0u8)
+    mark_spans(mut mask, reference_spans, 1u8)
+    mark_spans(mut mask, candidate_spans, 2u8)
+    let result = FlashComparison {}
+    let i = 0u64
+    while i < frames {
+        let start = i
+        let state = mask[i]
+        i += 1
+        while i < frames && mask[i] == state { i += 1 }
+        if state == 1u8 { record_flagged(mut result.reference_only, start, i) }
+        if state == 2u8 { record_flagged(mut result.candidate_only, start, i) }
+        if state == 3u8 { record_flagged(mut result.both, start, i) }
+    }
+    move result
+}
+
+test "flash comparison counts each position once and keeps small warnings separate" {
+    let a = bloodshot.FlashSpan { kind: .General, scope: .FullFrame, start_frame: 0, end_frame: 3,
+        peak_flashes_per_s: 5u32, peak_area_frac: 0.43, bbox: bloodshot.QaBounds { x: 0u32, y: 0u32,
+        w: 16u32, h: 16u32 }, warning: false }
+    let other = bloodshot.FlashSpan { kind: .SaturatedRed, start_frame: 2, end_frame: 5, ..a }
+    let soft = bloodshot.FlashSpan { warning: true, start_frame: 6, end_frame: 9, ..a }
+    let c = bloodshot.FlashSpan { start_frame: 3, end_frame: 6, ..a }
+    let tail = bloodshot.FlashSpan { start_frame: 9, end_frame: 9, ..a }
+    let r = compare_flash_flags(10, [a,other,soft], [c,c,tail])
+    assert r.reference_only.frames == 3 && r.reference_only.intervals[0].start_frame == 0
+    assert r.both.frames == 3 && r.both.intervals[0].end_frame == 5
+    assert r.candidate_only.frames == 2 && r.candidate_only.intervals.len() == 2
+    assert r.candidate_only.intervals[1].start_frame == 9 && r.candidate_only.intervals[1].end_frame == 9
+    assert compare_flash_flags(10,[soft],[]).reference_only.frames == 0
+}

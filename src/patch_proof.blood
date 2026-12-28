@@ -1,0 +1,141 @@
+namespace rea
+
+/// Compare a finished lossless edit with its intended display pixels.
+/// All coordinates are zero based. One pixel counts once across BGRA.
+@derive(Copy, std.Json)
+pub struct BadPixel {
+    pub frame: u64
+    pub x: u64
+    pub y: u64
+}
+
+@derive(std.Json)
+pub struct PatchProof {
+    pub matches_patch: bool = false
+    pub source_sha256: str = ""
+    pub patch_sha256: str = ""
+    pub candidate_sha256: str = ""
+    pub frames: u64 = 0
+    pub matched_frames: u64 = 0
+    pub unchanged_frames: u64 = 0
+    pub pixels: u64 = 0
+    pub covered_pixels: u64 = 0
+    pub changed_pixels: u64 = 0
+    pub unexpected_inside: u64 = 0
+    pub unexpected_outside: u64 = 0
+    pub first_mismatch: Option<BadPixel> = .None
+}
+
+// This path checks the rounding intervals of the observed bytes. It does
+// not call the compositor or use its intermediate hashes. For nonnegative
+// n/d rounded half up to byte q, 2*q*d <= 2*n + d < 2*(q+1)*d.
+@inline priv fn rounds_to(n: u64, d: u64, q: u8) -> bool {
+    let low = 2 * q.to_u64() * d
+    let point = 2 * n + d
+    point >= low && point < low + 2 * d
+}
+
+@inline priv fn correct_pixel(src: [u8], top: [u8], actual: [u8], k: u64, alpha: u64) -> bool {
+    if alpha == 255 { return top.load_u32_le(k) == actual.load_u32_le(k) }
+    let rest = src[k+3].to_u64() * (255 - alpha)
+    let weight = 255 * alpha + rest
+    if !rounds_to(weight, 255, actual[k+3]) { return false }
+    for j in k..k+3 {
+        if !rounds_to(255 * alpha * top[j].to_u64() + rest * src[j].to_u64(), weight, actual[j]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn inspect_patch(mut proof: PatchProof, width: u64, src: [u8], top: [u8], actual: [u8]) {
+    assert src.len() == top.len() && src.len() == actual.len() && src.len() % 4 == 0
+    let changed = proof.changed_pixels
+    let bad = proof.unexpected_inside + proof.unexpected_outside
+    let count = src.len() / 4
+    for i in 0..count {
+        let k = 4 * i
+        let alpha = top[k+3].to_u64()
+        let different = src.load_u32_le(k) != actual.load_u32_le(k)
+        if different { proof.changed_pixels += 1 }
+        if alpha == 0 {
+            if !different { continue }
+            proof.unexpected_outside += 1
+        } else {
+            proof.covered_pixels += 1
+            if correct_pixel(src, top, actual, k, alpha) { continue }
+            proof.unexpected_inside += 1
+        }
+        if proof.first_mismatch.is_none() {
+            proof.first_mismatch = .Some(BadPixel { frame: proof.frames, x: i % width, y: i / width })
+        }
+    }
+    proof.pixels += count
+    proof.frames += 1
+    if proof.changed_pixels == changed { proof.unchanged_frames += 1 }
+    if proof.unexpected_inside + proof.unexpected_outside == bad { proof.matched_frames += 1 }
+}
+
+/// Stream three independent file decodes. No take, graphics device, author
+/// program, original render log or edit-specific sidecar is consulted.
+pub fn verify_patch(source: str, candidate: str, patch: str) -> PatchProof
+    needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    let original = local_file(source)?
+    let mask = local_file(patch)?
+    let output = local_file(candidate)?
+    let result = PatchProof { source_sha256: file_digest(original)?, patch_sha256: file_digest(mask)?,
+        candidate_sha256: file_digest(output)? }
+    let clock = probe(original)?
+    check_patch(clock, probe(mask)?)?
+    let target = probe(output)?
+    checked_clock(target)?
+    require_alignment(clock, target, "candidate")?
+    if clock.primaries != target.primaries || clock.transfer != target.transfer {
+        fail bloodshot.err(.Verify, "candidate colour metadata differs")
+    }
+    let a = plane_reader(original, "bgra", false)?
+    let b = plane_reader(mask, "bgra", false) catch { e => { a.abort(); fail e } }
+    let c = plane_reader(output, "bgra", false) catch { e => { a.abort(); b.abort(); fail e } }
+    try {
+        let n = clock.width * clock.height * 4
+        let pa = std.bytes.Bytes.with_capacity(n)
+        let pb = std.bytes.Bytes.with_capacity(n)
+        let pc = std.bytes.Bytes.with_capacity(n)
+        for _ in 0..clock.pts.len() {
+            let raw = read_planes(mut a, mut pa, n)?
+            let expected = read_planes(mut b, mut pb, n)?
+            let observed = read_planes(mut c, mut pc, n)?
+            inspect_patch(mut result, clock.width, raw, expected, observed)
+        }
+        check_reader(mut a, mut pa)?
+        check_reader(mut b, mut pb)?
+        check_reader(mut c, mut pc)?
+    } catch { e => { a.abort(); b.abort(); c.abort(); fail e } }
+    finish_reader(move a) catch { e => { b.abort(); c.abort(); fail e } }
+    finish_reader(move b) catch { e => { c.abort(); fail e } }
+    finish_reader(move c)?
+    if file_digest(original)? != result.source_sha256 || file_digest(mask)? != result.patch_sha256 ||
+        file_digest(output)? != result.candidate_sha256 {
+        fail bloodshot.err(.Verify, "input changed during patch verification")
+    }
+    result.matches_patch = result.matched_frames == result.frames
+    move result
+}
+
+test "proof separates hidden colour, translucent coverage, and unexpected edits" {
+    let initial: Vec<u8> = [1u8,2,3,0, 255,0,0,128, 77,34,1,0, 9,9,9,9]
+    let overlay: Vec<u8> = [4u8,2,3,0, 0,255,0,128, 27,83,250,48, 6,7,8,255]
+    let seen: Vec<u8> = [1u8,2,3,0, 85,170,0,192, 27,83,250,48, 6,7,8,255]
+    let p = PatchProof {}
+    inspect_patch(mut p, 2, initial, overlay, seen)
+    assert p.frames == 1 && p.matched_frames == 1 && p.covered_pixels == 3
+    assert p.changed_pixels == 3 && p.first_mismatch.is_none() && p.unchanged_frames == 0
+    seen[0] = 4u8
+    seen[6] = 1u8
+    seen[11] = 47u8
+    inspect_patch(mut p, 2, initial, overlay, seen)
+    assert p.matched_frames == 1 && p.unexpected_inside == 2 && p.unexpected_outside == 1
+    if p.first_mismatch is .Some(pt) { assert pt.x == 0 && pt.y == 0 && pt.frame == 1 }
+    else { assert false }
+    assert rounds_to(3,2,2u8) && !rounds_to(3,2,1u8)
+}

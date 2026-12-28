@@ -20,6 +20,15 @@ Decide whether the output is an exact copy of supplied picture data, an editable
 
 ## Build and prove
 
+### Replace a moving subject
+
+1. Read [the timed patch workflow](../../docs/timed-patch.md). Verify any pattern in `cadence.json` against consecutive pictures. Preserve every timestamp, including held drawings.
+2. Inspect the repaired background, the isolated performance and the composite at full size. Track near and far surfaces separately when they move at different speeds. Review wisps, eye lines, contact, shadows, blur, foreground crossings and both sides of cuts even when hashes match.
+3. On an unchanged take, run `./rea render TAKE --edit --patch PATCH.mov -o MASTER.mov`. Before later overlays use `./rea verify ORIGINAL MASTER.mov --patch PATCH.mov`. Report source identity and agreement with the intended edit separately. Inspect any changes outside the patch.
+4. For constant-rate video use `./tests/benchmark-recast ORIGINAL PATCH MASTER NEW_DIR --delivery MP4`. Review the worst delivery frame and small-area warnings. Set `--min-ssim` when the job has a quality floor. Compare flagged times with `./rea audit CANDIDATE --strict --reference ORIGINAL`. Shared flags never waive a failure. Keep lighting changes in a separate pass. Check the actual encode again.
+
+### Recover and edit
+
 - For recovery run `./rea remake VIDEO --review UNIQUE_DIR/review.json -o TAKE`. Include authorized audio only with `--sound`. Open report.html. Compare frames with and without correction. Identify which parts are drawings, cropped media, key pictures or correction data. Save changes in a copy.
 - Run `./rea timeline TAKE -o EDITOR` to get native Bloodshot project files. Validate with `./rea project validate EDITOR/finished.json`. Change layers.json for an art edit. Corrections are specific to an unchanged composition. Inspect the piece ranges, transparent art rolls and timing of any held images. A saved editor includes the opted-in audio. Use `./rea render EDITOR --edit -o CHANGED.mov` for layer edits or `--silent` to drop sound.
 - For English text held on a solid backing, run `./rea setup-ocr` then `./rea lettering TAKE -o DRAFT`. Check recognition.json and validate DRAFT/type.json. Compare the new type clips with layers.json. Correct wording, size and colors by eye before using this separate draft.

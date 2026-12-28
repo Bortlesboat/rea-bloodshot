@@ -1,0 +1,41 @@
+namespace rea
+
+priv fn mock_change(delta: f64) -> Observation {
+    Observation { change: delta, luma: 0.5, edge: 0.5, color: "#808080", static_fraction: 0.0 }
+}
+
+test "cadence identifies small nonzero holds without restarting phase at cuts" {
+    let samples: Vec<Observation> = []
+    for i in 0..61 {
+        samples.push(mock_change(if i % 5 == 1 { 0.002 } else { 0.025 }))
+    }
+    let c = cadence(samples, [0u64,8,21], "source")
+    assert c.frames == 61 && c.sampled_pairs == 58 && c.quiet_pairs == 11
+    let .Some(q) = c.candidate else { assert false; return }
+    assert q.period == 5 && q.phase == 1 && q.matches == 11 && q.trials == 11
+    assert q.other_matches == 0 && q.other_trials == 47
+}
+
+test "cadence declines constant, short and interrupted patterns" {
+    for amount in [0.0f64,0.1] {
+        let frames: Vec<Observation> = []
+        for i in 0..100 { frames.push(mock_change(amount)) }
+        assert cadence(frames, [0u64], "").candidate.is_none()
+    }
+    let v: Vec<Observation> = []
+    for i in 0..11 { v.push(mock_change(if i % 2 == 0 { 0.0 } else { 0.5 })) }
+    assert cadence(v, [], "").candidate.is_none()
+    for i in 11..121 { v.push(mock_change(if i % 3 == 0 && i < 60 { 0.0 } else { 0.5 })) }
+    assert cadence(v, [0u64], "").candidate.is_none()
+}
+
+test "cadence ignores a spurious pattern limited to hard cuts" {
+    let v: Vec<Observation> = []
+    let cuts: Vec<u64> = [0]
+    for i in 0..61 {
+        if i % 3 == 1 { cuts.push(i) }
+        v.push(mock_change(if i % 3 == 1 { 0.0 } else { 0.08 }))
+    }
+    let c = cadence(v, cuts, "")
+    assert c.candidate.is_none() && c.quiet_pairs == 0
+}

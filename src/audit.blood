@@ -74,17 +74,38 @@ pub fn audit(args: Vec<str>) -> u8
     let wrap = false
     let sound = false
     let strict = false
-    for i in 2..args.len() {
+    let other = ""
+    let i = 2u64
+    while i < args.len() {
         if args[i]=="--loop" && !wrap { wrap = true }
         else if args[i]=="--sound" && !sound { sound = true }
         else if args[i]=="--strict" && !strict { strict = true }
-        else { fail bloodshot.err(.Cli, "audit accepts --loop, --strict and --sound once each") }
+        else if args[i]=="--reference" && other.is_empty() && i+1 < args.len() && !args[i+1].is_empty() {
+            other = args[i+1].clone()
+            i += 1
+        }
+        else { fail bloodshot.err(.Cli, "audit accepts --loop, --strict, --sound and --reference VIDEO once each") }
+        i += 1
     }
     let path = local_file(args[1])?
     let c = probe(path)?
     checked_clock(c)?
     let hash = file_digest(path)?
     let (pic, looped, split) = scan_delivery(path, c, wrap, strict)?
+    let additional = ""
+    if !other.is_empty() {
+        // Compare non-looping picture spans only. Never subtract a baseline
+        // problem from the candidate verdict or relax an audit threshold.
+        let ref_path = local_file(other)?
+        let ref_clock = probe(ref_path)?
+        checked_clock(ref_clock)?
+        require_alignment(c, ref_clock, "audit reference")?
+        let before_hash = file_digest(ref_path)?
+        let (before, _, _) = scan_delivery(ref_path, ref_clock, false, strict)?
+        if file_digest(ref_path)? != before_hash { fail bloodshot.err(.Verify,"reference changed during audit") }
+        let flags = compare_flash_flags(pic.frames, before.flash_spans, pic.flash_spans)
+        additional = ",\"reference\":{\"source_sha256\":\"$before_hash\",\"picture\":${before.to_json()}},\"flash_frames\":${std.json.encode(flags)}"
+    }
     let ok = pic.passed
     let seam = "null"
     if looped is .Some(j) { seam = j.to_json(); ok = ok && j.passed }
@@ -97,6 +118,6 @@ pub fn audit(args: Vec<str>) -> u8
         ok = ok && a.passed
     }
     if file_digest(path)? != hash { fail bloodshot.err(.Verify,"source changed during audit") }
-    bloodshot.measure_stdout("{\"passed\":$ok,\"source_sha256\":\"$hash\",\"picture\":${pic.to_json()},\"join_frame\":$split,\"loop\":$seam,\"audio\":$audio}\n")?
+    bloodshot.measure_stdout("{\"passed\":$ok,\"source_sha256\":\"$hash\",\"picture\":${pic.to_json()},\"join_frame\":$split,\"loop\":$seam,\"audio\":$audio${additional}}\n")?
     if ok {0u8} else {1u8}
 }

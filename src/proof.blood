@@ -290,7 +290,7 @@ pub fn finish_pixels(dir: str, i: u64, frame: Frame, mode: Mode, mut pixels: Vec
     let base_hash = digest(pixels.view_of())
     if base_hash != frame.base_sha256 {
         if mode is .Edit { return }
-        fail bloodshot.err(.Verify, "base pixels changed at frame $i. For intentional changes use --edit")
+        fail bloodshot.err(.Verify, "base pixels changed at frame $i. Use --edit without a patch for base edits. A patch requires the original base")
     }
     if frame.detail_bytes > 0 {
         let path = "$dir/detail/$i.zst"

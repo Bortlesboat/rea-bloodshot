@@ -181,6 +181,20 @@ priv fn overlays(rig: Rig, frame: u64, mut stage: bloodshot.Stage, mut v: ui.Vie
     if active { stage.layer_end(v) }
 }
 
+priv fn tracked_bleed(m: Motion, width: f32, height: f32) -> bool {
+    // Do not bless a plate whose tracked centre has left the viewport.
+    m.inliers > 0 && m.confidence > 0.0 &&
+        m.x.abs() < 0.5 * width.to_f64() && m.y.abs() < 0.5 * height.to_f64()
+}
+
+test "only tracked backgrounds with visible centres can declare bleed" {
+    let m = Motion { x: -5.0, zoom: 1.04, angle: 1.3, confidence: 0.84, inliers: 30 }
+    assert tracked_bleed(m, 160.0, 96.0)
+    assert !tracked_bleed(Motion { x: -5.0 }, 160.0, 96.0)
+    assert !tracked_bleed(Motion { y: 48.0, ..m }, 160.0, 96.0)
+    assert !tracked_bleed(Motion { x: -80.0, ..m }, 160.0, 96.0)
+}
+
 impl bloodshot.Painter for Rig {
     fn draw(rig: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
         let frame = std.num.min(sample.frame, rig.project.poses.len() - 1)
@@ -215,6 +229,13 @@ impl bloodshot.Painter for Rig {
                 } else if rig.windows.len()>1 {
                     let rect = ui.Rect.new(-rig.ox,-rig.oy,rig.full_w,rig.full_h)
                     stage.video_clipped(video,t,rect,clip,1.0,false)
+                } else if moved && tracked_bleed(m, rig.full_w, rig.full_h) {
+                    // A full-frame key picture follows a tracked camera.
+                    // Only this image may bleed past the viewport. Keep
+                    // foreground art, overlays and untracked edits checked.
+                    stage.bleed_begin(v)
+                    stage.video(video,t,clip,1.0)
+                    stage.bleed_end(v)
                 } else { stage.video(video,t,clip,1.0) }
             }
             if pose.separated {

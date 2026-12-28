@@ -20,6 +20,20 @@ work=$(mktemp -d "$root/target/e2e-XXXXXXXX")
 cd "$work"
 echo "Evidence: $work"
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2; tail -10 "$work/log" >&2' ERR
+# Verify the path passed to the nested Bloodshot CLI without rewriting a
+# live compiler wrapper or requiring a second engine checkout.
+(
+    checkout="$root"
+    root="$work/linked checkout"
+    mkdir -p "$root/target"
+    ln -s "$checkout/scripts" "$root/scripts"
+    ln -s "$engine" "$root/target/engine-$engine_key"
+    expected="$(cd -P -- "$engine" && pwd -P)/scripts/bloodshot"
+    . "$root/scripts/environment"
+    test "$REA_ENGINE_DRIVER" = "$expected"
+    test "$engine" = "$root/target/engine-$engine_key"
+)
+echo 'PASS  nested project driver resolves linked engine paths'
 ff() { ffmpeg -nostdin -n -v error -xerror -filter_threads 1 -threads 1 "$@"; }
 probe() {
     ffprobe -v error -select_streams v:0 -of json \
@@ -136,7 +150,19 @@ ff -f lavfi -i "nullsrc=s=96x64:r=24:d=1,geq=lum='if(mod(N,2),235,16)':cb=128:cr
     -threads 1 -c:v ffv1 audit-fixture.mov
 reject 1 audit audit-fixture.mov
 assert rejected.out '(.passed|not) and .picture.flash_violations>0'
+ff -f lavfi -i "color=gray:s=96x64:r=24:d=1" -threads 1 -c:v ffv1 "quiet fixture.mov"
+reject 2 audit "quiet fixture.mov" --reference
+reject 2 audit "quiet fixture.mov" --reference audit-fixture.mov --reference audit-fixture.mov
+reject 1 audit "moving block.mov" --reference audit-fixture.mov
+reject 1 audit audit-fixture.mov --reference "quiet fixture.mov"
+assert rejected.out '(.passed|not) and .reference.picture.passed and .flash_frames.candidate_only.frames>0 and .flash_frames.both.frames==0'
+reject 1 audit audit-fixture.mov --reference audit-fixture.mov
+assert rejected.out '(.passed|not) and .flash_frames.both.frames>0 and .flash_frames.candidate_only.frames==0 and .flash_frames.reference_only.frames==0'
+"$rea" audit "quiet fixture.mov" --strict --reference audit-fixture.mov >reduced.json
+assert reduced.json '.passed and (.reference.picture.passed|not) and .flash_frames.reference_only.frames>0 and .flash_frames.both.frames==0 and .flash_frames.candidate_only.frames==0'
+unlink "quiet fixture.mov"
 unlink audit-fixture.mov
+echo 'PASS  same-clock reference audit retains the candidate verdict and compares frame ranges'
 echo 'PASS  Bloodshot detects opposing flashes and measures the loop separately'
 assert motion/summary.json '.traced==24 and .plates==0 and .exact_before_detail==24 and .detail_bytes==0'
 test ! -e motion/plates.mov
@@ -209,6 +235,17 @@ assert probe.json '(.pts|length)==18 and (.variable|not)'
 "$rea" survey cuts.mov -o survey >>log
 test -s survey/storyboard.png && test ! -e survey/detail
 cmp holds/review.json survey/review.json
+cmp holds/cadence.json survey/cadence.json
+assert survey/cadence.json '.sampled_pairs==15 and .quiet_pairs==15 and .candidate==null'
+# A repeating hold in a moving source survives survey. Keep its original
+# timestamps, including each held sample. N=1,6,...,46 repeat the prior value.
+ff -f lavfi -i "nullsrc=s=64x48:r=30,format=gbrp,geq=r='3*(N-eq(mod(N,5),1))':g=80:b=117" \
+    -frames:v 50 -c:v png -pix_fmt rgb24 -threads 1 cadence.mov
+"$rea" survey cadence.mov -o rhythm >>log
+assert rhythm/cadence.json '.frames==50 and .sampled_pairs==49 and .quiet_pairs==10 and
+    .candidate.period==5 and .candidate.phase==1 and .candidate.trials==10 and .candidate.other_matches==0'
+test "$(jq -r .source_sha256 rhythm/cadence.json)" = "$(jq -r .source_sha256 rhythm/review.json)"
+echo 'PASS  survey detects one quiet phase in five and rejects static holds'
 assert survey/review.json '[.shots[].start]==[0,6,12] and (.shots[0].key==2 or .shots[0].key==3)'
 jq '.shots[1] = {start:7,key:9,label:"Middle",note:"</script><script>throw 7</script>"}' survey/review.json >notes.json
 "$rea" decompose cuts.mov -o annotated --review notes.json >>log 2>&1
@@ -247,6 +284,20 @@ ff -f lavfi -i "$pattern" -vf "settb=1/1000,setpts='40*N+if(gte(N,8),400,0)'" -e
 check vfr vfr.mp4 --native
 reject 2 audit vfr.mp4
 assert vfr/summary.json '.duration_ns==880000000'
+# The transparent roll has a 440 ms hold on sample seven. Verify both the
+# restored 8-bit display and the variable frame durations independently.
+ff -f lavfi -i "nullsrc=s=64x48:r=25:d=0.48,format=gbrap,geq=r=99:g=7:b=61:a=0" \
+    -vf "settb=1/1000,setpts='40*N+if(gte(N,8),400,0)'" -enc_time_base 1/1000 -fps_mode passthrough \
+    -video_track_timescale 1000 -c:v qtrle -pix_fmt argb -threads 1 transparent.mov
+"$rea" render vfr --edit --patch transparent.mov -o pass.mov >pass.json
+assert pass.json '.matched_frames==12 and .duration_matches and .timing_errors==0'
+"$rea" verify vfr.mp4 pass.mov --bgra >>log
+"$rea" verify vfr.mp4 pass.mov --patch transparent.mov >pass-proof.json
+assert pass-proof.json '.matches_patch and .unchanged_frames==12 and .covered_pixels==0 and .matched_frames==12'
+probe pass.mov >pass.timing
+probe vfr.mp4 >source.timing
+jq -se -f "$root/tests/timing.jq" source.timing pass.timing >/dev/null
+echo 'PASS  transparent patch keeps restored detail and a long variable exposure'
 if ((film)); then
     reject 1 verify vfr-editor vfr-export.mov --native
     echo 'PASS  native timeline preserves every variable exposure on display export'
@@ -310,6 +361,40 @@ assert edits/frames.json 'length==7 and ([.[].changed_pixels]|add)==16'
 assert edits/rgb.json '.max_err>0 and .ssim<1'
 test -s edits/frames/error-6x.png
 echo 'PASS  isolated 4x4 overlay on alpha and exact random access'
+
+# A separate straight-alpha roll reproduces the same change over the
+# original restored pixels. This includes RGB hidden under alpha zero.
+ff -f lavfi -i "nullsrc=s=65x33:r=30000/1001,format=gbrap,geq=r=255:g=0:b=0:a='255*eq(N,1)*between(X,40,43)*between(Y,10,13)'" \
+    -frames:v 7 -c:v qtrle -pix_fmt argb -threads 1 patch.mov
+"$rea" render alpha --edit --patch patch.mov -o patched.mov >patched.json
+cmp <(digest edit.mov) <(digest patched.mov)
+assert patched.json '.matched_frames==6 and .first_pixel_mismatch==1 and .timing_errors==0'
+"$rea" verify alpha.mov patched.mov --patch patch.mov >proof-patch.json
+assert proof-patch.json '.matches_patch and .matched_frames==7 and .unchanged_frames==6 and .changed_pixels==16 and .covered_pixels==16'
+reject 2 verify alpha.mov patched.mov --patch
+reject 2 verify alpha.mov patched.mov --patch patch.mov --native
+reject 2 verify alpha.mov patched.mov --patch patch.mov --patch patch.mov
+reject 1 verify alpha.mov alpha.mov --patch patch.mov
+assert rejected.out '(.matches_patch|not) and .unexpected_inside==16 and .unexpected_outside==0'
+"$rea" frame alpha 1 --edit --patch patch.mov -o patch.png
+test "$(digest patch.png)" = "$(digest edited.png)"
+reject 2 render alpha --patch patch.mov -o refused-patch.mov
+reject 2 render alpha --edit --patch patch.mov --patch patch.mov -o refused-patch.mov
+ff -i patch.mov -vf 'setpts=2*PTS' -r 15000/1001 -pix_fmt argb -c:v qtrle drift.mov
+reject 1 render alpha --edit --patch drift.mov -o refused-patch.mov
+grep -Fq 'patch timestamp differs' rejected.err
+reject 1 verify alpha.mov patched.mov --patch drift.mov
+grep -Fq 'patch timestamp differs' rejected.err
+reject 1 verify alpha.mov drift.mov --patch patch.mov
+grep -Fq 'candidate timestamp differs' rejected.err
+reject 1 render alpha --edit --patch cuts.mov -o refused-patch.mov
+grep -Fq 'straight RGBA' rejected.err
+cp -R alpha stale
+jq '.poses[1].motion.x=7' alpha/scene.json >stale/scene.json
+reject 1 render stale --edit --patch patch.mov -o refused-patch.mov
+grep -Fq 'base pixels changed' rejected.err
+test ! -e refused-patch.mov
+echo 'PASS  timed patch preserves hidden colors, validates its clock and seeks to a single frame'
 
 # No songs, speech or people. PCM impulses mark both sides of a 400 ms gap.
 sound="aevalsrc=if(eq(mod(n\,400)\,0)\,0.3\,0):s=48000:d=0.4"
@@ -406,6 +491,13 @@ assert left/scene.json '.panorama.origins[0]=={x:34,y:17} and .poses[17].motion.
 pan_clip blink 'x=12+2*n:y=8+n,drawbox=x=45:y=75:w=1:h=1:color=red:t=fill:enable=eq(n\,11)'
 check conflict blink.mov
 assert conflict/scene.json '.panorama==null and .poses[17].motion.inliers>=10'
+"$rea" stage conflict --lint --json >tracked.json
+assert tracked.json '.clean and .frames==18 and .findings.clip==0'
+cp -R conflict untracked
+jq '.poses[17].motion.inliers=0' conflict/scene.json >untracked/scene.json
+if "$rea" stage untracked --lint --json >untracked.json; then exit 1; fi
+assert untracked.json '(.clean|not) and .findings.clip>0'
+echo 'PASS  tracked plate bleed stays scoped to the camera motion'
 check mixed blink.mov --cuts 0,9
 assert mixed/scene.json '.panorama.origins==[{x:0,y:0},null]'
 if ((film)); then

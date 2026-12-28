@@ -1,0 +1,62 @@
+namespace rea
+
+// A recast must keep all presentation times. Detect a regular quiet phase
+// among changing pictures as a cue for the animator. No frames are discarded.
+@derive(Copy, std.Json)
+pub struct QuietPhase {
+    pub period: u64
+    pub phase: u64
+    pub matches: u64
+    pub trials: u64
+    pub other_matches: u64
+    pub other_trials: u64
+}
+
+@derive(std.Json)
+pub struct Cadence {
+    pub version: u64 = 1
+    pub source_sha256: str
+    pub frames: u64
+    pub sampled_pairs: u64 = 0
+    pub quiet_pairs: u64 = 0
+    pub change_threshold: f64
+    pub candidate: Option<QuietPhase> = .None
+}
+
+/// Work from survey's existing 48 x 32 RGB samples. Ignore the first frame
+/// and cross-cut comparisons. Phase is always an absolute zero-based index
+/// modulo period, even if an editor changes a cut. Stop at the shortest
+/// convincing pattern. Static shots alone are deliberately insufficient.
+pub fn cadence(samples: Vec<Observation>, cuts: Vec<u64>, hash: str) -> Cadence {
+    let result = Cadence { source_sha256: hash.clone(), frames: samples.len(), change_threshold: 1.0 / 255.0 }
+    let total: [u64; 78] = [0u64; 78]
+    let quiet: [u64; 78] = [0u64; 78]
+    let cut = 0u64
+    for i in 0..samples.len() {
+        if cut < cuts.len() && i == cuts[cut] { cut += 1; continue }
+        if i == 0 { continue }
+        let low = samples[i].change <= result.change_threshold
+        result.sampled_pairs += 1
+        if low { result.quiet_pairs += 1 }
+        for period in 2..=12 {
+            let slot = period * (period - 1) / 2 + i % period
+            total[slot] += 1
+            if low { quiet[slot] += 1 }
+        }
+    }
+    for period in 2..=12 {
+        for phase in 0..period {
+            let slot = period * (period - 1) / 2 + phase
+            let trials = total[slot]
+            let matches = quiet[slot]
+            let other_matches = result.quiet_pairs - matches
+            let other_trials = result.sampled_pairs - trials
+            if trials >= 8 && other_trials >= 8 && matches * 10 >= 9 * trials &&
+                other_matches * 10 <= other_trials {
+                result.candidate = .Some(QuietPhase { period, phase, matches, trials, other_matches, other_trials })
+                return move result
+            }
+        }
+    }
+    move result
+}
