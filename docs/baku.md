@@ -68,6 +68,30 @@ Use a fresh base mesh for a new shot. For repeated samples attach it once, then 
 - Baku returns local positions and a column-major world transform. The adapter transforms positions once, checks corner-to-point order before mutating the destination, retains UVs and recomputes normals after deformation. A topology-changing modifier needs a new mesh, material bindings and UVs. Split hard edges before attaching. Preserve smooth normals on unmodified meshes.
 - A held drawing and its timestamps are separate. Evaluate the pose on the drawing's frame, reuse it for a hold and composite on each original picture. Keep a lighting change separate from a subject replacement so each pass can be verified. Follow [the timed patch procedure](timed-patch.md).
 
+## Recover a slow native build
+
+If the Rust compiler stalls on a large host command crate, keep the completed dependency cache. On the benchmark machine the first build stopped during `ba-commands`. The following optional settings in the build's private `CARGO_HOME/config.toml` allowed the retry to finish. Setup provisions `target/baku-tools/cargo` when it needs its own Rust installation. When using an existing installation, scope the change to a private Cargo home for this build. Keep any unrelated configuration intact.
+
+```toml
+[profile.release.package.ba-commands]
+opt-level = 0
+codegen-units = 128
+
+[profile.release.package.ba-daemon]
+opt-level = 0
+codegen-units = 128
+
+[profile.release.package.ba-cli]
+opt-level = 0
+codegen-units = 128
+
+[profile.release.package.ba-host-bridge]
+opt-level = 0
+codegen-units = 128
+```
+
+The four overrides trade native host optimization for shorter builds. Leave the geometry crates at the normal release settings. Retry `./rea setup` and run `./rea stack`, `./tests/baku` and a representative scene before reusing the host. The Blood programs, SDK revisions and asset checks stay the same.
+
 ## Update deliberately
 
 Check the official repositories. Keep the old and proposed revisions in separate workspaces until their results are comparable. Review the Blood release checksum, the standard store, both SDK manifests, the renderer patch and the host build inputs. Run the installer without a global scene compiler. Use the reverse-seek checks above and the tests below before adopting a changed pin.
