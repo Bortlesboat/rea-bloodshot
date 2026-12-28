@@ -1,0 +1,170 @@
+namespace rea
+
+// A short, self-contained test of one reader on one local file. Only send
+// sample.mp4 to the reader. The capability record never changes preferences.
+priv const SIGHT_HELP:str="""
+    rea sight -o DIRECTORY
+    rea sight --test DIRECTORY [--order circle,square,line] [--beeps N] -o RESULT
+    Show the reader sample.mp4 only. Ask for the shape order and pulse count.
+"""
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SampleKey {
+    order:Vec<str>
+    beeps:u64
+    video_sha256:str=""
+}
+
+@derive(std.Json)
+priv struct SampleScore {
+    visual_order:bool
+    audio_count:bool
+    reader:str
+    scope:str="one local challenge"
+}
+
+priv fn shuffled_cards(seed:u64) -> SampleKey {
+    let order:Vec<str>=["circle","square","line"]
+    order.swap(0,seed%3)
+    order.swap(1,1+seed/3%2)
+    SampleKey {order:move order,beeps:1+seed/6%4}
+}
+
+priv fn score_cards(key:SampleKey,order:str,count:u64) -> SampleScore fails {bloodshot.Error} {
+    let names=key.order.clone()
+    names.sort()
+    if names!=["circle","line","square"] || key.beeps==0 || key.beeps>4 {fail usage("invalid challenge key")}
+    let answer:Vec<str>=[]
+    for name in order.split(",") {answer.push(std.text.ascii_lower_str(name.trim()))}
+    let ok=answer==key.order
+    SampleScore {visual_order:ok,audio_count:count==key.beeps,reader:if ok {"video"} else {"pictures"}}
+}
+
+priv fn shape_cards(order:Vec<str>,path:str)
+    needs {std.sys.Fs,bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let clock=Clock {width:384,height:216,codec:"rawvideo",format:"bgra",num:1,den:12,pts:[0,1,2,3],duration:4,variable:false}
+    let p=Project {clock:move clock,cuts:[0,1,2,3],poses:[Pose {},Pose {},Pose {},Pose {}]}
+    let bg=0x111d32u32
+    let fg=0x8feddbu32
+    for j in 0..3 {
+        let card=match order[j] {
+            "circle" => disk(130,46,124,124,fg)
+            "line" => rect(77,99,230,18,fg)
+            _ => rect(130,46,124,124,fg)
+        }
+        p.paint(j,bg,[card])
+    }
+    p.paint(3,bg,[])
+    let film=scene(move p,.None)?
+    let spec=viewport(film)?
+    let reader=bloodshot.SceneReader.open(film,spec)?
+    defer reader.close()
+    let buf=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let pixels=Vec.filled(384*216*4,0u8)
+    let gap=Vec.filled(384*216*4,0u8)
+    render_pose(mut reader,mut film,3,mut buf,mut gap)?
+    try {
+        let fd=std.sys.Fs.open(path,.CreateNew)?
+        defer {std.sys.Fs.close(move fd) ?? ()}
+        for i in 0..3 {
+            render_pose(mut reader,mut film,i,mut buf,mut pixels)?
+            for _ in 0..11 {std.sys.Fs.write_all(fd,pixels.view_of())?}
+            std.sys.Fs.write_all(fd,gap.view_of())?
+        }
+    } catch {
+        std.sys.IoError { .. } => fail bloodshot.err(.Io,"cannot write reader test")
+        bloodshot.Error {kind,detail} => fail bloodshot.err(kind,detail)
+    }
+}
+
+// Unsigned PCM, 48 kHz, 120 ms diagnostic pulses with a 4 ms taper.
+priv fn pulse_test(count:u64) -> std.bytes.Bytes {
+    let pcm=std.bytes.Bytes.with_capacity(288000)
+    for i in 0..144000 {
+        let j=i%33600
+        let sample=32768.0
+        if j<5760 && i/33600<count {
+            let edge=std.num.min(192u64,std.num.min(j,5759-j))
+            sample+=6500.0*edge.to_f64()/192.0*std.f64.sin(6.283185307179586*740.0*j.to_f64()/48000.0)
+        }
+        pcm.push_u16_le(sample.round().to_u64().to_u16())
+    }
+    move pcm
+}
+
+priv fn sample_clip(key:SampleKey,tmp:str,out:str) needs {std.sys.Fs,std.sys.Process,bloodshot.Host,ui.WindowHost}
+    fails {bloodshot.Error} {
+    let audio=pulse_test(key.beeps)
+    write_new("$tmp/pulses",audio.view_of())?
+    shape_cards(key.order,"$tmp/cards")?
+    let sample="$out/sample.mp4"
+    let _=tool("ffmpeg",["-nostdin","-v","error","-xerror","-n","-threads","1","-filter_threads","1",
+        "-f","rawvideo","-pixel_format","bgra","-video_size","384x216","-framerate","12","-i","$tmp/cards",
+        "-f","u16le","-ar","48000","-ac","1","-i","$tmp/pulses",
+        "-c:v","libx264","-threads:v","2","-pix_fmt","yuv420p","-crf","15","-c:a","aac",sample.clone()],65536)?
+    let clock=probe(sample)?
+    if clock.width!=384 || clock.height!=216 || clock.pts.len()!=36 || clock.ns(36)!=3000000000 {
+        fail bloodshot.err(.Io,"reader test did not preserve the clock")
+    }
+    let final_key=key.clone()
+    final_key.video_sha256=file_digest(sample)?
+    bloodshot.write_text_file("$out/answer-key.json",std.json.encode_pretty(final_key))?
+}
+
+priv fn sight(args:Vec<str>)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Stdio,bloodshot.Host,ui.WindowHost}
+    fails {bloodshot.Error} {
+    if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$SIGHT_HELP\n")?;return}
+    let dir=""
+    let out=""
+    let count=0u64
+    let order=""
+    let seen:Map<str,bool>=Map.new()
+    let i=1u64
+    while i<args.len() {
+        let f=if args[i]=="--output" {"-o"} else {args[i].clone()}
+        if seen.contains(f) {fail usage("duplicate $f")}
+        seen.insert(f.clone(),true)
+        let val=flag_value(args,i)?
+        match f {
+            "-o" => out=move val
+            "--order" => order=move val
+            "--test" => dir=move val
+            "--beeps" => count=std.num.parse_u64(val) catch {e=>fail usage("expected an unsigned pulse count")}
+            _ => fail usage(SIGHT_HELP)
+        }
+        i+=2
+    }
+    if out.is_empty() || (dir.is_empty() && seen.len()>1) {fail usage(SIGHT_HELP)}
+    let tmp=scratch(output_parent(out)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let folder=scratch(tmp)?
+    if !dir.is_empty() {
+        let root=batch_dir(dir)?
+        let key=review_file<SampleKey>(member(root,"answer-key.json")?)?
+        if file_digest(member(root,"sample.mp4")?)?!=key.video_sha256 {fail usage("challenge movie changed")}
+        let score=score_cards(key,order,count)?
+        bloodshot.write_text_file("$folder/capability.json",std.json.encode_pretty(score))?
+        commit_folder(folder,out)?
+        bloodshot.measure_stdout("${std.json.encode(score)}\n")?
+    } else {
+        let key=shuffled_cards(std.sys.Clock.now()/1000)
+        sample_clip(key,tmp,folder)?
+        commit_folder(folder,out)?
+        bloodshot.measure_stdout("{\"prompt\":\"Give the reader only sample.mp4. Ask for shape order and pulse count.\"}\n")?
+    }
+}
+
+test "all reader test permutations score image and sound separately" {
+    let seen:Map<str,bool>=Map.new()
+    for seed in 0..24 {
+        let key=shuffled_cards(seed)
+        seen.insert(std.json.encode(key),true)
+        let visual=score_cards(key,std.text.join(key.order,", "),0)?
+        assert visual.visual_order && !visual.audio_count
+        let audio=score_cards(key,"",key.beeps)?
+        assert !audio.visual_order && audio.audio_count && audio.reader=="pictures"
+    }
+    assert seen.len()==24
+}

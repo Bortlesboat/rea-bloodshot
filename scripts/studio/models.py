@@ -1,4 +1,4 @@
-"""Apply optional editorial decisions to native Blood job planning."""
+"""Inspect installed engines, optional modules and speech weights."""
 
 import importlib.util
 import os
@@ -6,24 +6,18 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from common import ROOT, Take, arguments, sha
+from common import ROOT, sha
 
 
 def configure(p, cmd):
-    if cmd == "models":
-        p.add_argument(
-            "--fetch-speech",
-            choices=("tiny.en", "base.en", "small.en", "base", "small", "medium"),
-            help="explicitly download optional speech weights, never uploads media",
-        )
-        return
-    arguments(p, review=True)
-    p.add_argument("--keep-source-text", action="store_true")
-    if cmd == "capsule-draft":
-        p.add_argument("--name", default="rea-bloodshot")
+    p.add_argument(
+        "--fetch-speech",
+        choices=("tiny.en", "base.en", "small.en", "base", "small", "medium"),
+        help="explicitly download optional speech weights, never uploads media",
+    )
 
 
-def models(args):
+def execute(command, args):
     if args.fetch_speech:
         from faster_whisper.utils import download_model
 
@@ -56,12 +50,3 @@ def models(args):
             except (ValueError, OSError, RuntimeError):
                 pass
     return data
-
-
-def execute(command, args):
-    if command == "models":
-        return models(args)
-    take = Take(args.take, args.reviewed)
-    from capsule import export
-
-    return export(take, args, command == "capsule-draft")

@@ -7,7 +7,10 @@ priv fn page_text(s:str) -> str {
 }
 
 priv fn stamp(ns:u64) -> str {
-    let ms=ns/1000000
+    stamp_ms(ns/1000000)
+}
+
+priv fn stamp_ms(ms:u64) -> str {
     let out=""
     out.push_u64_pad_start(ms/60000,2,std.text.Char('0'))
     out.push(":")

@@ -272,6 +272,7 @@ priv fn plan_hints(root:str,p:Project,b:Breakdown) -> Production needs {std.sys.
         if shot.key<shot.start || shot.key>=shot.end || shot.peak<shot.start || shot.peak>=shot.end {
             fail invalid_batch("production key or peak falls outside a shot")
         }
+        if shot.holds>=shot.end-shot.start {fail invalid_batch("invalid held picture count")}
         for k in shot.captions {if k>=b.cues.len() {fail invalid_batch("unknown caption in production index")}}
         for t in shot.tracks {
             if seen.contains(t.id) {fail invalid_batch("duplicate track ID")}

@@ -1,0 +1,198 @@
+namespace rea
+
+// Data-only Capsule Cinema previews. A reusable draft must not carry over
+// dialogue, shot labels, delivery paths, or examples from the source episode.
+@derive(std.Json)
+priv struct CapsuleSegment {
+    start_time:str
+    end_time:str
+    beat:str
+    visuals:str
+    material:str
+    motion:str
+    copy:str
+    audio:str
+    reuse_lesson:str
+}
+
+@derive(std.Json)
+priv struct EpisodeRules {
+    when_to_use:Vec<str>
+    when_not_to_use:Vec<str>
+    structure_rules:Vec<str>
+    copy_rules:Vec<str>
+    visual_rules:Vec<str>
+    motion_rules:Vec<str>
+    audio_rules:Vec<str>
+    quality_rules:Vec<str>
+    default_runtime:Map<str,str>
+}
+
+@derive(std.Json)
+priv struct Episode {
+    summary:str
+    source_profile:Map<str,str>
+    segments:Vec<CapsuleSegment>
+    capsule_recipe:EpisodeRules
+    content_scope:std.json.Value
+    execution_strategy:std.json.Value
+    warnings:Vec<str>
+    rea_video:std.json.Value
+}
+
+priv fn capsule_constant(body:str) -> std.json.Value fails {bloodshot.Error} {
+    std.json.decode<std.json.Value>(body) catch {e=>fail usage("malformed capsule metadata")}
+}
+
+priv fn capsule_label(name:str) -> str fails {bloodshot.Error} {
+    if name.is_empty() || name.len()>63 || name.starts_with("-") {fail usage("use a lower-case capsule name with dashes")}
+    let initial=true
+    let title=""
+    for ch in name.chars() {
+        if ch==45 {title.push(" ");initial=true}
+        else if ch>=48 && ch<=57 {title.push_scalar(ch);initial=true}
+        else if ch>=97 && ch<=122 {
+            title.push_scalar(if initial {ch-32} else {ch})
+            initial=false
+        } else {fail usage("use a lower-case capsule name with dashes")}
+    }
+    move title
+}
+
+priv fn segment_clock(ns:u64) -> str {
+    let ms=ns/1000000
+    let fraction=ns%1000000
+    if fraction>500000 || (fraction==500000 && ms%2==1) {ms+=1}
+    stamp_ms(ms)
+}
+
+priv fn episode(book:Production,b:Breakdown,r:Revisions,include:bool) -> Episode fails {bloodshot.Error} {
+    let d=gcd(b.width,b.height)
+    let ratio="${b.width/d}:${b.height/d}"
+    let profile:Map<str,str>=Map.new()
+    profile.insert("likely_format",if b.duration_ns<=180000000000 {"short_video"} else {"video"})
+    profile.insert("aspect_ratio",ratio.clone())
+    profile.insert("target_platform","")
+    profile.insert("primary_audience","")
+    let segments:Vec<CapsuleSegment>=[]
+    for i in 0..book.shots.len() {
+        let s=book.shots[i]
+        let row=r.ledger.decisions.get(s.id) ?? Map.new()
+        let route=string_field(row,"route") ?? s.route.clone()
+        if !route_ok(route) {fail usage("unrecognized capsule route")}
+        let timing="F${s.start}–F${s.end-1}"
+        let boundary=visual_boundary(b,s.start)
+        let words:Vec<str>=[]
+        let question=false
+        for k in s.captions {
+            let line=b.cues[k].text
+            if line.contains("?") || line.contains("？") {question=true}
+            if include {words.push(line.clone())}
+        }
+        // Compute the public role from numeric evidence. An editor can
+        // modify the take's text fields, even outside the review workflow.
+        let role=story_hint(i,book.shots.len(),question,s.peak_change,s.holds+1==s.end-s.start)
+        let beat=if include {string_field(row,"role") ?? role.clone()} else {role.clone()}
+        segments.push(CapsuleSegment {start_time:segment_clock(s.start_ns),end_time:segment_clock(s.end_ns),
+            beat:move beat,visuals:if include {string_field(row,"action") ?? ""} else {"{new_scene}"},
+            material:route.clone(),motion:"$timing, ${s.holds} held pictures",copy:std.text.join(words," "),
+            audio:"${s.onset_ns.len()} measured attacks",reuse_lesson:"Review the $boundary at $timing. Build with $route."})
+    }
+    let output:Map<str,str>=Map.new()
+    output.insert("aspect_ratio",move ratio)
+    let n=segments.len()
+    let runtime=bloodshot.measure.fmt_f(b.duration_ns.to_f64()/1000000000.0,3)
+    let rules=EpisodeRules {
+        when_to_use:["Reuse the ordered visual beats with an original script."],
+        when_not_to_use:["Independent editable layers are required but only flattened plates exist."],
+        structure_rules:["Use $n intervals in the order given. Review every transition."],
+        copy_rules:["Write original dialogue for {topic}."],
+        visual_rules:["Use approved artwork for {cast} and preserve legible silhouettes."],
+        motion_rules:["Animate on the presentation clock and review all holds."],
+        audio_rules:["Use supplied speech and original sound effects only. Preserve quiet beats."],
+        quality_rules:["Check timestamps, frame count, caption edges and coverage before delivery."],
+        default_runtime:move output
+    }
+    Episode {summary:"$n shots in $runtime seconds. Based on observed timing.",
+        source_profile:move profile,segments:move segments,capsule_recipe:move rules,
+        content_scope:capsule_constant("""
+            {"schema_version":"capsule.content_scope.v1","series_fixed":["aspect_ratio","beat_order"],
+             "episode_variable":["cast","visuals","dialogue","sound_effects"],"forbidden_reusable_literals":[],
+             "policies":{"allow_series_fixed_defaults":true,"forbid_episode_specific_defaults":true,
+                         "active_recipe_examples_must_use_placeholders":true,"current_run_input_may_reuse_literal":false}}
+            """)?,
+        execution_strategy:capsule_constant("""
+            {"mode":"review_required","reason":"Capture method unknown. Review proposed reconstruction routes.",
+             "deterministic_steps":["plan","render","verify"],"parameterized_inputs":["topic","cast"],
+             "episode_specific_values":[],"evidence":{"cross_topic_verified":false,"successful_runs":0}}
+            """)?,
+        warnings:["Preview only. A suggested route does not establish the original production method."],
+        rea_video:capsule_constant("{\"verdict\":\"unknown\",\"production_mix\":[],\"confidence\":0.0}")?
+    }
+}
+
+priv fn draft_metadata(doc:Episode,name:str) -> Map<str,std.json.Value> fails {bloodshot.Error} {
+    let item=read_fields<Map<str,std.json.Value>>(capsule_constant("""
+        {"schema_version":"capsule_cinema.capsule_draft.v1","category":"video_to_capsule",
+         "primary_workflow":"local_script","capabilities":["local_script"],"tags":["Bloodshot","review"],
+         "input_schema":{"fields":{"topic":{"type":"string","required":true},"cast":{"type":"string","required":true}}},
+         "lessons":[]}
+        """)?)?
+    let rules=doc.capsule_recipe
+    let recipes:Map<str,Vec<str>>=Map.new()
+    recipes.insert("structure",rules.structure_rules.clone())
+    recipes.insert("copy",rules.copy_rules.clone())
+    recipes.insert("visual",rules.visual_rules.clone())
+    recipes.insert("motion",rules.motion_rules.clone())
+    recipes.insert("audio",rules.audio_rules.clone())
+    let runtime:Map<str,std.json.Value>=Map.new()
+    runtime.insert("output_contract",as_field(rules.default_runtime)?)
+    runtime.insert("video_elements",capsule_constant("{}")?)
+    runtime.insert("copywriting_structure_contract",capsule_constant("{}")?)
+    let meta:Map<str,std.json.Value>=Map.new()
+    meta.insert("tool",as_field("rea-bloodshot")?)
+    meta.insert("source_summary",as_field(doc.summary)?)
+    meta.insert("segment_count",as_field(doc.segments.len())?)
+    meta.insert("content_scope_declared",as_field(true)?)
+    item.insert("name",as_field(name)?)
+    item.insert("display_name",as_field(capsule_label(name)?)?)
+    item.insert("summary",as_field(doc.summary)?)
+    item.insert("when_to_use",as_field(rules.when_to_use)?)
+    item.insert("when_not_to_use",as_field(rules.when_not_to_use)?)
+    item.insert("runtime",as_field(runtime)?)
+    item.insert("recipes",as_field(recipes)?)
+    item.insert("quality_rules",as_field(rules.quality_rules)?)
+    item.insert("content_scope",doc.content_scope.clone())
+    item.insert("execution_strategy",doc.execution_strategy.clone())
+    item.insert("analysis",as_field(meta)?)
+    move item
+}
+
+priv fn capsule_export(root:str,book:Production,b:Breakdown,r:Revisions,o:BookArgs)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    fails {bloodshot.Error} {
+    let doc=episode(book,b,r,o.keep_text)?
+    let count=doc.segments.len()
+    let include=o.keep_text
+    if o.command=="capsule" {
+        output_record(doc,o.out)?
+        bloodshot.measure_stdout("{\"segments\":$count,\"source_text\":$include}\n")?
+        return
+    }
+    let meta=draft_metadata(doc,o.name)?
+    let tmp=scratch(output_parent(o.out)?)?
+    errdefer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    bloodshot.write_text_file("$tmp/video_breakdown.json",std.json.encode_pretty(doc))?
+    bloodshot.write_text_file("$tmp/capsule_draft.json",std.json.encode_pretty(meta))?
+    if include {export_index(root,"$tmp/evidence",book,b,r)?}
+    commit_folder(tmp,o.out)?
+    bloodshot.measure_stdout("{\"segments\":$count,\"preview\":true,\"source_evidence\":$include}\n")?
+}
+
+test "capsule clocks round at a millisecond and names stay simple" {
+    assert segment_clock(59999999000)=="01:00.000"
+    assert segment_clock(22500000)=="00:00.022" && segment_clock(23500000)=="00:00.024"
+    assert capsule_label("rea-bloodshot")?=="Rea Bloodshot"
+    assert (try capsule_label("../another")).is_err()
+    assert (try capsule_label("two words")).is_err()
+}

@@ -484,6 +484,26 @@ def crossing():
     )
 
 
+def check_sample(folder):
+    key = read(folder / "answer-key.json")
+    clip = folder / "sample.mp4"
+    assert digest(clip) == key["video_sha256"]
+    # Read every decoded sample independently. Count foreground coverage to
+    # distinguish the disc from the square even when their bounds coincide.
+    frames = rgb(clip, 384, 216)
+    assert len(frames) == 36
+    areas = (frames[:, :, :, 1] > 135).sum(axis=(1, 2)).reshape(3, 12)
+    sizes = {"circle": np.pi * 62**2, "square": 124**2, "line": 230 * 18}
+    for name, row in zip(key["order"], areas, strict=True):
+        assert row[-1] == 0 and np.allclose(row[:-1], sizes[name], rtol=0.01), (name, row)
+    pcm = np.frombuffer(ff("-i", clip, "-vn", "-ac", 1, "-ar", 48000, "-f", "f32le", "-"), dtype="<f4")
+    assert len(pcm) >= 144000
+    # 10 ms windows tolerate AAC ringing. Find separate pulses and their starts.
+    level = np.sqrt(np.mean(pcm[:144000].reshape(300, 480) ** 2, axis=1))
+    starts = np.flatnonzero(np.diff((level > 0.05).astype(int), prepend=0) == 1)
+    assert np.array_equal(starts, np.arange(key["beeps"]) * 70), starts
+
+
 def editorial():
     assert rea("prefs", "--workspace", "show", "reader", "pictures") == {"reader": "pictures"}
     assert rea("prefs", "--workspace", "other") == {}
@@ -567,6 +587,7 @@ def editorial():
     rea("plan", "legacy", "-o", "migrated")
     assert not Path("legacy/production.json").exists()
     rea("sight", "-o", "challenge")
+    check_sample(Path("challenge"))
     key = read("challenge/answer-key.json")
     passed = rea(
         "sight",

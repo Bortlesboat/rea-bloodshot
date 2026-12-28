@@ -19,16 +19,11 @@ MODULES = {
         "apply-review",
         "correct",
         "moments",
-        "sight",
         "pdf",
         "videomd",
     ],
     "sound": ["asr", "stems"],
-    "plans": [
-        "models",
-        "capsule",
-        "capsule-draft",
-    ],
+    "models": ["models"],
     "quality": ["eval", "diagnose", "benchmark"],
 }
 

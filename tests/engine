@@ -13,6 +13,9 @@ pkg-config --exists 'libavfilter >= 11' MagickWand-6.Q16 || {
     exit 1
 }
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
+# Cold Vulkan shader compilation on llvmpipe can exceed the compiler's 30s
+# default per case. Keep any explicit CI limit and all native assertions.
+export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-480000}"
 ./tests/compiler
 ./rea engine frames --help >/dev/null
 # The disposable package copy has no Git index. Also run the tracked-file

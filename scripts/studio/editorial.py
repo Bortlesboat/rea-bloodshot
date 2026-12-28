@@ -46,39 +46,31 @@ TEXT = (
 
 
 def configure(p, cmd):
-    if cmd == "sight":
-        p.add_argument("-o", "--output", required=True, type=Path)
-        p.add_argument("--test", type=Path, help="score a challenge created earlier")
-        p.add_argument("--order", help="visual sequence, e.g. circle,square,line")
-        p.add_argument("--beeps", type=int)
-    else:
-        arguments(p, review=True, output=cmd != "videomd")
-        if cmd in ("review", "apply-review", "correct", "moments", "pdf"):
-            p.add_argument("--speech", type=Path, help="source-bound speech.json from rea asr PROJECT")
-        if cmd == "videomd":
-            p.add_argument("-o", "--output", type=Path)
-            p.add_argument(
-                "--check", action="store_true", help="validate the existing or regenerated package"
-            )
-        if cmd in ("correct", "apply-review"):
-            p.add_argument("--by", default="editor")
-        if cmd == "correct":
-            p.add_argument("shot")
-            p.add_argument("--set", action="append", required=True, metavar="FIELD=VALUE")
-        if cmd == "apply-review":
-            p.add_argument("answers", nargs="+", type=Path)
-        if cmd == "review":
-            p.add_argument("--workspace", type=Path)
-            p.add_argument("--title")
-            p.add_argument("--reader", choices=("text", "pictures", "video"))
-        if cmd == "pdf":
-            p.add_argument("--title", default="Shot review", help="short title for the printed book")
-            p.add_argument("--font", type=Path, help="optional local fallback font for additional scripts")
-            p.add_argument(
-                "--dpi", type=int, default=192, help="maximum embedded picture resolution, 72 to 600 dpi"
-            )
-        if cmd == "moments":
-            p.add_argument("--pictures", action="store_true")
+    arguments(p, review=True, output=cmd != "videomd")
+    if cmd in ("review", "apply-review", "correct", "moments", "pdf"):
+        p.add_argument("--speech", type=Path, help="source-bound speech.json from rea asr PROJECT")
+    if cmd == "videomd":
+        p.add_argument("-o", "--output", type=Path)
+        p.add_argument("--check", action="store_true", help="validate the existing or regenerated package")
+    if cmd in ("correct", "apply-review"):
+        p.add_argument("--by", default="editor")
+    if cmd == "correct":
+        p.add_argument("shot")
+        p.add_argument("--set", action="append", required=True, metavar="FIELD=VALUE")
+    if cmd == "apply-review":
+        p.add_argument("answers", nargs="+", type=Path)
+    if cmd == "review":
+        p.add_argument("--workspace", type=Path)
+        p.add_argument("--title")
+        p.add_argument("--reader", choices=("text", "pictures", "video"))
+    if cmd == "pdf":
+        p.add_argument("--title", default="Shot review", help="short title for the printed book")
+        p.add_argument("--font", type=Path, help="optional local fallback font for additional scripts")
+        p.add_argument(
+            "--dpi", type=int, default=192, help="maximum embedded picture resolution, 72 to 600 dpi"
+        )
+    if cmd == "moments":
+        p.add_argument("--pictures", action="store_true")
 
 
 def safe_text(value, limit=512):
@@ -337,84 +329,6 @@ def moments(take, args):
     return {"events": sum(len(s["events"]) for s in rows), "frames": len(pictures) if args.pictures else 0}
 
 
-def sight(args):
-    import secrets
-    from common import decode
-
-    with directory(args.output) as out:
-        if args.test:
-            key = load(inside(args.test, "answer-key.json"))
-            check(sha(inside(args.test, "sample.mp4")) == key["video_sha256"], "Challenge movie changed")
-            order = [value.strip().lower() for value in (args.order or "").split(",")]
-            correct = key["order"] == order
-            receipt = dict(
-                visual_order=correct,
-                audio_count=args.beeps == key["beeps"],
-                reader="video" if correct else "pictures",
-                scope="one local challenge",
-            )
-            save(out / "capability.json", receipt)
-            return receipt
-        check(not args.order and args.beeps is None, "Score a previous clip with --test DIRECTORY")
-        rng = secrets.SystemRandom()
-        order = rng.sample(["circle", "square", "line"], 3)
-        beeps = rng.randrange(1, 5)
-        with tempfile.TemporaryDirectory(dir=out) as tmp:
-            base = Path(tmp)
-            # Test pulses are one fixed-frequency diagnostic signal with silent gaps.
-            tone = f"sine=frequency=740:sample_rate=48000:duration=3,volume='if(lt(mod(t,0.7),0.12)*lt(t,{beeps * 0.7}),0.5,0)':eval=frame"
-            decode(
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=0x111d32:s=384x216:r=12:d=3",
-                "-f",
-                "lavfi",
-                "-i",
-                tone,
-                "-c:a",
-                "pcm_s16le",
-                "-c:v",
-                "ffv1",
-                base / "blank.mkv",
-            )
-            take = base / "sample"
-            native("decompose", base / "blank.mkv", "-o", take, "--sound", "--bgra")
-            scene = load(take / "scene.json")
-            for j, value in enumerate(order):
-                w, h = (230, 18) if value == "line" else (124, 124)
-                scene["overlays"].append(
-                    dict(
-                        kind="circle" if value == "circle" else "rect",
-                        start=j * 12,
-                        end=j * 12 + 11,
-                        width=w,
-                        height=h,
-                        x=(384 - w) / 2,
-                        y=(216 - h) / 2,
-                        rgb=0x8FEDDB,
-                    )
-                )
-            save(take / "scene.json", scene)
-            native("render", take, "--edit", "-o", base / "challenge.mov")
-            decode(
-                "-i",
-                base / "challenge.mov",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-crf",
-                "15",
-                "-c:a",
-                "aac",
-                "-n",
-                out / "sample.mp4",
-            )
-        save(out / "answer-key.json", dict(order=order, beeps=beeps, video_sha256=sha(out / "sample.mp4")))
-        return {"prompt": "Give the reader only sample.mp4. Ask for shape order and pulse count."}
-
-
 def print_book(take, args, prepared=None):
     from fpdf import FPDF
 
@@ -622,8 +536,6 @@ def print_book(take, args, prepared=None):
 
 
 def execute(command, args):
-    if command == "sight":
-        return sight(args)
     if command == "videomd" and not args.output:
         check(args.check and not args.reviewed, "Choose --check or regenerate with -o DIRECTORY")
         return check_book(args.take)

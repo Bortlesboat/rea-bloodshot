@@ -90,5 +90,36 @@ ok plan/plan.json '.jobs[0].route=="manual" and .jobs[1].route=="Baku" and .jobs
 "$rea" videomd take --reviewed final -o handoff >summary
 cmp final/decisions.json handoff/decisions.json
 cmp final/production.json handoff/production.json
+"$rea" capsule-draft take --reviewed final --name light-1 -o draft >summary
+ok draft/capsule_draft.json '.name=="light-1" and .analysis.segment_count==2'
+ok draft/video_breakdown.json 'all(.segments[];.copy=="" and .visuals=="{new_scene}") and
+    .segments[0].end_time==.segments[1].start_time and .segments[0].material=="manual"'
+test "$(find draft -type f | wc -l)" -eq 2
+if grep -Fqr -e 'Arrival' -e 'First turn' -e 'test = value' -e 'original.mov' draft; then exit 1; fi
+"$rea" capsule-draft take --reviewed final --keep-source-text -o private >summary
+cmp private/evidence/VIDEO.md final/VIDEO.md
+ok private/video_breakdown.json '.segments[0].copy=="First turn" and .segments[0].visuals=="test = value"'
+reject capsule-draft take --name '../private' -o bad
+# Never allow text from a modified take to leak through a public suggestion.
+cp take/production.json original.json
+jq '.shots[0] |= (.role_hint="private" | .boundary_hint="private")' original.json >take/production.json
+"$rea" capsule take -o short.json >summary
+if grep -Fq private short.json; then exit 1; fi
+jq '.shots[0].route="private"' original.json >take/production.json
+reject capsule take -o bad
+jq '.shots[0].holds=12' original.json >take/production.json
+reject capsule take -o bad
+mv original.json take/production.json
+"$rea" sight -o prompt >summary
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 prompt/sample.mp4)" = 36
+order="$(jq -r '.order|join(", ")' prompt/answer-key.json)"
+count="$(jq -r .beeps prompt/answer-key.json)"
+"$rea" sight --test prompt --order "$order" --beeps "$count" -o success >summary
+ok success/capability.json '.visual_order and .audio_count and .reader=="video"'
+"$rea" sight --test prompt --order square --beeps "$count" -o wrong >summary
+ok wrong/capability.json '(.visual_order|not) and .audio_count and .reader=="pictures"'
+printf 'changed' >> prompt/sample.mp4
+reject sight --test prompt --beeps "$count" -o bad
+reject sight --order line -o bad
 test ! -e bad
-echo 'PASS  native review, offline pictures, timed speech cues, approval replay, concurrent preferences and edits'
+echo 'PASS  native review, offline pictures, timed speech cues, approval replay, preferences, redaction and reader challenge'

@@ -53,7 +53,7 @@ case "${1:-}" in
         if [[ -z $host ]]; then exec "$root/target/rea" "$@"; fi ;;
 esac
 case "${1:-}" in
-    study|face-clip|review|apply-review|correct|moments|sight|pdf|videomd|asr|stems|models|capsule|capsule-draft|eval|diagnose|benchmark)
+    study|face-clip|review|apply-review|correct|moments|pdf|videomd|asr|stems|models|eval|diagnose|benchmark)
         interpreter="$root/target/studio/bin/python"
         [[ -x "$interpreter" ]] || interpreter=3.11
         command -v uv >/dev/null || { echo 'Install Astral uv to use the optional host tools.' >&2; exit 1; }

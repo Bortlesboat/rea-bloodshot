@@ -234,8 +234,9 @@ pub fn run(args: Vec<str>) -> u8
     }
     if args.len() < 2 { fail usage("missing input. Use rea --help") }
     match args[0] {
+        "sight" => sight(args)?
         "prefs" => workspace_cli(args)?
-        "review" | "memory" | "correct" | "apply-review" | "videomd" | "moments" => book_cli(args)?
+        "review" | "memory" | "correct" | "apply-review" | "videomd" | "moments" | "capsule" | "capsule-draft" => book_cli(args)?
         "clean-paths" | "provenance" => export_evidence(args)?
         "plan" | "remake-plan" | "remake-run" | "assemble" => batch_command(args)?
         "report" => rebuild_report(args)?

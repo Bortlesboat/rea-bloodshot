@@ -8,6 +8,10 @@ priv const NOTES_HELP:str="""
     rea memory TAKE [-o LEDGER.json]
     rea videomd TAKE -o DIR
     rea moments TAKE -o DIR [--pictures]
+    rea capsule TAKE -o BREAKDOWN.json [--keep-source-text]
+    rea capsule-draft TAKE -o DIR [--name SLUG] [--keep-source-text]
+
+    --keep-source-text includes captions and notes. In a draft it also includes source pictures.
 
     Reuse a saved history with --reviewed DIR or --reviewed decisions.json.
     Optional speech alignment and the external VideoMD validator require setup-tools.
@@ -26,6 +30,8 @@ priv struct BookArgs {
     pictures:bool=false
     standalone:bool=false
     title:str="Shot review"
+    name:str="rea-bloodshot"
+    keep_text:bool=false
 }
 
 priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
@@ -45,8 +51,10 @@ priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
         seen.insert(key.clone(),true)
         if key=="--pictures" && cmd=="moments" {o.pictures=true;i+=1;continue}
         if key=="--standalone" && cmd=="review" {o.standalone=true;i+=1;continue}
+        if key=="--keep-source-text" && (cmd=="capsule" || cmd=="capsule-draft") {o.keep_text=true;i+=1;continue}
         let val=flag_value(args,i)?
         if key=="-o" {o.out=move val}
+        else if key=="--name" && cmd=="capsule-draft" {o.name=move val}
         else if key=="--reviewed" {o.reviewed=move val}
         else if key=="--workspace" && cmd=="review" {o.workspace=move val}
         else if key=="--title" && cmd=="review" {book_text(val,512,true)?;o.title=move val}
@@ -155,6 +163,7 @@ priv fn book_cli(args:Vec<str>)
     check_pair(p,b)?
     let book=plan_hints(root,p,b)?
     let r=revisions(root,b,book,o.reviewed)?
+    if o.command=="capsule" || o.command=="capsule-draft" {capsule_export(root,book,b,r,o)?;return}
     if o.command=="memory" {
         if !o.out.is_empty() {output_record(r.ledger,o.out)?}
         bloodshot.measure_stdout("${std.json.encode(r.ledger)}\n")?
