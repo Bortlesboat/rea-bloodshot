@@ -23,6 +23,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
 ./tests/aac
 ./tests/jobs
 ./tests/editor
+./tests/study
 ./tests/evaluate
 ./tests/stems
 if [[ ${REA_TEST_NATIVE_ASR:-0} == 1 ]]; then

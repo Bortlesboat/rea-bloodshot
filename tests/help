@@ -15,11 +15,11 @@ diff -u <(printf '%s\n' "${native[@]}" | sort) \
     <(awk -F'`' '/^\| `/{print $2}' docs/coverage.md | sort)
 ./rea --help >/dev/null
 for verb in "${native[@]}" track bind section reframe stitch cues report index frame render verify \
-    timeline audit lettering provenance benchmark;do
+    timeline audit lettering provenance benchmark study;do
     page="$(target/rea "$verb" --help)"
     grep -Fq "rea $verb " <<<"$page" || { printf '%s\n' "$page" >&2;exit 1; }
 done
-for verb in diagnose study;do
+for verb in diagnose;do
     page="$(./rea "$verb" --help)"
     grep -Fq "rea $verb " <<<"$page"
 done

@@ -1,0 +1,200 @@
+namespace rea
+
+@derive(std.Json)
+priv struct PrintedWord {
+    text:str
+    confidence:f64
+    box:Vec<u64>
+}
+
+@derive(std.Json)
+priv struct TextObservation {
+    id:str
+    frame:u64
+    time_ns:u64
+    file:str=""
+    end:Option<u64>=.None
+    end_ns:Option<u64>=.None
+    confidence:Option<f64>=.None
+    words:Vec<PrintedWord>
+}
+
+@derive(std.Json)
+priv struct Reading {
+    version:u64=1
+    source_sha256:str
+    clock_sha256:str
+    language:str
+    min_confidence:f64
+    samples:Vec<TextObservation>=[]
+    band:Vec<u64>=[]
+    candidates:u64=0
+    cues:Vec<Cue>=[]
+    script_aligned:Vec<Cue>=[]
+    caveat:str="Word boxes are pixels of the corresponding picture. Inspect every reading."
+}
+
+@derive(Copy,std.Json)
+priv struct ReadingTotals {sampled:u64,candidates:u64,words:u64=0,cues:u64,script_aligned:u64}
+
+priv struct Reader {
+    engine:str
+    language:str
+    trained:str=""
+    limit:f64
+    separator:str=" "
+    width:u64
+    height:u64
+}
+
+priv fn reading_engine(o:StudyOptions,c:Clock) -> Reader needs {std.sys.Fs} fails {bloodshot.Error} {
+    let root=install_root()?
+    let _=local_file("$root/target/ocr/usr/bin/tesseract") catch {e=>fail usage("run ./rea setup-ocr first")}
+    let r=Reader {engine:local_file("$root/scripts/rea-ocr")?,language:o.ocr.clone(),limit:o.score,width:c.width,height:c.height}
+    if !o.trained.is_empty() {r.trained=batch_dir(o.trained)?}
+    let ids=r.language.split("+")
+    for id in ids {
+        if id.is_empty() || id.len()>64 {fail usage("use local Tesseract language IDs")}
+        for ch in id.chars() {
+            if !(ch>=65 && ch<=90 || ch>=97 && ch<=122 || ch>=48 && ch<=57 || ch==95) {
+                fail usage("use local Tesseract language IDs")
+            }
+        }
+        if !r.trained.is_empty() {let _=member(r.trained,"$id.traineddata")?}
+    }
+    if ids[0]=="chi_sim" || ids[0]=="chi_tra" || ids[0]=="jpn" {r.separator=""}
+    move r
+}
+
+priv fn recognized_words(r:Reader,image:str,mode:str,ox:i64,oy:i64) -> Vec<PrintedWord>
+    needs {std.sys.Process,Lexicon} fails {bloodshot.Error} {
+    let flags:Vec<str>=[image.clone(),"stdout","-l",r.language.clone(),"--psm",mode.clone()]
+    if !r.trained.is_empty() {flags.push("--tessdata-dir");flags.push(r.trained.clone())}
+    flags.push("-c")
+    flags.push("tessedit_create_tsv=1")
+    let bytes=tool(r.engine,move flags,16777216)?
+    let rows=std.text.from_utf8(bytes) catch {e=>fail usage("invalid OCR text")}
+    if !rows.starts_with("level\tpage_num\t") {fail usage("Tesseract did not return word boxes")}
+    let result:Vec<PrintedWord>=[]
+    for row in rows.lines() {
+        if !row.starts_with("5\t") {continue}
+        let cols=row.split("\t")
+        if cols.len()!=12 {fail usage("invalid OCR record")}
+        let score=std.num.parse_f64(cols[10]) ?? -1.0
+        if !(score>=0.0 && score<=100.0) || (mode=="11" && score<r.limit) {continue}
+        let text=cols[11].trim()
+        if word_tokens(text)?.is_empty() {continue}
+        let a=std.num.parse_u64(cols[6]) ?? r.width*2
+        let b=std.num.parse_u64(cols[7]) ?? r.height*2
+        let w=std.num.parse_u64(cols[8]) ?? 0
+        let h=std.num.parse_u64(cols[9]) ?? 0
+        if a>r.width*2 || b>r.height*2 || w==0 || h==0 || w>r.width || h>r.height {continue}
+        let x=a.to_i64()+ox
+        let y=b.to_i64()+oy
+        if x<0 || y<0 || x.to_u64()+w>r.width || y.to_u64()+h>r.height {continue}
+        result.push(PrintedWord {text:text.clone(),confidence:score,box:[x.to_u64(),y.to_u64(),w,h]})
+    }
+    move result
+}
+
+priv fn sample_reading(out:str,r:Reader,c:Clock,book:Production,revs:Revisions,mut doc:Reading,mut extras:Vec<ReviewExtras>)
+    needs {std.sys.Fs,std.sys.Process,Lexicon} fails {bloodshot.Error} {
+    for j in 0..book.shots.len() {
+        let s=book.shots[j]
+        let fields=revs.ledger.decisions.get(s.id) ?? Map.new()
+        let key=chosen_key(fields,s)?
+        let frames=[s.start,key,s.end-1]
+        let names=["first","key","last"]
+        for i in 0..3u64 {
+            let f=frames[i]
+            if i+1<3 && frames[i+1]==f {continue}
+            let file="frames/${j+1}-${names[i]}.png"
+            let words=recognized_words(r,member(out,file)?,"11",0,0)?
+            let sample=TextObservation {id:s.id.clone(),frame:f,time_ns:c.ns(f),file:move file,words:move words}
+            if !sample.words.is_empty() {extras[j].reading.push(as_field(sample)?)}
+            doc.samples.push(move sample)
+        }
+    }
+}
+
+priv fn script_letters(text:str) -> str needs {Lexicon} fails {bloodshot.Error} {
+    let value=""
+    for word in word_tokens(text)? {value.push(word.replace("'",""))}
+    move value
+}
+
+// Use the observed exposure intervals. Transfer punctuation only if
+// every detected group ends at a supplied word boundary and all match.
+priv fn transfer_spelling(observed:Vec<Cue>,reference:Vec<Cue>) -> Vec<Cue> needs {Lexicon} fails {bloodshot.Error} {
+    if observed.is_empty() || reference.is_empty() {return []}
+    let words:Vec<str>=[]
+    for cue in reference {
+        let source=cue.text.replace("\n"," ").replace("\t"," ").replace("\r"," ")
+        for word in source.split(" ") {if !word.is_empty() {words.push(word.clone())}}
+    }
+    let j=0u64
+    let changes:Vec<Cue>=[]
+    for cue in observed {
+        let wanted=script_letters(cue.text)?
+        if wanted.is_empty() {return []}
+        let read=""
+        let text=""
+        while j<words.len() && read.len()<wanted.len() {
+            let part=script_letters(words[j])?
+            if part.is_empty() {return []}
+            read.push(part)
+            if !text.is_empty() {text.push(" ")}
+            text.push(words[j])
+            j+=1
+        }
+        if read!=wanted {return []}
+        changes.push(Cue {start_ns:cue.start_ns,end_ns:cue.end_ns,text:move text})
+    }
+    if j!=words.len() {return []}
+    move changes
+}
+
+priv fn study_ocr(root:str,out:str,p:Project,b:Breakdown,book:Production,revs:Revisions,o:StudyOptions,mut extras:Vec<ReviewExtras>)
+    -> std.json.Value needs {std.sys.Fs,std.sys.Process,std.tasks.Tasks,Lexicon} fails {bloodshot.Error} {
+    let r=reading_engine(o,p.clock)?
+    let doc=Reading {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        language:o.ocr.clone(),min_confidence:o.score}
+    if o.band.is_empty() {sample_reading(out,r,p.clock,book,revs,mut doc,mut extras)?}
+    else {
+        let area=window_of(o.band,p.clock)?
+        let media=if o.take && o.original.is_empty() {
+            let master=member(root,"master.mov")?
+            insist(verify_files(root,master,.Some(false))?)?
+            move master
+        } else {
+            let input=local_file(if o.take {o.original.clone()} else {o.source.clone()})?
+            if file_digest(input)?!=b.source_sha256 {fail usage("OCR source differs from the take")}
+            move input
+        }
+        doc.band=[area.x,area.y,area.w,area.h]
+        doc.caveat="Estimated bright outlined captions only. Check timing and spelling against the original."
+        follow_caption(media,out,area,r,p.clock,book,mut doc,mut extras)?
+        doc.script_aligned=transfer_spelling(doc.cues,b.cues)?
+        if !doc.cues.is_empty() {bloodshot.write_text_file("$out/packaging/estimated.srt",srt(doc.cues))?}
+        if !doc.script_aligned.is_empty() {bloodshot.write_text_file("$out/packaging/aligned.srt",srt(doc.script_aligned))?}
+    }
+    let count=if o.band.is_empty() {doc.samples.len()} else {b.frames.len()}
+    let totals=ReadingTotals {sampled:count,candidates:doc.candidates,cues:doc.cues.len(),script_aligned:doc.script_aligned.len()}
+    for row in doc.samples {totals.words+=row.words.len()}
+    bloodshot.write_text_file("$out/packaging/ocr.json",std.json.encode_pretty(doc))?
+    as_field(totals)?
+}
+
+test "spelling follows the observed intervals and requires every word boundary" {
+    provide {Lexicon} {
+        let heard:Vec<Cue>=[Cue {start_ns:10,end_ns:20,text:"nearby"},Cue {start_ns:20,end_ns:30,text:"you’"}]
+        let script:Vec<Cue>=[Cue {start_ns:8,end_ns:29,text:"Near by you."}]
+        let fixed=transfer_spelling(heard,script)?
+        assert fixed.len()==2 && fixed[0].start_ns==10 && fixed[0].text=="Near by" && fixed[1].text=="you."
+        assert heard[0].text=="nearby"
+        for value in ["Near bye you.","Nearbyyou.","Nearby you. Extra."] {
+            script[0].text=value.clone()
+            assert transfer_spelling(heard,script)?.is_empty()
+        }
+    }
+}

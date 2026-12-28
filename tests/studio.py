@@ -140,23 +140,6 @@ def fixtures():
 def helpers():
     sys.path.insert(0, str(ROOT / "scripts/studio"))
     from sound import align
-    from study import excerpt_points
-
-    words = [{"check_script": True, "start_ns": i} for i in (20, 500_000_000, 800_000_000)]
-    assert excerpt_points({"onset_ns": [0]}, [{"words": words[:1]}, {"words": words[1:]}]) == [
-        (0, "attack", []),
-        (20, "script", [20, 500_000_000]),
-        (800_000_000, "script", [800_000_000]),
-    ]
-    from lettering import match_script
-
-    estimates = [dict(start_ns=10, end_ns=20, text="nearby"), dict(start_ns=20, end_ns=30, text="you’")]
-    result = match_script(estimates, [dict(text="Near by you.")])
-    assert [v["text"] for v in result] == ["Near by", "you."] and result[0]["start_ns"] == 10
-    assert estimates[0]["text"] == "nearby"
-    assert not match_script(estimates, [dict(text="Near bye you.")])
-    assert not match_script(estimates, [dict(text="Nearbyyou.")])
-    assert not match_script(estimates, [dict(text="Nearby you. Extra.")])
     from common import Invalid, parse
 
     # Restoring cue B overlaps A. A must then revert too.

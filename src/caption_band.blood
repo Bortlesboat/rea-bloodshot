@@ -1,0 +1,107 @@
+namespace rea
+
+priv fn band_pipe(media:str,area:Window) -> std.sys.IoChild needs {std.sys.Process} fails {bloodshot.Error} {
+    let cmd=std.sys.command("ffmpeg")
+    let crop="crop=${area.w}:${area.h}:${area.x}:${area.y}:exact=1,format=gray"
+    cmd.args=["-nostdin","-v","error","-xerror","-protocol_whitelist","file","-filter_threads","1",
+        "-i",media.clone(),"-map","0:v:0","-an","-vf",crop,"-fps_mode","passthrough","-threads:v","1","-f","rawvideo","-"]
+    std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {e=>fail usage("cannot read caption band")}
+}
+
+priv fn read_line(st:BandScratch,area:Window,stop:u64,r:Reader,image:str) -> Vec<PrintedWord>
+    needs {std.sys.Fs,std.sys.Process,Lexicon} fails {bloodshot.Error} {
+    // Reject a single-frame glint if the text persists for several frames.
+    let threshold=62*(stop-st.first)
+    let left=area.w
+    let right=0u64
+    let top=area.h
+    let bottom=0u64
+    for i in 0..st.votes.len() {
+        if st.votes[i].to_u64()*100<threshold {continue}
+        let x=i%area.w
+        let y=i/area.w
+        left=std.num.min(left,x)
+        top=std.num.min(top,y)
+        right=std.num.max(right,x+1)
+        bottom=std.num.max(bottom,y+1)
+    }
+    if left>=right || top>=bottom {return []}
+    let pad=std.num.max(4i64,even_pixel((bottom-top).to_f64()*0.24)).to_u64()
+    let w=right-left+2*pad
+    let h=bottom-top+2*pad
+    if w*h>33554432 {fail usage("select a shorter band containing one caption line")}
+    let paper=Vec.filled(4*w*h,255u8)
+    for y in top..bottom {
+        for x in left..right {
+            if st.votes[area.w*y+x].to_u64()*100<threshold {continue}
+            let pixel=((pad+y-top)*w+pad+x-left)*4
+            paper[pixel]=0
+            paper[pixel+1]=0
+            paper[pixel+2]=0
+        }
+    }
+    write_new(image,png(paper,w,h))?
+    defer {std.sys.Fs.remove(image) ?? ()}
+    let ox=(area.x+left).to_i64()-pad.to_i64()
+    let oy=(area.y+top).to_i64()-pad.to_i64()
+    let words=recognized_words(r,image,"7",ox,oy)?
+    if !words.is_empty() {return move words}
+    recognized_words(r,image,"13",ox,oy)?
+}
+
+priv fn keep_line(r:Reader,c:Clock,book:Production,first:u64,stop:u64,move words:Vec<PrintedWord>,
+    mut doc:Reading,mut extras:Vec<ReviewExtras>) fails {bloodshot.Error} {
+    doc.candidates+=1
+    if words.is_empty() {return}
+    let sum=0.0
+    let text=""
+    for word in words {
+        if !text.is_empty() {text.push(r.separator)}
+        text.push(word.text)
+        sum+=word.confidence
+    }
+    let confidence=sum/words.len().to_f64()
+    if confidence<r.limit {return}
+    let start_ns=c.ns(first)
+    let end_ns=c.ns(stop)
+    let owner=speech_owner(book.shots,start_ns)
+    let reading=TextObservation {id:book.shots[owner].id.clone(),frame:first,time_ns:start_ns,
+        end:.Some(stop),end_ns:.Some(end_ns),confidence:.Some(confidence),words:move words}
+    extras[owner].reading.push(as_field(reading)?)
+    doc.samples.push(move reading)
+    let n=doc.cues.len()
+    if n>0 && doc.cues[n-1].text==text && doc.cues[n-1].end_ns==start_ns {doc.cues[n-1].end_ns=end_ns}
+    else {doc.cues.push(Cue {start_ns,end_ns,text:move text})}
+}
+
+priv fn follow_caption(media:str,out:str,area:Window,r:Reader,c:Clock,book:Production,
+    mut doc:Reading,mut extras:Vec<ReviewExtras>)
+    needs {std.sys.Fs,std.sys.Process,Lexicon} fails {bloodshot.Error} {
+    let n=area.w*area.h
+    if n>16777216 {fail usage("select a smaller band covering one caption line")}
+    let state=band_scratch(n)
+    let count=c.pts.len()
+    let temp=scratch(out)?
+    defer {std.sys.Fs.remove_tree(temp) ?? ()}
+    let pipe=band_pipe(media,area)?
+    try {
+        let pending=std.bytes.Bytes.with_capacity(n)
+        for i in 0..(count+1) {
+            let size=if i==count {0u64} else {
+                let gray=read_planes(mut pipe,mut pending,n)?
+                line_mask(gray,area.w,area.h,mut state)
+            }
+            if extends_line(state,size) {
+                for j in 0..n {state.votes[j]+=state.current[j].to_u32()}
+                continue
+            }
+            if state.pixels>0 {
+                let words=read_line(state,area,i,r,"$temp/line.png")?
+                keep_line(r,c,book,state.first,i,move words,mut doc,mut extras)?
+            }
+            begin_line(mut state,size,i)
+        }
+        check_reader(mut pipe,mut pending)?
+    } catch {e=>{pipe.abort();fail e}}
+    finish_reader(move pipe)?
+}

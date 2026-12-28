@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Exercise the complete offline route before optional Studio dependencies.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/target/rea"
+tmp="$(mktemp -d "$root/target/study.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+reject() {
+    if "$rea" "$@" >unexpected 2>error; then echo "unexpected success $*" >&2;exit 1;fi
+    grep -q '^rea: ' error
+    test ! -e bad
+}
+ffmpeg -nostdin -v error -n -xerror -filter_threads 1 \
+    -f lavfi -i 'testsrc2=size=160x96:rate=24:duration=1' \
+    -f lavfi -i 'aevalsrc=if(eq(mod(n\,16000)\,0)\,0.5\,0):s=48000:d=1' \
+    -c:v libx264 -pix_fmt yuv420p -threads:v 1 -c:a aac film.mp4
+printf '1\n00:00:00,200 --> 00:00:00,800\nFirst turn\n\n' >words.srt
+"$rea" study film.mp4 --copy-aac --srt words.srt --compact --title Light -o brief >result
+jq -e '.input=="media" and .audio and .retained_take==false and .master==false and .import.measure_only and
+    .validation.conforms and .book.pages>=.shots and .captions==1' result >/dev/null
+test -z "$(find brief \( -name '*.mov' -o -name '*.zst' -o -name '*.m4a' -o -name '*.wav' \) -print -quit)"
+reject study film.mp4 --from-study brief --sound -o bad
+"$rea" study film.mp4 --copy-aac --from-study brief --title Light -o replay >result
+jq -e '.master and .retained_take and .delivery.exact and .delivery.aac_packets_match and
+    .delivery.matched_native_frames==24 and .audio_mode=="aac"' result >/dev/null
+"$rea" verify film.mp4 replay/take/master.mov --native --aac >/dev/null
+cmp brief/import.json replay/import.json
+cmp brief/shotbook.pdf replay/shotbook.pdf
+cmp brief/review_answers.json replay/review_answers.json
+cmp brief/story/moments.json replay/story/moments.json
+diff -qr brief/frames replay/frames
+"$rea" study replay/take --no-pdf --audio-previews -o reader >result
+jq -e '.input=="existing take" and .retained_take==false and .master==false and .audio and
+    .audio_mode=="aac" and (.book|not)' result >/dev/null
+test ! -e reader/take
+reject study replay/take --sound -o bad
+reject study replay/take --ocr eng --ocr-band 0,0,1,1 --source words.srt -o bad
+reject study replay/take --speech words.srt -o bad
+reject study replay/take --language en --asr --speech words.srt -o bad
+reject study film.mp4 --dpi 801 -o bad
+reject study film.mp4 --compact --without-master -o bad
+reject study film.mp4 --audio-previews -o bad
+jq '.clock_sha256=""' brief/study.json >invalid
+mv invalid brief/study.json
+reject study film.mp4 --copy-aac --from-study brief -o bad
+test -z "$(find "$tmp" -name '.rea-*' -print -quit)"
+echo 'PASS  native compact study, source-bound replay, verified delivery and rollback'

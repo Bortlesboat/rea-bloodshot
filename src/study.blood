@@ -1,0 +1,165 @@
+namespace rea
+
+@derive(std.Json)
+priv struct StudySpan {
+    id:str
+    start_ns:u64
+    end_ns:u64
+    cues:Vec<u64>
+    onset_ns:Vec<u64>
+    tracks:Vec<str>=[]
+}
+
+@derive(std.Json)
+priv struct StudyTimes {
+    version:u64=1
+    source_sha256:str
+    clock_sha256:str
+    captions:Vec<Cue>
+    shots:Vec<StudySpan>=[]
+}
+
+@derive(std.Json)
+priv struct StudyReview {shots:u64,reviews:u64,reader:str="pictures"}
+
+@derive(std.Json)
+priv struct PrintReceipt {pages:u64,sha256:str}
+
+priv fn study_times(root:str,out:str,book:Production,b:Breakdown) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let pack=prepare("$out/packaging")?
+    let times=StudyTimes {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),captions:b.cues.clone()}
+    if !b.cues.is_empty() {
+        // Rebuild both files from the checked take. A stale companion
+        // file must not be mistaken for a reviewed caption.
+        let text=bloodshot.read_text_file(member(root,"captions.srt")?)?
+        if text!=srt(b.cues) {fail usage("original captions changed")}
+        bloodshot.write_text_file("$pack/captions.srt",text)?
+        bloodshot.write_text_file("$pack/captions.ass",ass(b.cues,b.width,b.height))?
+    }
+    for s in book.shots {
+        let line=StudySpan {id:s.id.clone(),start_ns:s.start_ns,end_ns:s.end_ns,cues:s.captions.clone(),onset_ns:s.onset_ns.clone()}
+        for track in s.tracks {line.tracks.push(track.id.clone())}
+        times.shots.push(move line)
+    }
+    bloodshot.write_text_file("$pack/timeline.json",std.json.encode_pretty(times))?
+    bloodshot.write_text_file("$out/import.json",std.json.encode_pretty(b.review))?
+}
+
+priv fn study_words(root:str,out:str,b:Breakdown,o:StudyOptions,mut record:Map<str,std.json.Value>) -> str
+    needs {Lexicon,std.sys.Fs,std.sys.Process,std.os.Libc} fails {bloodshot.Error} {
+    let speech="$out/speech"
+    if o.asr {
+        let flags:Vec<str>=["asr",root.clone(),"-o",speech.clone(),"--model",o.model.clone()]
+        if !o.language.is_empty() {flags.push("--language");flags.push(o.language.clone())}
+        if !b.cues.is_empty() {flags.push("--align");flags.push("$out/packaging/captions.srt")}
+        let result=transcript_files(asr_args(flags)?)?
+        record.insert("asr",std.json.decode<std.json.Value>(result) catch {e=>fail usage("bad transcript receipt")})
+    } else if !o.speech.is_empty() {
+        let name=document(o.speech,"speech.json")?
+        let _=prepare(speech)?
+        let dest="$speech/speech.json"
+        let _=std.sys.Fs.copy_file(name,dest) catch {e=>fail usage("cannot copy transcript")}
+        let doc=batch_json<SpeechTrack>(dest)?
+        save_dialogue("$speech/speech.srt",doc.segments)?
+    } else {return ""}
+    move speech
+}
+
+// One clock and one reviewed event list drive all outputs. Render only
+// once, then share its verified stills between the web and print readers.
+priv fn study_book(root:str,out:str,p:Project,b:Breakdown,o:StudyOptions,mut record:Map<str,std.json.Value>)
+    needs {Lexicon,Paper,std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,ui.WindowHost,bloodshot.Host,bloodshot.TextHost}
+    fails {bloodshot.Error} {
+    let book=plan_hints(root,p,b)?
+    let r=revisions(root,b,book,o.reviewed)?
+    export_index(root,out,book,b,r)?
+    study_times(root,out,book,b)?
+    let transcript=study_words(root,out,b,o,mut record)?
+    let spoken=dialogue(transcript,b,p.clock,book)?
+    let extras:Vec<ReviewExtras>=[]
+    for _ in book.shots {extras.push(ReviewExtras {})}
+    if o.previews {
+        let count=audio_excerpts(root,out,b,book,spoken,mut extras)?
+        record.insert("audio_excerpts",as_field(count)?)
+    }
+    if !o.ocr.is_empty() {record.insert("ocr",study_ocr(root,out,p,b,book,r,o,mut extras)?)}
+    let prefs=BookArgs {command:"study",title:o.title.clone(),dpi:o.dpi,font:o.font.clone()}
+    review_page(out,book,b,p.clock,r,"pictures",prefs,spoken,extras)?
+    let (events,_)=moment_package(root,"$out/story",b,p.clock,book,r,false,spoken)?
+    record.insert("review",as_field(StudyReview {shots:book.shots.len(),reviews:r.ledger.history.len()})?)
+    record.insert("events",as_field(events)?)
+    if o.pdf {
+        print_fonts(o.font)?
+        let pdf="$out/shotbook.pdf"
+        let pages=print_pages(book,b,p.clock,r,prefs,out,pdf,spoken)?
+        record.insert("book",as_field(PrintReceipt {pages,sha256:file_digest(pdf)?})?)
+    }
+    write_plan(root,p,b,BatchArgs {dir:root.clone(),out:"$out/plan",reviewed:o.reviewed.clone()})?
+    let _=clean_measures(b,book,"$out/proof")?
+    record.insert("validation",as_field(validate_index(out,o.external)?)?)
+}
+
+priv fn make_take(root:str,o:StudyOptions,master:bool,mut record:Map<str,std.json.Value>) -> Breakdown
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Stdio,std.sys.Env,ui.WindowHost,bloodshot.Host,bloodshot.TextHost}
+    fails {bloodshot.Error} {
+    if o.take {
+        let _=member(root,"scene.json")?
+        let _=member(root,"breakdown.json")?
+        return load_breakdown(root)?
+    }
+    let options=Import {sound:o.audio!="off",copy_aac:o.audio=="aac",measure_only:o.compact,subtitle:o.captions.clone(),
+        review:o.cuts.clone(),shot_map:o.authored.clone()}
+    let result=ingest_clip(o.source,root,options,master,!o.compact)?
+    if master {
+        let .Some(v)=result.verdict else {fail invalid_batch("no master verdict")}
+        insist(v)?
+        record.insert("import",as_field(v)?)
+        if result.evidence.audio_included {
+            if v.audio_matches!=.Some(true) || (options.copy_aac && v.aac_packets_match!=.Some(true)) {
+                fail invalid_batch("review master did not preserve sound")
+            }
+            record.insert("delivery",as_field(v)?)
+        }
+    } else {record.insert("import",as_field(result.summary)?)}
+    move result.evidence
+}
+
+priv fn study_film(args:Vec<str>)
+    needs {Lexicon,Paper,std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Stdio,std.sys.Env,ui.WindowHost,bloodshot.Host,bloodshot.TextHost}
+    fails {bloodshot.Error} {
+    if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$STUDY_HELP\n")?;return}
+    let o=study_options(args)?
+    let prior=resolve_study(mut o)?
+    let retain=!o.take && !o.compact
+    let master=retain && !o.skip_master
+    let work=scratch(output_parent(o.out)?)?
+    defer {std.sys.Fs.remove_tree(work) ?? ()}
+    let out="$work/handoff"
+    let root=if o.take {o.source.clone()} else {"$work/take"}
+    let record:Map<str,std.json.Value>=Map.new()
+    let b=make_take(root,o,master,mut record)?
+    let p=load_project(root)?
+    check_pair(p,b)?
+    if prior is .Some(old) && (old.source_sha256!=b.source_sha256 || old.clock_sha256!=b.clock_sha256) {
+        fail invalid_batch("prior study has a different source or clock")
+    }
+    if (o.asr || !o.speech.is_empty() || o.previews) && !b.audio_included {fail usage("take needs authorized audio")}
+    if o.take {o.audio=if b.aac.is_some() {"aac"} else if b.audio_included {"pcm"} else {"off"}}
+    record.insert("version",as_field(1u64)?)
+    record.insert("source_sha256",as_field(b.source_sha256)?)
+    record.insert("clock_sha256",as_field(b.clock_sha256)?)
+    record.insert("input",as_field(if o.take {"existing take"} else {"media"})?)
+    record.insert("retained_take",as_field(retain)?)
+    record.insert("master",as_field(master)?)
+    record.insert("audio",as_field(b.audio_included)?)
+    record.insert("audio_mode",as_field(o.audio)?)
+    record.insert("transcript",as_field(o.asr || !o.speech.is_empty())?)
+    record.insert("captions",as_field(b.cues.len())?)
+    record.insert("shots",as_field(b.shots.len())?)
+    record.insert("frames",as_field(b.frames.len())?)
+    study_book(root,out,p,b,o,mut record)?
+    if retain {commit_folder(root,"$out/take")?}
+    bloodshot.write_text_file("$out/study.json",std.json.encode_pretty(record))?
+    commit_folder(out,o.out)?
+    bloodshot.measure_stdout("${std.json.encode(record)}\n")?
+}

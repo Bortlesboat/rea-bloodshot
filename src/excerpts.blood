@@ -1,0 +1,172 @@
+namespace rea
+
+@derive(std.Json)
+priv struct ReviewExtras {
+    reading:Vec<std.json.Value>=[]
+    previews:Vec<SoundClip>=[]
+}
+
+@derive(std.Json)
+priv struct SoundClip {
+    id:str
+    kind:str
+    time_ns:i64
+    word_onsets:Vec<i64>=[]
+    first_sample:u64=0
+    samples:u64=0
+    file:str=""
+    sha256:str=""
+}
+
+@derive(std.Json)
+priv struct ClipIndex {
+    version:u64=1
+    source_sha256:str
+    clock_sha256:str
+    audio_sha256:str
+    audio_start_ns:i64
+    duration_ns:u64
+    rate:u64
+    channels:u64
+    description:str="Short excerpts from the included mix. May include speech."
+    events:Vec<SoundClip>=[]
+}
+
+// Group nearby checks so a repeated word does not trigger duplicate
+// downloads. Anchors retain their own onsets inside that one excerpt.
+priv fn clip_points(id:str,attacks:Vec<u64>,lines:Vec<Moment>) -> Vec<SoundClip> fails {bloodshot.Error} {
+    let points:Vec<SoundClip>=[]
+    for t in attacks {
+        if t>std.i64.MAX.to_u64() {fail usage("invalid audio onset")}
+        points.push(SoundClip {id:id.clone(),kind:"attack",time_ns:t.to_i64()})
+    }
+    let onsets:Vec<i64>=[]
+    for line in lines {
+        for w in line.words {if w.check_script {onsets.push(w.start_ns)}}
+    }
+    onsets.sort()
+    let prev:Option<i64>=.None
+    for ns in onsets {
+        if prev==.Some(ns) {continue}
+        prev=.Some(ns)
+        let n=points.len()
+        if n==0 || points[n-1].kind!="script" || (ns.checked_sub(points[n-1].time_ns) ?? std.i64.MAX)>600000000 {
+            points.push(SoundClip {id:id.clone(),kind:"script",time_ns:ns})
+        }
+        let j=points.len()-1
+        points[j].word_onsets.push(ns)
+    }
+    points.sort_by_key() {v=>v.time_ns}
+    move points
+}
+
+priv fn pcm_excerpt(data:[u8],rate:u64,channels:u64) -> Vec<u8> {
+    let wav=Vec.with_capacity<u8>(44+data.len()+1)
+    let pad=data.len()%2
+    wav.push_bytes(b"RIFF")
+    wav.push_u32_le((36+data.len()+pad).to_u32())
+    wav.push_bytes(b"WAVEfmt ")
+    wav.push_u32_le(16)
+    wav.push_u16_le(1)
+    wav.push_u16_le(channels.to_u16())
+    wav.push_u32_le(rate.to_u32())
+    wav.push_u32_le((rate*channels*3).to_u32())
+    wav.push_u16_le((channels*3).to_u16())
+    wav.push_u16_le(24)
+    wav.push_bytes(b"data")
+    wav.push_u32_le(data.len().to_u32())
+    wav.push_bytes(data)
+    if pad!=0 {wav.push(0)}
+    move wav
+}
+
+priv fn clip_file(n:u64) -> str {
+    let number="$n"
+    while number.len()<4 {number="0$number"}
+    "packaging/audio/a$number.wav"
+}
+
+priv fn extract_point(mut clip:SoundClip,meta:ClipIndex,count:u64) -> bool fails {bloodshot.Error} {
+    let t=clip.time_ns.checked_sub(meta.audio_start_ns) ?? fail usage("invalid excerpt onset")
+    let hz=meta.rate.to_f64()
+    let center=even_pixel(t.to_f64()*hz/1e9)
+    let check=clip.kind=="script"
+    if check && center>=0 && center.to_u64()==count {return false}
+    if center<0 || center.to_u64()>=count {fail usage("event outside stored sound")}
+    let before=even_pixel(hz*(if check {0.25} else {0.08}))
+    let after=even_pixel(hz*(if check {1.10} else {0.32}))
+    clip.first_sample=std.num.max(0i64,center-before).to_u64()
+    clip.samples=std.num.min(count,center.to_u64()+after.to_u64())-clip.first_sample
+    true
+}
+
+priv fn audio_excerpts(root:str,out:str,b:Breakdown,book:Production,spoken:Vec<Vec<Moment>>,mut extras:Vec<ReviewExtras>)
+    -> u64 needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let path=member(root,"audio.wav")?
+    let track=take_sound(root,b)?
+    let rate=std.num.parse_u64(track.sample_rate) ?? 0
+    let channels=track.channels
+    if rate<8000 || rate>192000 || channels<1 || channels>8 {fail usage("check sample rate or channel count")}
+    let ledger=ClipIndex {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        audio_sha256:b.audio_sha256.clone(),audio_start_ns:b.audio_start_us.checked_mul(1000) ?? fail usage("invalid start"),
+        duration_ns:b.duration_ns,rate,channels}
+    let _=prepare("$out/packaging/audio")?
+    // Decode the verified PCM once. Then read only the selected sample
+    // ranges. Never seek by a rounded movie time or cut at a video frame.
+    let tmp=scratch(out)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let raw="$tmp/mix.pcm"
+    let _=tool("ffmpeg",["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file",
+        "-i",path.clone(),"-map","0:a:0","-c:a","pcm_s24le","-f","s24le",raw.clone()],65536)?
+    if file_digest(raw)?!=b.audio_sha256 {fail usage("excerpt samples differ from included sound")}
+    let src=std.sys.Fs.open(raw,.Read) catch {e=>fail usage("cannot open excerpt samples")}
+    defer std.sys.Fs.close_quiet(move src)
+    let stride=3*channels
+    let total=std.sys.Fs.size(src) catch {e=>fail usage("cannot measure excerpt samples")}
+    if total%stride!=0 {fail usage("truncated PCM")}
+    let bytes=std.bytes.Bytes.with_capacity(rate*stride*2)
+    for j in 0..book.shots.len() {
+        let rows=clip_points(book.shots[j].id,book.shots[j].onset_ns,spoken[j])?
+        for point in rows {
+            let clip=point.clone()
+            if !extract_point(mut clip,ledger,total/stride)? {continue}
+            frame_audio(src,clip.first_sample*stride,clip.samples*stride,mut bytes)?
+            let wav=pcm_excerpt(bytes.view_of(),rate,channels)
+            clip.file=clip_file(ledger.events.len()+1)
+            clip.sha256=digest(wav)
+            write_new("$out/${clip.file}",wav)?
+            extras[j].previews.push(clip.clone())
+            ledger.events.push(move clip)
+        }
+    }
+    bloodshot.write_text_file("$out/packaging/audio.json",std.json.encode_pretty(ledger))?
+    ledger.events.len()
+}
+
+test "sound excerpts keep the signed onset and clip the mix at the edge" {
+    let meta=ClipIndex {source_sha256:"a",clock_sha256:"b",audio_sha256:"c",audio_start_ns:-100000000,
+        duration_ns:1000000000,rate:48000,channels:1}
+    let check=SoundClip {id:"s0",kind:"script",time_ns:0}
+    assert extract_point(mut check,meta,48000)?
+    assert check.first_sample==0 && check.samples==48000
+    check.time_ns=900000000
+    assert !extract_point(mut check,meta,48000)?
+    check.time_ns=900000001+1000000
+    assert (try extract_point(mut check,meta,48000)).is_err()
+    let odd=pcm_excerpt(b"\x09\x02\x17",48000,1)
+    assert odd.len()==48 && std.bytes.load_u32_le(odd,4)==40 && std.bytes.load_u32_le(odd,40)==3
+    assert odd[44]==9 && odd[47]==0
+}
+
+test "group script onsets once across estimates without moving attacks" {
+    let rows:Vec<Moment>=[]
+    for t in [20i64,500000000i64,500000000i64,800000000i64] {
+        rows.push(Moment {time_ns:t.to_u64(),kind:"speech estimate",frame:0,
+            words:[WordMark {text:"line",segment:0,start_ns:t,end_ns:t,anchor_only:true,check_script:true}]})
+    }
+    let points=clip_points("s0",[0],rows)?
+    assert points.len()==3 && points[0].kind=="attack" && points[0].time_ns==0
+    assert points[1].kind=="script" && points[1].word_onsets.len()==2
+    assert points[1].word_onsets[0]==20 && points[1].word_onsets[1]==500000000
+    assert points[2].time_ns==800000000 && points[2].word_onsets.len()==1
+}

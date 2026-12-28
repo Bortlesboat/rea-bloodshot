@@ -1,0 +1,151 @@
+namespace rea
+
+priv const STUDY_HELP:str="""
+    rea study VIDEO_OR_PROJECT -o DIR [--compact | --without-master]
+        [--sound | --copy-aac] [--srt FILE] [--review FILE | --shot-map FILE]
+        [--reviewed DIR] [--from-study DIR] [--asr | --speech DIR]
+        [--model NAME_OR_BIN] [--language CODE] [--audio-previews]
+        [--ocr LANG] [--ocr-band X,Y,W,H] [--source VIDEO] [--ocr-min SCORE] [--tessdata DIR]
+        [--title TEXT] [--dpi 72..600] [--font FILE] [--no-pdf] [--check]
+
+    Compact studies keep measurements, pictures and replay instructions.
+    Keep the same original file and audio option to rebuild with --from-study.
+    Audio excerpts contain the mix and may include speech.
+    --check also runs the external VideoMD validator installed by setup-tools.
+"""
+
+priv struct StudyOptions {
+    source:str=""
+    out:str=""
+    take:bool=false
+    audio:str="off"
+    captions:str=""
+    cuts:str=""
+    authored:str=""
+    reviewed:str=""
+    prior:str=""
+    compact:bool=false
+    skip_master:bool=false
+    title:str="Shot review"
+    dpi:u64=150
+    font:str=""
+    pdf:bool=true
+    speech:str=""
+    asr:bool=false
+    model:str="base.en"
+    language:str=""
+    previews:bool=false
+    ocr:str=""
+    band:str=""
+    original:str=""
+    score:f64=75.0
+    trained:str=""
+    external:bool=false
+}
+
+priv fn study_options(args:Vec<str>) -> StudyOptions fails {bloodshot.Error} {
+    let o=StudyOptions {}
+    let seen:Map<str,bool>=Map.new()
+    let i=1u64
+    while i<args.len() {
+        let key=if args[i]=="--output" {"-o"} else {args[i].clone()}
+        if !key.starts_with("-") && o.source.is_empty() {o.source=key.clone();i+=1;continue}
+        if seen.contains(key) {fail usage("duplicate $key")}
+        seen.insert(key.clone(),true)
+        match key {
+            "--sound" | "--copy-aac"=>{
+                if o.audio!="off" {fail usage("choose --sound or --copy-aac")}
+                o.audio=if key=="--sound" {"pcm"} else {"aac"}
+            }
+            "--compact"=>o.compact=true
+            "--without-master"=>o.skip_master=true
+            "--no-pdf"=>o.pdf=false
+            "--asr"=>o.asr=true
+            "--audio-previews"=>o.previews=true
+            "--check"=>o.external=true
+            _=>{
+                let val=flag_value(args,i)?
+                i+=1
+                match key {
+                    "-o"=>o.out=move val
+                    "--srt"=>o.captions=move val
+                    "--review"=>o.cuts=move val
+                    "--shot-map"=>o.authored=move val
+                    "--reviewed"=>o.reviewed=move val
+                    "--from-study"=>o.prior=move val
+                    "--speech"=>o.speech=move val
+                    "--model"=>o.model=move val
+                    "--language"=>o.language=move val
+                    "--title"=>{book_text(val,180,true)?;o.title=move val}
+                    "--font"=>o.font=move val
+                    "--dpi"=>o.dpi=std.num.parse_u64(val) ?? 0
+                    "--ocr"=>o.ocr=move val
+                    "--ocr-band"=>o.band=move val
+                    "--source"=>o.original=move val
+                    "--ocr-min"=>o.score=std.num.parse_f64(val) ?? -1.0
+                    "--tessdata"=>o.trained=move val
+                    _=>fail usage("unknown study option '$key'")
+                }
+            }
+        }
+        i+=1
+    }
+    if o.source.is_empty() || o.out.is_empty() {fail usage(STUDY_HELP)}
+    if o.dpi<72 || o.dpi>600 {fail usage("use 72 to 600 dpi")}
+    if o.skip_master && o.compact {fail usage("choose --compact or --without-master")}
+    if !o.cuts.is_empty() && !o.authored.is_empty() {fail usage("choose --review or --shot-map")}
+    if o.asr && !o.speech.is_empty() {fail usage("choose --asr or --speech")}
+    if !(o.score>=0.0 && o.score<=100.0) {fail usage("use an OCR confidence from zero to 100")}
+    if (!o.band.is_empty() || !o.trained.is_empty()) && o.ocr.is_empty() {fail usage("--tessdata and --ocr-band need --ocr")}
+    move o
+}
+
+@derive(std.Json)
+priv struct StudySource {
+    version:u64
+    source_sha256:str
+    clock_sha256:str
+    audio:bool
+    audio_mode:str=""
+    captions:u64
+    transcript:bool
+}
+
+priv fn resolve_study(mut o:StudyOptions) -> Option<StudySource> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let st=std.sys.Fs.stat(o.source) catch {e=>fail usage("cannot locate study source")}
+    o.take=st.kind is .Dir
+    if !o.original.is_empty() && (!o.take || o.band.is_empty()) {fail usage("--source requires an existing take and --ocr-band")}
+    let custom=!o.cuts.is_empty() || !o.authored.is_empty() || !o.captions.is_empty()
+    if o.take {
+        if custom || o.audio!="off" || o.skip_master || !o.prior.is_empty() {
+            fail usage("an existing take already fixes its audio, captions and import settings")
+        }
+        o.source=batch_dir(o.source)?
+        return .None
+    }
+    o.source=local_file(o.source)?
+    if o.audio=="off" && (o.previews || o.asr || !o.speech.is_empty()) {
+        fail usage("include authorized audio with --sound or --copy-aac to review speech or audio events")
+    }
+    if o.prior.is_empty() {return .None}
+    if custom || !o.reviewed.is_empty() {fail usage("a previous study sets the boundaries, captions and decisions")}
+    let old=batch_dir(o.prior)?
+    let saved=batch_json<StudySource>(member(old,"study.json")?)?
+    if saved.version!=1 || saved.source_sha256!=file_digest(o.source)? {fail usage("study belongs to different source media")}
+    let mode=if !saved.audio_mode.is_empty() {saved.audio_mode.clone()} else if saved.audio {"pcm"} else {"off"}
+    if mode!=o.audio {fail usage("keep the original study's --sound or --copy-aac setting for a replay")}
+    o.cuts=member(old,"import.json")?
+    o.reviewed=member(old,"decisions.json")?
+    if saved.captions>0 {o.captions=member(old,"packaging/captions.srt")?}
+    if saved.transcript && !o.asr && o.speech.is_empty() {o.speech=member(old,"speech/speech.json")?}
+    .Some(move saved)
+}
+
+test "study options keep media acquisition and replay distinct" {
+    let o=study_options(["study","clip","--copy-aac","--compact","-o","book","--asr"])?
+    assert o.audio=="aac" && o.compact && o.asr
+    assert (try study_options(["study","clip","--sound","--copy-aac","-o","book"])).is_err()
+    assert (try study_options(["study","clip","--compact","--without-master","-o","book"])).is_err()
+    assert (try study_options(["study","clip","--asr","--speech","inputs","-o","book"])).is_err()
+    assert (try study_options(["study","clip","--ocr-band","0,0,1,1","-o","book"])).is_err()
+}

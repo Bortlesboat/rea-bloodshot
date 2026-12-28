@@ -51,8 +51,9 @@ priv const HELP: str = """
       rea sight | review | apply-review | correct | prefs | memory | moments
       rea videomd | pdf | capsule-draft | capsule | eval | benchmark
 
-    Optional local adapters (rea setup-tools)
       rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound] [--srt FILE] [--asr] [--ocr eng]
+
+    Optional local adapters (rea setup-tools)
       rea diagnose
       rea videomd PACKAGE --check
 
@@ -168,22 +169,29 @@ priv fn import_video(args: Vec<str>)
         bloodshot.measure_stdout("${std.json.encode(r)}\n")?
         return
     }
-    let study = decompose(args[1], output, options)?
+    let study=ingest_clip(args[1],output,options,args[0]=="remake",true)?
+    bloodshot.measure_stdout("${std.json.encode(study.summary)}\n")?
+    if study.verdict is .Some(v) {bloodshot.measure_stdout("${std.json.encode(v)}\n")?}
+}
+
+priv fn ingest_clip(source:str,output:str,options:Import,master:bool,report:bool) -> Study
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Stdio,std.sys.Env,ui.WindowHost,bloodshot.Host,bloodshot.TextHost}
+    fails {bloodshot.Error} {
+    let study=decompose(source,output,options)?
     // Only decompose can create this directory. A later failure must not
     // publish a partial remake with a successful-looking verification.
     errdefer { std.sys.Fs.remove_tree(output) ?? () }
-    bloodshot.measure_stdout("${std.json.encode(study.summary)}\n")?
-    if args[0] == "remake" {
+    if master {
         let movie = "$output/master.mov"
         std.sys.Stdio.eprintln("Rendering $movie")
         if render(Render { dir: output.clone(), out: movie })? is .Some(v) {
             bloodshot.write_text_file("$output/verification.json", std.json.encode_pretty(v))?
             native_projects(output, load_project(output)?, study.evidence)?
-            bloodshot.measure_stdout("${std.json.encode(v)}\n")?
             study.verdict = .Some(move v)
         }
     }
-    write_new("$output/report.html", report_html(study))?
+    if report {write_new("$output/report.html",report_html(study))?}
+    move study
 }
 
 priv fn export_video(args: Vec<str>)
@@ -288,6 +296,7 @@ pub fn run(args: Vec<str>) -> u8
     match args[0] {
         "eval" | "benchmark" => evaluate(args)?
         "stems" => split_stems(args)?
+        "study" => study_film(args)?
         "asr" => asr(args)?
         "sight" => sight(args)?
         "prefs" => workspace_cli(args)?

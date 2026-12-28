@@ -129,7 +129,11 @@ priv fn transcribe_local(input:str,wav:str,work:str,opts:AsrOptions,proof:StemRe
 
 priv fn asr(args:Vec<str>) needs {Lexicon,std.sys.Fs,std.sys.Process,std.os.Libc,std.sys.Stdio} fails {bloodshot.Error} {
     if args[1]=="--help" || args[1]=="-h" {bloodshot.measure_stdout("$ASR_HELP\n")?;return}
-    let o=asr_args(args)?
+    let result=transcript_files(asr_args(args)?)?
+    bloodshot.measure_stdout("$result\n")?
+}
+
+priv fn transcript_files(o:AsrOptions) -> str needs {Lexicon,std.sys.Fs,std.sys.Process,std.os.Libc} fails {bloodshot.Error} {
     let info=StemReport {}
     let source=stem_input(o.input,mut info)?
     if info.clock_sha256.is_none() {
@@ -147,5 +151,5 @@ priv fn asr(args:Vec<str>) needs {Lexicon,std.sys.Fs,std.sys.Process,std.os.Libc
     let anchors=0u64
     for word in doc.words {if word.anchor_only {anchors+=1}}
     let first="{\"language\":${std.json.encode(doc.language)},\"segments\":${doc.segments.len()},\"words\":${doc.words.len()}"
-    bloodshot.measure_stdout("$first,\"anchor_only\":$anchors,\"pauses\":${doc.pauses.len()}$extra}\n")?
+    "$first,\"anchor_only\":$anchors,\"pauses\":${doc.pauses.len()}$extra}"
 }

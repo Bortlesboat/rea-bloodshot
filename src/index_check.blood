@@ -1,0 +1,72 @@
+namespace rea
+
+// Reopen the delivered package. Do this even for a survey, which carries
+// no recovery payload and therefore cannot be checked with verify_files.
+@derive(std.Json)
+priv struct IndexedShot {id:str,start:u64,end:u64,key:u64,start_ns:u64,end_ns:u64}
+
+@derive(std.Json)
+priv struct IndexedFilm {
+    version:u64
+    source_sha256:str
+    clock_sha256:str
+    audio:str=""
+    frames:u64
+    duration_ns:u64
+    shots:Vec<IndexedShot>
+}
+
+@derive(std.Json)
+priv struct BookCheck {
+    conforms:bool=true
+    shots:u64
+    frames:u64
+    validator:str="Rea local index"
+}
+
+priv fn validate_index(path:str,external:bool) -> BookCheck needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let dir=batch_dir(path)?
+    let survey=(try std.sys.Fs.lstat("$dir/survey.json")).is_ok()
+    let full=(try std.sys.Fs.lstat("$dir/production.json")).is_ok()
+    if full==survey {fail usage("expected one production or survey index")}
+    let name=if survey {"survey.json"} else {"production.json"}
+    let data=batch_json<IndexedFilm>(member(dir,name)?)?
+    let edits=batch_json<Review>(member(dir,"review.json")?)?
+    if data.version!=1 || edits.version!=1 || edits.source_sha256!=data.source_sha256 ||
+        !batch_digest(data.source_sha256) || !batch_digest(data.clock_sha256) {
+        fail usage("review for the wrong source")
+    }
+    if data.shots.is_empty() || data.shots.len()!=edits.shots.len() {fail usage("review shot count differs")}
+    let head=bloodshot.read_text_file(member(dir,"VIDEO.md")?)?
+    if !head.starts_with("---\nvideomd: 1\n") || !head.contains("\nshots: ${data.shots.len()}\n") ||
+        !head.contains("\n  sha256: \"${data.source_sha256}\"\n") {fail usage("VIDEO.md does not match the index")}
+    let _=member(dir,"video/timeline.md")?
+    if survey {
+        let _=member(dir,"notebook.html")?
+        if data.audio=="included" {let _=member(dir,"audio.wav")?}
+    }
+    let next=0u64
+    let ns=0u64
+    for i in 0..data.shots.len() {
+        let s=data.shots[i]
+        let mark=edits.shots[i]
+        if s.start!=next || s.end<=next || s.end>data.frames || s.id!="s$next" || s.start!=mark.start ||
+            s.start_ns!=ns || s.end_ns<=ns || s.end_ns>data.duration_ns {fail usage("Wrong shot boundary or ID")}
+        if mark.key!=.Some(s.key) || s.key<s.start || s.key>=s.end {fail usage("wrong index key")}
+        let k=i+1
+        for tag in ["first","key","last"] {let _=member(dir,"frames/$k-$tag.png")?}
+        let _=member(dir,"video/shots/${shot_number(k)}.md")?
+        next=s.end
+        ns=s.end_ns
+    }
+    if next!=data.frames || ns!=data.duration_ns {fail usage("last shot does not reach the end of the source")}
+    let record=BookCheck {shots:data.shots.len(),frames:next}
+    if external {
+        let validator=local_file("${install_root()?}/target/studio/bin/videomd") catch {
+            e=>fail usage("install the external VideoMD validator with ./rea setup-tools")
+        }
+        let _=tool(validator,["check",dir.clone()],1048576)?
+        record.validator="videomd 1.2.0 and Rea local index"
+    }
+    move record
+}

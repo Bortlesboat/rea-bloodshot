@@ -66,7 +66,7 @@ priv fn video_review(root:str,out:str,b:Breakdown)
     let _=tool("ffmpeg",move cmd,1048576)?
 }
 
-priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,reader:str,options:BookArgs,spoken:Vec<Vec<Moment>>)
+priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,reader:str,options:BookArgs,spoken:Vec<Vec<Moment>>,extras:Vec<ReviewExtras>)
     needs {std.sys.Fs} fails {bloodshot.Error} {
     let data=QuestionBook {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
         reader:reader.clone(),title:options.title.clone(),fields:edit_fields(),routes:["shapes","layers","tracked plate","plate","Baku","typography","manual"],
@@ -74,7 +74,9 @@ priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,read
     let answers=Answers {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),answers:[]}
     for j in 0..book.shots.len() {
         let s=book.shots[j]
-        data.tasks.push(question(s,b.shots[j],r,c,b,j,reader,spoken[j])?)
+        let item=question(s,b.shots[j],r,c,b,j,reader,spoken[j])?
+        if !extras.is_empty() {item.insert("extras",as_field(extras[j])?)}
+        data.tasks.push(move item)
         answers.answers.push(Response {id:s.id.clone(),revision:revision_id(r,s.id)?,changes:Map.new()})
     }
     bloodshot.write_text_file("$out/review_tasks.json",std.json.encode_pretty(data))?

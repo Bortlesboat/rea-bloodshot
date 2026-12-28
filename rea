@@ -78,17 +78,9 @@ case "${1:-}" in
         if [[ ${2:-} != --fetch-speech && ${2:-} != --fetch-speech=* ]]; then
             exec "$root/target/rea" "$@"
         fi ;;
-    videomd)
-        host=
-        for option in "$@"; do
-            case "$option" in
-                --check) host=1 ;;
-            esac
-        done
-        if [[ -z $host ]]; then exec "$root/target/rea" "$@"; fi ;;
 esac
 case "${1:-}" in
-    study|face-clip|videomd|asr|models|diagnose)
+    face-clip|asr|models|diagnose)
         interpreter="$root/target/studio/bin/python"
         [[ -x "$interpreter" ]] || interpreter=3.11
         command -v uv >/dev/null || { echo 'Install Astral uv to use the optional host tools.' >&2; exit 1; }

@@ -6,7 +6,8 @@ priv const NOTES_HELP:str="""
     rea apply-review TAKE ANSWERS.json ... -o DIR [--by NAME]
     rea correct TAKE sFRAME --set FIELD=VALUE [--set FIELD=VALUE] -o DIR [--by NAME]
     rea memory TAKE [-o LEDGER.json]
-    rea videomd TAKE -o DIR
+    rea videomd TAKE -o DIR [--check]
+    rea videomd PACKAGE --check
     rea pdf TAKE -o FILE [--title TEXT] [--dpi 72..600] [--font FILE] [--speech SPEECH.json]
     rea moments TAKE -o DIR [--pictures]
     rea capsule TAKE -o BREAKDOWN.json [--keep-source-text]
@@ -31,6 +32,7 @@ priv struct BookArgs {
     fields:Vec<str>=[]
     pictures:bool=false
     standalone:bool=false
+    external:bool=false
     title:str="Shot review"
     name:str="rea-bloodshot"
     keep_text:bool=false
@@ -54,6 +56,7 @@ priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
         let key=if f=="--output" {"-o"} else {f.clone()}
         if key!="--set" && seen.contains(key) {fail usage("duplicate $key")}
         seen.insert(key.clone(),true)
+        if key=="--check" && cmd=="videomd" {o.external=true;i+=1;continue}
         if key=="--pictures" && cmd=="moments" {o.pictures=true;i+=1;continue}
         if key=="--standalone" && cmd=="review" {o.standalone=true;i+=1;continue}
         if key=="--keep-source-text" && (cmd=="capsule" || cmd=="capsule-draft") {o.keep_text=true;i+=1;continue}
@@ -76,7 +79,7 @@ priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
         else {fail usage("unknown option '$f' for $cmd")}
         i+=2
     }
-    if o.take.is_empty() || (cmd!="memory" && o.out.is_empty()) {fail usage(NOTES_HELP)}
+    if o.take.is_empty() || (cmd!="memory" && !o.external && o.out.is_empty()) {fail usage(NOTES_HELP)}
     if cmd=="correct" {
         if o.answers.len()!=1 || o.fields.is_empty() {fail usage(NOTES_HELP)}
     } else if (cmd=="apply-review")==o.answers.is_empty() {fail usage(NOTES_HELP)}
@@ -168,6 +171,11 @@ priv fn book_cli(args:Vec<str>)
     if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$NOTES_HELP\n")?;return}
     let o=book_args(args)?
     let root=batch_dir(o.take)?
+    if o.external && o.out.is_empty() {
+        if !o.reviewed.is_empty() {fail usage("regenerate with -o DIRECTORY to apply a review")}
+        bloodshot.measure_stdout("${std.json.encode(validate_index(root,true)?)}\n")?
+        return
+    }
     let _=member(root,"scene.json")?
     let _=member(root,"breakdown.json")?
     let p=load_project(root)?
@@ -209,7 +217,13 @@ priv fn book_cli(args:Vec<str>)
     } else {
         export_index(root,out,book,b,r)?
     }
-    if o.command!="videomd" {review_page(out,book,b,p.clock,r,reader,o,spoken)?}
+    if o.command=="videomd" {
+        let proof=validate_index(out,o.external)?
+        commit_folder(out,o.out)?
+        bloodshot.measure_stdout("${std.json.encode(proof)}\n")?
+        return
+    }
+    review_page(out,book,b,p.clock,r,reader,o,spoken,[])?
     if o.standalone {publish("$out/report.html",o.out)?}
     else {commit_folder(out,o.out)?}
     bloodshot.measure_stdout("{\"shots\":${book.shots.len()},\"reader\":\"$reader\",\"reviews\":${r.ledger.history.len()}}\n")?

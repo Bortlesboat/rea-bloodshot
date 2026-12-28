@@ -1,0 +1,162 @@
+namespace rea
+
+// Isolate a bright, dark-edged line in an explicit band. Components are
+// connected across diagonals. The outline test uses each outside pixel
+// once, even when several adjacent stems cover the same neighbourhood.
+@derive(Copy)
+priv struct LetterIsland {label:u32,left:u64,right:u64,top:u64,bottom:u64,area:u64}
+@derive(Copy)
+priv struct TextGroup {left:u64,right:u64,area:u64}
+
+priv struct BandScratch {
+    labels:Vec<u32>
+    border:Vec<u32>
+    queue:Vec<u32>=[]
+    votes:Vec<u32>
+    anchor:Vec<u8>
+    current:Vec<u8>
+    first:u64=0
+    pixels:u64=0
+}
+
+priv fn band_scratch(n:u64) -> BandScratch {
+    BandScratch {labels:Vec.filled(n,0u32),border:Vec.filled(n,0u32),votes:Vec.filled(n,0u32),
+        anchor:Vec.filled(n,0u8),current:Vec.filled(n,0u8)}
+}
+
+priv fn letter_island(gray:[u8],w:u64,h:u64,at:u64,label:u32,mut st:BandScratch) -> LetterIsland {
+    let glyph=LetterIsland {label,left:w,right:0,top:h,bottom:0,area:0}
+    st.queue.clear()
+    st.queue.push(at.to_u32())
+    st.labels[at]=label
+    while glyph.area<st.queue.len() {
+        let i=st.queue[glyph.area].to_u64()
+        glyph.area+=1
+        let x=i%w
+        let y=i/w
+        glyph.left=std.num.min(glyph.left,x)
+        glyph.top=std.num.min(glyph.top,y)
+        glyph.right=std.num.max(glyph.right,x+1)
+        glyph.bottom=std.num.max(glyph.bottom,y+1)
+        let a=if x==0 {0u64} else {x-1}
+        let b=if y==0 {0u64} else {y-1}
+        for row in b..std.num.min(h,y+2) {
+            for col in a..std.num.min(w,x+2) {
+                let t=row*w+col
+                if gray[t]>174 && st.labels[t]==0 {
+                    st.labels[t]=label
+                    st.queue.push(t.to_u32())
+                }
+            }
+        }
+    }
+    glyph
+}
+
+priv fn has_stroke(gray:[u8],w:u64,h:u64,g:LetterIsland,mut st:BandScratch) -> bool {
+    let r=std.num.max(2i64,even_pixel(h.to_f64()/80.0)).to_u64()
+    let dx=g.right-g.left
+    let dy=g.bottom-g.top
+    if g.left<r || g.top<r || g.right+r>w || g.bottom+r>h || g.area<5 ||
+        g.area*10000<18*h*h || dy*18<h || dx*100>83*h || dx*100>195*dy {return false}
+    let rim=0u64
+    let dark=0u64
+    for p in st.queue {
+        let k=p.to_u64()
+        // A square structuring element reaches its full union from the
+        // boundary alone. Interior pixels require no second neighbourhood.
+        if st.labels[k-1]==g.label && st.labels[k+1]==g.label && st.labels[k-w]==g.label && st.labels[k+w]==g.label &&
+            st.labels[k-w-1]==g.label && st.labels[k-w+1]==g.label && st.labels[k+w-1]==g.label && st.labels[k+w+1]==g.label {continue}
+        let base=k-r*w-r
+        for y in 0..(2*r+1) {
+            let left=base+y*w
+            for pos in left..(left+2*r+1) {
+                if st.labels[pos]!=g.label && st.border[pos]!=g.label {
+                    st.border[pos]=g.label
+                    rim+=1
+                    if gray[pos]<85 {dark+=1}
+                }
+            }
+        }
+    }
+    rim>0 && dark*2>=rim
+}
+
+priv fn main_caption(mut spans:Vec<LetterIsland>,w:u64,h:u64) -> Option<TextGroup> {
+    spans.sort_by_key() {s=>s.left}
+    let groups:Vec<TextGroup>=[]
+    for s in spans {
+        let height=s.bottom-s.top
+        let mid=s.top+s.bottom
+        if height*100<24*h || mid*100<=64*h || mid*100>=146*h {continue}
+        let n=groups.len()
+        if n==0 || s.left*100>groups[n-1].right*100+49*h {
+            groups.push(TextGroup {left:s.left,right:s.right,area:s.area})
+        } else {
+            groups[n-1].right=std.num.max(groups[n-1].right,s.right)
+            groups[n-1].area+=s.area
+        }
+    }
+    let best=0.0
+    let chosen:Option<TextGroup>=.None
+    for row in groups {
+        let offset=((row.left+row.right).to_f64()-w.to_f64()).abs()
+        let score=row.area.to_f64()/(1.0+offset/w.to_f64())
+        if score>best {best=score;chosen=.Some(row)}
+    }
+    chosen
+}
+
+priv fn line_mask(gray:[u8],w:u64,h:u64,mut st:BandScratch) -> u64 {
+    let spans:Vec<LetterIsland>=[]
+    let label=0u32
+    for k in 0..gray.len() {st.labels[k]=0;st.border[k]=0}
+    for k in 0..gray.len() {
+        if gray[k]<=174 || st.labels[k]!=0 {continue}
+        label+=1
+        let g=letter_island(gray,w,h,k,label,mut st)
+        if has_stroke(gray,w,h,g,mut st) {spans.push(g)}
+    }
+    let .Some(chosen)=main_caption(mut spans,w,h) else {return 0}
+    let ink=Vec.filled(label.to_u64()+1,0u8)
+    let count=0u64
+    for g in spans {
+        if g.right*100+23*h>=chosen.left*100 && g.left*100<=chosen.right*100+23*h {
+            ink[g.label.to_u64()]=1
+            count+=g.area
+        }
+    }
+    if count*1000<18*h*h {return 0}
+    for k in 0..gray.len() {st.current[k]=ink[st.labels[k].to_u64()]}
+    count
+}
+
+priv fn extends_line(st:BandScratch,count:u64) -> bool {
+    if count==0 || st.pixels==0 {return false}
+    let shared=0u64
+    for i in 0..st.current.len() {shared+=(st.current[i]&st.anchor[i]).to_u64()}
+    200*shared>=65*(count+st.pixels)
+}
+
+priv fn begin_line(mut st:BandScratch,count:u64,frame:u64) {
+    st.pixels=count
+    st.first=frame
+    if count==0 {return}
+    for i in 0..st.current.len() {
+        st.anchor[i]=st.current[i]
+        st.votes[i]=st.current[i].to_u32()
+    }
+}
+
+test "caption mask needs a dark edge and a stable central line" {
+    let image=Vec.filled(80*40,0u8)
+    for y in 13..29u64 {for x in 36..43u64 {image[y*80+x]=225}}
+    let st=band_scratch(3200)
+    assert line_mask(image,80,40,mut st)==112
+    begin_line(mut st,112,0)
+    let n=line_mask(image,80,40,mut st)
+    assert extends_line(st,n)
+    for i in 0..image.len() {if image[i]==0 {image[i]=152}}
+    assert line_mask(image,80,40,mut st)==0
+    assert !extends_line(st,0)
+}

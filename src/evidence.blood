@@ -38,6 +38,10 @@ priv fn clean_package(path:str,out:str) -> u64 needs {std.sys.Fs} fails {bloodsh
     check_pair(p,b)?
     if !batch_digest(b.source_sha256) || !batch_digest(b.clock_sha256) {fail usage("invalid take digest")}
     let data=plan_hints(root,p,b)?
+    clean_measures(b,data,out)?
+}
+
+priv fn clean_measures(b:Breakdown,data:Production,out:str) -> u64 needs {std.sys.Fs} fails {bloodshot.Error} {
     let stats=Measures {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),frames:b.frames.len(),
         width:b.width,height:b.height,duration_ns:b.duration_ns,audio_included:b.audio_included}
     for j in 0..data.shots.len() {

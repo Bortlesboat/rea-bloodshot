@@ -10,9 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 MODULES = {
-    "study": ["study"],
     "performance": ["face-clip"],
-    "editorial": ["videomd"],
     "sound": ["asr"],
     "models": ["models"],
     "quality": ["diagnose"],
