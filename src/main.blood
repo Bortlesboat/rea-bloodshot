@@ -44,18 +44,21 @@ priv const HELP: str = """
       rea setup-tools
 
     Native review and scoring (run a command with --help)
-      rea models [--fetch-speech WEIGHTS]
+      rea models
       rea setup-speech [MODEL]
-      rea asr PROJECT_OR_MEDIA -o OUT [--model NAME] [--help]
+      rea asr PROJECT_OR_MEDIA -o OUT [--model NAME_OR_BIN] [--help]
       rea face-clip PROJECT -o OUT [--shot sFRAME] [--source VIDEO] [--help]
       rea stems TAKE_OR_MEDIA -o OUT [--voice MATCHING_AUDIO]
       rea sight | review | apply-review | correct | prefs | memory | moments
       rea videomd | pdf | capsule-draft | capsule | eval | benchmark
 
-      rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound] [--srt FILE] [--asr] [--ocr eng]
+      rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound | --copy-aac] [--srt FILE] [--asr] [--ocr eng]
 
     Optional local adapters (rea setup-tools)
       rea videomd PACKAGE --check
+      rea models --fetch-speech WEIGHTS
+      rea face-clip PROJECT --model YUNET.onnx -o OUT
+      REA_ASR_BACKEND=faster-whisper rea asr PROJECT_OR_MEDIA -o OUT
 
     Native film tools
       rea demo [Bloodshot film options]

@@ -6,7 +6,8 @@ priv const TEST_SET_HELP:str="""
 
     eval reads existing takes. benchmark rebuilds and verifies each source in isolation.
     Paths in the labels are relative to the manifest. New outputs contain metrics only.
-    YAML, Unicode speech scoring and local transcription use the optional Studio tools.
+    Blood scores Unicode text locally. For --asr install weights with rea setup-speech.
+    YAML labels require rea setup-tools. JSON labels work in the base install.
 """
 
 priv struct GradeArgs {

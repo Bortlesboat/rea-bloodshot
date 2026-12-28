@@ -13,13 +13,40 @@ native=(
 )
 diff -u <(printf '%s\n' "${native[@]}" | sort) \
     <(awk -F'`' '/^\| `/{print $2}' docs/coverage.md | sort)
+unset REA_ASR_BACKEND
 ./rea --help >/dev/null
 for verb in "${native[@]}" track bind section reframe stitch cues report index frame render verify \
     timeline audit lettering provenance benchmark study diagnose;do
     page="$(target/rea "$verb" --help)"
+    test "$(./rea help "$verb")" = "$page" || { echo "Different help for $verb" >&2;exit 1; }
     grep -Fq "rea $verb " <<<"$page" || { printf '%s\n' "$page" >&2;exit 1; }
 done
 test "$(./rea help review)" = "$(./rea review --help)"
 test "$(./rea help asr)" = "$(./rea asr -h)"
 if ./rea help no-such-command 2>/dev/null;then exit 1;fi
-echo 'PASS  31 documented command names, native and Studio help, unknown command rejection'
+grep -q 'rea setup-speech' <(./rea help benchmark)
+# The presence of optional Python tools cannot select a different recognizer.
+scratch="$(mktemp -d "$root/target/dispatch.XXXXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+printf '%s\n' '#!/bin/sh' 'echo "optional adapter invoked" >&2' 'exit 47' >"$scratch/uv"
+chmod u+x "$scratch/uv"
+(
+    cd "$scratch"
+    export PATH="$scratch:$PATH"
+    mkdir base.en local-weights
+    for route in native named directory explicit;do
+        status=0
+        case "$route" in
+            native) "$root/rea" asr missing --threads 0 -o no 2>err || status=$? ;;
+            named) "$root/rea" asr missing --model tiny.en --threads 0 -o no 2>err || status=$? ;;
+            directory) "$root/rea" asr missing --model local-weights -o no 2>err || status=$? ;;
+            explicit) REA_ASR_BACKEND=faster-whisper "$root/rea" asr missing -o no 2>err || status=$? ;;
+        esac
+        case "$route" in
+            native|named) test "$status" = 2 && grep -q 'rea asr PROJECT' err || { cat err >&2; exit 1; } ;;
+            *) test "$status" = 47 && grep -q 'optional adapter invoked' err || { cat err >&2; exit 1; } ;;
+        esac
+        test ! -e no
+    done
+)
+echo 'PASS  31 documented command names, native help, speech selection and unknown command rejection'

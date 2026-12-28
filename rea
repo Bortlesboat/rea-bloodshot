@@ -49,21 +49,19 @@ if [[ $# == 2 && "$1" == help ]]; then
     set -- "$2" --help
 fi
 # Keep the picture, decisions and revision checks in one executable.
-# Native speech is preferred once installed. Legacy model directories
-# and explicit faster-whisper selection retain their existing adapter.
+# Installing an optional validator must never change speech recognition.
+# Use the older adapter only for an explicit selection or model directory.
 case "${1:-}" in
     asr)
         backend="${REA_ASR_BACKEND:-auto}"
         case "$backend" in
             auto)
-                model=base.en
-                for ((i=2; i<=$#; ++i)); do
+                model=
+                for ((i=3; i<=$#; ++i)); do
                     if [[ ${!i} == --model && $i -lt $# ]]; then j=$((i+1)); model="${!j}"; fi
+                    if [[ ${!i} == --model=* ]]; then model="${!i}"; model="${model#--model=}"; fi
                 done
-                if [[ ${2:-} == --help || ${2:-} == -h || $model == *.bin ]] ||
-                   [[ ! -d "$model" && ( -x "$root/target/speech/whisper-cli-1.9.6" || ! -x "$root/target/studio/bin/python" ) ]]; then
-                    exec "$root/target/rea" "$@"
-                fi ;;
+                if [[ -z "$model" || ! -d "$model" ]]; then exec "$root/target/rea" "$@"; fi ;;
             native) exec "$root/target/rea" "$@" ;;
             faster-whisper) ;;
             *) echo 'rea: choose REA_ASR_BACKEND=auto, native or faster-whisper' >&2;exit 2 ;;

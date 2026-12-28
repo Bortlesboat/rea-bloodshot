@@ -12,6 +12,9 @@ priv const ASR_HELP:str="""
     Word times are estimates. Onsets without durations are marked. Speaker
     groups describe acoustic similarity only. --align never prompts the
     recognizer with the answer or changes the original script.
+    To attach words to a review, transcribe its take with sound included.
+    The optional faster-whisper adapter uses REA_ASR_BACKEND=faster-whisper
+    or a model directory. Installing setup-tools alone keeps the native default.
     """
 
 priv struct AsrOptions {
