@@ -248,8 +248,7 @@ pub fn render(job: Render) -> Option<Verdict>
     if job.still.is_none() {
         let check_native=job.stop.is_none() && job.mode is .Exact && b.native.is_some()
         let format=if check_native {clock.format.clone()} else {""}
-        let (output_clock,record)=all {probe(ready)?,decoded_hashes(ready,format)?}
-        let (actual,planes)=move record
+        let (output_clock,actual,planes)=checked_decode(ready,format)?
         // The reference verdict describes intentional differences. Check
         // the edited pixels independently before publishing the file.
         if (job.patch.is_some() || job.stop.is_some()) && proof != actual.hashes {

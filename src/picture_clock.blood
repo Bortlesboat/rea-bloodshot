@@ -56,38 +56,76 @@ priv fn import_clock(src:str) -> (Clock,bool) needs {std.sys.Process} fails {blo
     (probe(src)?,false)
 }
 
-priv fn clock_confirmed(c:Clock,raw:str) -> bool {
-    let tb=false
-    let i=0u64
-    let tail=0i64
+priv fn clock_confirmed(c:Clock,raw:str,dual:bool) -> bool {
+    if c.pts.is_empty() {return false}
+    let streams=if dual {2u64} else {1u64}
+    let tb=[false,false]
+    let seen=[0u64,0u64]
+    let tail=[0i64,0i64]
     for line in raw.lines() {
-        if line.starts_with("#tb 0:") {
-            if tb || line[6..].trim()!="${c.num}/${c.den}" {return false}
-            tb=true
+        if line.starts_with("#tb ") {
+            let stream=if line.starts_with("#tb 0:") {0u64}
+                else if line.starts_with("#tb 1:") {1u64} else {return false}
+            if stream>=streams || tb[stream] || line[6..].trim()!="${c.num}/${c.den}" {return false}
+            tb[stream]=true
         }
         if line.is_empty() || line.starts_with("#") {continue}
-        if !tb || i>=c.pts.len() {return false}
         let fields=line.split(",")
-        if fields.len()!=6 || fields[0].trim()!="0" {return false}
+        if fields.len()!=6 {return false}
+        let stream=match fields[0].trim() {"0"=>0u64,"1"=>1u64,_=>return false}
+        let i=seen[stream]
+        if stream>=streams || !tb[stream] || i>=c.pts.len() {return false}
         let t=std.num.parse_i64(fields[2].trim()) ?? -1
         if t<0 || t!=c.pts[i] {return false}
-        if i+1==c.pts.len() {tail=std.num.parse_i64(fields[3].trim()) ?? 0}
-        i+=1
+        if i+1==c.pts.len() {tail[stream]=std.num.parse_i64(fields[3].trim()) ?? 0}
+        seen[stream]+=1
     }
-    tb && i>0 && i==c.pts.len() && tail>0 && tail==c.duration-c.pts[i-1]
+    for k in 0..streams {
+        if seen[k]!=c.pts.len() || tail[k]<=0 || tail[k]!=c.duration-c.pts[c.pts.len()-1] {return false}
+    }
+    true
 }
 
-priv fn read_timed(src:str,c:Clock) -> (Fingerprints,bool) needs {std.sys.Process} fails {bloodshot.Error} {
-    let out=tool("ffmpeg",hash_options(src,"","-",true),536870912)?
+priv fn read_timed(src:str,c:Clock,fmt:str) -> (Fingerprints,Vec<str>,bool)
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    let out=tool("ffmpeg",hash_options(src,fmt,"-",true),536870912)?
     let raw=std.text.from_utf8(out) catch {e=>fail bloodshot.err(.Verify,"invalid frame hash output")}
-    let (printed,_)=framehash_table(raw,"")?
-    (move printed,clock_confirmed(c,raw))
+    let (printed,planes)=framehash_table(raw,fmt)?
+    let valid=printed.width==c.width && printed.height==c.height && clock_confirmed(c,raw,!fmt.is_empty())
+    (move printed,move planes,valid)
 }
 
 priv fn confirm_input(src:str,c:Clock,confirm:bool) -> (Fingerprints,bool) needs {std.sys.Process} fails {bloodshot.Error} {
     if !confirm {return (fingerprints(src)?,true)}
-    if (try read_timed(src,c)) is .Ok(result) {return move result}
+    if (try read_timed(src,c,"")) is .Ok(result) {
+        let (frames,_,confirmed)=move result
+        return (move frames,confirmed)
+    }
     (fingerprints(src)?,false)
+}
+
+// A regular decode is the clock witness for both sets of hashes. When
+// time evidence is missing or inconsistent, get the entire presentation
+// table from the frame decoder and compute the hashes without time flags.
+priv fn readback(src:str,move index:(Clock,bool),fmt:str)
+    -> (Clock,Fingerprints,Vec<str>) needs {std.tasks.Tasks,std.sys.Process} fails {bloodshot.Error} {
+    let (c,proposed)=move index
+    if !proposed {
+        let (display,native)=decoded_hashes(src,fmt)?
+        return (move c,move display,move native)
+    }
+    if (try read_timed(src,c,fmt)) is .Ok(record) {
+        let (display,native,confirmed)=move record
+        if confirmed {return (move c,move display,move native)}
+    }
+    let (actual,hashes)=all {probe(src)?,decoded_hashes(src,fmt)?}
+    let (display,native)=move hashes
+    (move actual,move display,move native)
+}
+
+priv fn checked_decode(src:str,fmt:str) -> (Clock,Fingerprints,Vec<str>)
+    needs {std.tasks.Tasks,std.sys.Process} fails {bloodshot.Error} {
+    readback(src,import_clock(src)?,fmt)?
 }
 
 test "a B-frame packet order alone cannot establish a presentation clock" {
@@ -97,12 +135,19 @@ test "a B-frame packet order alone cannot establish a presentation clock" {
     let .Some(c)=packet_proposal(move list) else {assert false;return}
     assert c.variable && c.pts[1]==42 && c.duration==142
     let evidence="#tb 0: 1/1000\n0,0,0,42,1,b\n0,42,42,58,1,c\n0,100,100,42,1,d\n"
-    assert clock_confirmed(c,evidence)
-    assert !clock_confirmed(c,evidence.replace("1/1000","1/900"))
-    assert !clock_confirmed(c,evidence.replace("42,42","42,41"))
-    assert !clock_confirmed(c,evidence.replace("42,1,d","41,1,d"))
-    assert !clock_confirmed(c,evidence.replace("0,42,42,58,1,c\n",""))
-    assert !clock_confirmed(c,"${evidence}0,142,142,42,1,e\n")
+    assert clock_confirmed(c,evidence,false)
+    let both="${evidence}#tb 1: 1/1000\n1,0,0,42,1,b\n1,42,42,58,1,c\n1,100,100,42,1,d\n"
+    assert clock_confirmed(c,both,true)
+    assert !clock_confirmed(c,both,false)
+    assert !clock_confirmed(c,evidence,true)
+    assert !clock_confirmed(c,both.replace("#tb 1: 1/1000","#tb 1: 1/500"),true)
+    assert !clock_confirmed(c,both.replace("1,42,42","1,42,41"),true)
+    assert !clock_confirmed(c,both.replace("1,100,100,42","1,100,100,43"),true)
+    assert !clock_confirmed(c,evidence.replace("1/1000","1/900"),false)
+    assert !clock_confirmed(c,evidence.replace("42,42","42,41"),false)
+    assert !clock_confirmed(c,evidence.replace("42,1,d","41,1,d"),false)
+    assert !clock_confirmed(c,evidence.replace("0,42,42,58,1,c\n",""),false)
+    assert !clock_confirmed(c,"${evidence}0,142,142,42,1,e\n",false)
     for bad in [raw.replace("K__","KD_"),raw.replace("___","C__"),raw.replace("100,","42,")] {
         assert packet_proposal(std.json.decode<PacketList>(bad)?).is_none()
     }

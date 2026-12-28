@@ -215,8 +215,7 @@ priv fn stitch_spec(dir:str,p:Project,b:Breakdown,plan:Assembly,out:str,options:
     let sound=b.audio_included && !silent
     let ready=if sound {mux(dir,image,tmp,take_sound(dir,b)?,c.den)?} else {image}
     let format=if !edited && b.native.is_some() {c.format.clone()} else {""}
-    let (output,record)=all {probe(ready)?,decoded_hashes(ready,format)?}
-    let (decoded,planes)=move record
+    let (output,decoded,planes)=checked_decode(ready,format)?
     insist(compare(c,proof,output,decoded)?)?
     let report=compare(c,reference(b),output,decoded)?
     if !edited && b.native is .Some(t) {native_verdict(mut report,c,t.hashes,planes,output)?}

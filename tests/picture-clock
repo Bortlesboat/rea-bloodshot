@@ -56,4 +56,26 @@ for src in film.mp4 step.mkv;do
         jq -e '.frames==24' out >/dev/null
     done
 done
-echo 'PASS  independent presentation clock, B frames, VFR, missing and extra packets, wrong ticks and discard flags'
+# Test the second independent output as well as the display stream. The
+# ordinary path must use the decoded hashes to check the packet clock.
+for src in film.mp4 step.mkv;do
+    for kind in clean tick lost extra broken skip;do
+        : >"$CALL_LOG"
+        INJECT="$kind" "$rea" verify "$src" "$src" --native >verdict
+        jq -e '.exact and .matched_native_frames==24 and .matched_frames==24' verdict >/dev/null
+        test "$(grep -cx packet "$CALL_LOG")" = 2
+        if [[ $kind == clean ]];then
+            if grep -qx decoded "$CALL_LOG";then echo "skipped direct check on $src" >&2;exit 1;fi
+        else
+            test "$(grep -cx decoded "$CALL_LOG")" = 2
+        fi
+    done
+done
+ffmpeg -nostdin -v error -n -xerror -filter_threads 1 -i step.mkv -vf 'setpts=N/(24*TB)' \
+    -fps_mode passthrough -threads 1 -pix_fmt bgr0 -c:v ffv1 even.mkv
+status=0
+INJECT=clean "$rea" verify step.mkv even.mkv --native >different || status=$?
+test "$status" = 1
+jq -e '(.exact|not) and .matched_frames==24 and .matched_native_frames==24 and
+    .timing_errors>0' different >/dev/null
+echo 'PASS  independent presentation clock on both planes, B frames, VFR, missing and extra packets, wrong ticks and discard flags'

@@ -178,7 +178,7 @@ pub fn verify_files(source: str, candidate: str, native: Option<bool>) -> Verdic
     if is_project && editor_folder(source) {
         if native ?? false { fail bloodshot.err(.Verify,"a native editor timeline has display evidence only") }
         let (c,record,_,_) = editor_reference(source)?
-        let (clock,images)=all {probe(path)?,fingerprints(path)?}
+        let (clock,images,_)=checked_decode(path,"")?
         return compare(c,record,clock,images)?
     }
     if is_project {
@@ -188,18 +188,32 @@ pub fn verify_files(source: str, candidate: str, native: Option<bool>) -> Verdic
         let check=native ?? b.native.is_some()
         if check && b.native.is_none() {fail bloodshot.err(.Verify,"project lacks native evidence")}
         let fmt=if check {p.clock.format.clone()} else {""}
-        let (clock,record)=all {probe(path)?,decoded_hashes(path,fmt)?}
-        let (images,planes)=move record
+        let (clock,images,planes)=checked_decode(path,fmt)?
         let v = compare(p.clock, reference(b), clock, images)?
         if check && b.native is .Some(t) {native_verdict(mut v,p.clock,t.hashes,planes,clock)?}
         v
     } else {
         let original = local_file(source)?
-        let (c,clock)=all {probe(original)?,probe(path)?}
-        let (check,fmt)=native_request(c,clock,native)
-        let (a,b)=all {decoded_hashes(original,fmt)?,decoded_hashes(path,fmt)?}
-        let (ref,source_planes)=move a
-        let (images,planes)=move b
+        let (left,right)=all {import_clock(original)?,import_clock(path)?}
+        let (input,try_input)=move left
+        let (output,try_output)=move right
+        let (_,fmt)=native_request(input,output,native)
+        let (a,b)=all {
+            readback(original,(input.clone(),try_input),fmt)?,
+            readback(path,(output.clone(),try_output),fmt)?
+        }
+        let (c,ref,source_planes)=move a
+        let (clock,images,planes)=move b
+        let (check,actual)=native_request(c,clock,native)
+        if fmt!=actual {
+            // The decoded stream metadata changed which planes to compare.
+            let (source_data,output_data)=all {decoded_hashes(original,actual)?,decoded_hashes(path,actual)?}
+            let (fresh_ref,raw)=move source_data
+            let (fresh_images,out)=move output_data
+            let result=compare(c,fresh_ref,clock,fresh_images)?
+            if check {native_verdict(mut result,c,raw,out,clock)?}
+            return result
+        }
         let v = compare(c,ref,clock,images)?
         if check {native_verdict(mut v,c,source_planes,planes,clock)?}
         v
