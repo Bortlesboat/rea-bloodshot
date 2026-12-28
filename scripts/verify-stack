@@ -6,8 +6,8 @@ root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
 . "$root/scripts/environment"
 if [[ "$(uname -sm)" == 'Linux x86_64' ]]; then
     sha256sum -c --strict --quiet - <<EOF
-1b4f8035447afe307ce1c48239579948ddab8b0014e09f44661e7eafd63192de  $BLOOD_BIN
-5e55cc267da52fbc17e7158882d713a93feb3ca865fb4b65ffd3a9dddb9ae86a  $BLOOD_STD_STORE/sysroot.k2
+f6f1c44da629d35f7fc79dfb3fe16bbc4ed8aaeaba0877659229b579e2413f40  $BLOOD_BIN
+20cb6ff2bc0701e208424acc598615955917a9f5d0e2bec102db88945e90a587  $BLOOD_STD_STORE/sysroot.k2
 94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654  $baku_host/compiler/blood
 a03bbe161e9e86bcfdc99735ba41288688cd59157e6ce8d5674aa0b778cb42c4  $baku_host/compiler/std-store/sysroot.k2
 EOF

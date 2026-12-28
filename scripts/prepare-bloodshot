@@ -11,7 +11,7 @@ if [[ ! -x "$BLOOD_BIN" ]]; then
     [[ "$(uname -sm)" == 'Linux x86_64' ]] || { echo "Provide the Blood $version compiler and standard store on this platform." >&2; exit 1; }
     filename="blood-$version-linux-x86_64.tar.gz"
     curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$filename" -o "$tmp/$filename"
-    echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  $tmp/$filename" | sha256sum --check --strict
+    echo "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  $tmp/$filename" | sha256sum --check --strict
     mkdir "$tmp/bin"
     tar -xzf "$tmp/$filename" -C "$tmp/bin"
     test -f "$tmp/bin/std-store/sysroot.k2"
