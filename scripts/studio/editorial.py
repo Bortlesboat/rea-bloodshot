@@ -7,7 +7,6 @@ import tempfile
 from pathlib import Path
 
 from common import (
-    ROOT,
     TOOLS,
     Take,
     arguments,
@@ -16,38 +15,17 @@ from common import (
     inside,
     integer,
     load,
-    local,
     native,
     run,
     save,
-    sha,
-    single,
 )
 from performance import extract
 from sound import tokens, validate_speech
 
-TEXT = (
-    "label",
-    "role",
-    "action",
-    "spoken",
-    "pose",
-    "gaze",
-    "contact",
-    "occlusion",
-    "camera",
-    "transition",
-    "medium",
-    "origin",
-    "alternative",
-    "reason",
-    "note",
-)
-
 
 def configure(p, cmd):
     arguments(p, review=True, output=cmd != "videomd")
-    if cmd in ("review", "apply-review", "correct", "moments", "pdf"):
+    if cmd in ("review", "apply-review", "correct", "moments"):
         p.add_argument("--speech", type=Path, help="source-bound speech.json from rea asr PROJECT")
     if cmd == "videomd":
         p.add_argument("-o", "--output", type=Path)
@@ -63,12 +41,6 @@ def configure(p, cmd):
         p.add_argument("--workspace", type=Path)
         p.add_argument("--title")
         p.add_argument("--reader", choices=("text", "pictures", "video"))
-    if cmd == "pdf":
-        p.add_argument("--title", default="Shot review", help="short title for the printed book")
-        p.add_argument("--font", type=Path, help="optional local fallback font for additional scripts")
-        p.add_argument(
-            "--dpi", type=int, default=192, help="maximum embedded picture resolution, 72 to 600 dpi"
-        )
     if cmd == "moments":
         p.add_argument("--pictures", action="store_true")
 
@@ -329,210 +301,13 @@ def moments(take, args):
     return {"events": sum(len(s["events"]) for s in rows), "frames": len(pictures) if args.pictures else 0}
 
 
-def print_book(take, args, prepared=None):
-    from fpdf import FPDF
-
-    fonts = ROOT / "target/native/host/usr/share/fonts/truetype/noto"
-    check(fonts.is_dir(), "Install the pinned native fonts with ./rea setup")
-    title = " ".join(safe_text(args.title, 180).split())
-    navy = (21, 33, 57)
-    muted = (74, 95, 120)
-    blue = (24, 81, 193)
-    peach = (161, 64, 16)
-    light = (229, 236, 248)
-
-    class Book(FPDF):
-        def at(self, x, y, w, h, value, size=9, bold=False, color=navy, align="L"):
-            self.set_xy(x, y)
-            self.set_text_color(*color)
-            style = "B" if bold else ""
-            self.set_font("Noto", style, size)
-            if self.get_string_width(value) > w - 1:
-                self.set_font("Noto", style, max(6, size * (w - 1) / self.get_string_width(value)))
-                while value and self.get_string_width(value) > w - 1:
-                    value = value[:-2] + "…"
-            self.cell(w, h, value, align=align)
-
-        def header(self):
-            self.set_fill_color(*blue)
-            self.rect(15, 11, 3, 4, "F")
-            self.at(20, 9.9, 48, 6, "REA  /  BLOODSHOT", 9, True, blue)
-            self.at(68, 9.9, 76, 6, title, 9, True, navy, "C")
-            self.at(144, 9.9, 51, 6, f"SHOT   {self.shot:02}   /   {len(take.shots):02}", 9, True, blue, "R")
-            self.set_draw_color(*light)
-            self.set_line_width(0.35)
-            self.line(15, 19, 195, 19)
-            self.set_xy(15, 22)
-
-        def footer(self):
-            self.set_draw_color(*light)
-            self.line(15, 279, 195, 279)
-            self.at(15, 281, 68, 6, f"Source   {take.ids['source_sha256'][:12]}", 8, True, muted)
-            self.at(
-                83,
-                281,
-                88,
-                6,
-                "Frame numbers start at zero. Times use the source clock.",
-                8,
-                False,
-                muted,
-                "C",
-            )
-            self.at(171, 281, 24, 6, f"{self.page_no():02}", 9, True, blue, "R")
-
-    pdf = Book()
-    pdf.c_margin = 0
-    pdf.set_margins(15, 22, 15)
-    pdf.set_auto_page_break(True, 22)
-    pdf.oversized_images = "DOWNSCALE"
-    pdf.oversized_images_ratio = integer(args.dpi, 72, 600, "review resolution") / 72
-    pdf.set_title(title)
-    pdf.set_creator("Rea Bloodshot")
-    for name, style in (("Regular", ""), ("Bold", "B")):
-        pdf.add_font("Noto", style, str(fonts / f"NotoSans-{name}.ttf"))
+def print_book(take, args):
+    flags = ["--title", args.title, "--dpi", str(args.dpi)]
     if args.font:
-        pdf.add_font("Fallback", "", str(local(args.font)))
-        pdf.set_fallback_fonts(["Fallback"], exact_match=False)
-    speech = speech_for(take, args.speech)
-
-    def paragraph(value, face=9.5, color=navy, weight="", height=4.9):
-        pdf.set_text_color(*color)
-        pdf.set_font("Noto", weight, face)
-        pdf.set_x(15)
-        pdf.multi_cell(180, height, " ".join(str(value).split()), new_x="LMARGIN", new_y="NEXT")
-
-    def evidence(event):
-        kind = event["kind"]
-        detail = event.get("text") or event.get("action")
-        if kind == "visual change":
-            return "Picture", "Largest measured change inside the shot", muted
-        if kind == "sound attack":
-            return "Audio", "Level rose sharply", muted
-        if kind in {"hold", "speech gap"}:
-            return kind.capitalize(), f"{event['duration_ns'] / 1e9:.3f} s", muted
-        if kind == "caption":
-            return "Caption", detail + ("   ·   continues" if event["continues"] else ""), navy
-        if kind == "speech estimate":
-            if event.get("anchors"):
-                detail += "   ·   Onset only for " + " / ".join(
-                    w["text"] for w in event["words"] if w["anchor_only"]
-                )
-            if event.get("check_script"):
-                detail += "   ·   " + event["script_note"]
-            return (
-                "ASR estimate",
-                detail,
-                peach if event.get("anchors") or event.get("check_script") else muted,
-            )
-        if kind == "unaligned segment":
-            return "Untimed words", detail, peach
-        if kind == "reviewed":
-            return "Review", detail, blue
-
-    def table_header():
-        y = pdf.get_y() + 2
-        pdf.set_fill_color(*navy)
-        pdf.rect(15, y, 180, 7, "F")
-        for x, w, label in [
-            (18, 20, "TIME"),
-            (39, 17, "FRAME"),
-            (58, 27, "SOURCE"),
-            (87, 105, "OBSERVATION"),
-        ]:
-            pdf.at(x, y, w, 7, label, 7.5, True, (255, 255, 255))
-        pdf.set_xy(15, y + 8)
-
-    def table(events):
-        items = [(event, desc) for event in events if (desc := evidence(event))]
-        if not items:
-            return
-        if pdf.will_page_break(16):
-            pdf.add_page()
-        table_header()
-        for event, (name, body, color) in items:
-            if pdf.will_page_break(5.4):
-                pdf.add_page()
-                table_header()
-            y = pdf.get_y()
-            pdf.at(18, y, 20, 4.65, f"{event['time_ns'] / 1e9:.3f} s", 8.2, False, muted)
-            pdf.at(39, y, 17, 4.65, f"F{event['frame']}", 8.2, True, navy)
-            pdf.at(58, y, 27, 4.65, name, 8.2, True, color)
-            pdf.set_text_color(*color)
-            pdf.set_font("Noto", "", 8.5)
-            pdf.set_xy(87, y)
-            pdf.multi_cell(106, 4.65, " ".join(body.split()), new_x="LMARGIN", new_y="NEXT")
-            pdf.set_y(pdf.get_y() + 0.55)
-
-    with single(args.output) as destination, tempfile.TemporaryDirectory() as tmp:
-        book = prepared or Path(tmp)
-        if not prepared:
-            write_index(take, book)
-        for i, row in enumerate(tasks(take, speech), 1):
-            pdf.shot = i
-            pdf.add_page()
-            decision = row["decisions"]
-            label = decision.get("label") or row["role_hint"].capitalize()
-            role = decision.get("role") or "Suggested role · " + row["role_hint"]
-            pdf.at(15, 21.5, 125, 10, " ".join(label.split()), 19, True)
-            pdf.at(141, 22, 54, 9, role.upper(), 9, True, blue, "R")
-            frames = row["end"] - row["start"]
-            span = (row["end_ns"] - row["start_ns"]) / 1e9
-            pdf.at(
-                15,
-                32,
-                121,
-                5,
-                f"{row['start_ns'] / 1e9:.3f} – {row['end_ns'] / 1e9:.3f} s     /     {span:.3f} s     /     {frames} frames",
-                9,
-                True,
-                muted,
-            )
-            pdf.at(136, 32, 59, 5, f"{take.w} × {take.h}   ·   {row['id']}", 9, True, muted, "R")
-            y = 41
-            h = min(87, max(34, 57 * take.h / take.w))
-            for j, (name, frame) in enumerate(
-                zip(("first", "key", "last"), (row["start"], row["key"], row["end"] - 1))
-            ):
-                x = 15 + j * 61.5
-                pdf.set_fill_color(242, 246, 252)
-                pdf.rect(x, y, 57, h, "F")
-                pdf.image(str(book / f"frames/{i}-{name}.png"), x, y, w=57, h=h, keep_aspect_ratio=True)
-                pdf.at(
-                    x,
-                    y + h,
-                    57,
-                    8.5,
-                    f"{name.upper()}   /   F{frame}",
-                    8,
-                    True,
-                    blue if j == 1 else muted,
-                    "C",
-                )
-            pdf.set_xy(15, y + h + 11)
-            paragraph(decision.get("action") or row["evidence"], 10.5, navy, "B", 5.4)
-            for field in TEXT:
-                if field in ("role", "action", "label", "origin", "reason"):
-                    continue
-                if decision.get(field):
-                    paragraph(f"{field.title()}   /   {decision[field]}", 9.4, muted)
-            if decision.get("origin"):
-                paragraph(
-                    f"Origin   /   {decision['origin']}   ·   {decision.get('certainty', 'unknown')}", 9, blue
-                )
-            if decision.get("reason") and not decision.get("origin"):
-                paragraph(decision["reason"], 9, muted)
-            pdf.set_y(pdf.get_y() + 2)
-            paragraph(
-                f"Rebuild   /   {decision.get('route', row['route'])}    ·    {row['base_exact']} of {frames} exact before recovery    ·    {100 * row['changed_fraction']:.2f}% need correction",
-                8.7,
-                muted,
-                "B",
-            )
-            paragraph(row["motion"], 8.7, muted)
-            table(row["events"])
-        pdf.output(str(destination))
-    return {"pages": pdf.page_no(), "sha256": sha(args.output)}
+        flags.extend(["--font", args.font])
+    if args.speech:
+        flags.extend(["--speech", args.speech])
+    return native("pdf", take.root, *take.review_flags, *flags, "-o", args.output)
 
 
 def execute(command, args):
@@ -540,8 +315,6 @@ def execute(command, args):
         check(args.check and not args.reviewed, "Choose --check or regenerate with -o DIRECTORY")
         return check_book(args.take)
     take = Take(args.take, getattr(args, "reviewed", None))
-    if command == "pdf":
-        return print_book(take, args)
     if command == "moments":
         return moments(take, args)
     with directory(args.output) as out:

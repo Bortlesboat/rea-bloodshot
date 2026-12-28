@@ -19,7 +19,6 @@ MODULES = {
         "apply-review",
         "correct",
         "moments",
-        "pdf",
         "videomd",
     ],
     "sound": ["asr"],

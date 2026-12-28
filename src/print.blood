@@ -1,0 +1,143 @@
+namespace rea
+
+// Dialogue is an optional annotation. Keep the provenance checks of the
+// speech reader, and add just its estimates and gaps to our native events.
+@derive(std.Json)
+priv struct SpokenMark {text:str,anchor_only:bool=false}
+@derive(std.Json)
+priv struct SoundEvent {
+    kind:str
+    frame:u64
+    time_ns:u64
+    duration_ns:Option<u64>=.None
+    text:Option<str>=.None
+    script_note:str=""
+    words:Vec<SpokenMark>=[]
+}
+@derive(std.Json)
+priv struct SpokenRow {id:str,events:Vec<SoundEvent>}
+@derive(std.Json)
+priv struct SpokenBook {version:u64,source_sha256:str,clock_sha256:str,shots:Vec<SpokenRow>}
+
+priv fn print_speech(root:str,out:str,o:BookArgs,b:Breakdown) -> Vec<SpokenRow>
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    if o.speech.is_empty() {return []}
+    let args:Vec<str>=["moments",root.clone(),"--speech",o.speech.clone(),"-o","$out/speech"]
+    if !o.reviewed.is_empty() {args.push("--reviewed");args.push(o.reviewed.clone())}
+    let _=tool(local_file("${install_root()?}/rea")?,move args,1048576)?
+    let data=batch_json<SpokenBook>("$out/speech/moments.json")?
+    batch_identity(b,data.version,data.source_sha256,data.clock_sha256)?
+    if data.shots.len()!=b.shots.len() {fail usage("different speech shot count")}
+    move data.shots
+}
+
+priv fn add_spoken(mut events:Vec<Moment>,shot:Beat,row:SpokenRow) fails {bloodshot.Error} {
+    if shot.id!=row.id {fail usage("different speech shot order")}
+    for e in row.events {
+        if e.kind!="speech estimate" && e.kind!="speech gap" && e.kind!="unaligned segment" {continue}
+        if e.frame<shot.start || e.frame>=shot.end || e.time_ns<shot.start_ns || e.time_ns>=shot.end_ns {
+            fail usage("speech outside printed shot")
+        }
+        let words=e.text.clone() ?? ""
+        let kind=e.kind.clone()
+        for w in e.words {
+            if w.anchor_only {words.push("    ·   Onset only for ${w.text}");kind="check speech"}
+        }
+        if !e.script_note.is_empty() {words.push("    ·   ${e.script_note}");kind="check speech"}
+        events.push(Moment {kind:move kind,frame:e.frame,time_ns:e.time_ns,duration_ns:e.duration_ns,text:.Some(move words)})
+    }
+    events.sort_by_key() {e=>e.time_ns}
+}
+
+priv fn print_shot(mut p:PrintPage,s:Beat,b:Shot,key:u64,dir:str,dpi:u64,row:Map<str,std.json.Value>,events:Vec<Moment>,
+    width:u64,height:u64) needs {Paper} fails {bloodshot.Error} {
+    let c=p.c
+    let fallback=if b.label.is_empty() {s.role_hint.clone()} else {b.label.clone()}
+    let label=string_field(row,"label") ?? fallback
+    let role=string_field(row,"role") ?? "Suggested role   /   ${s.role_hint}"
+    print_heading(mut p,label)?
+    let range="${stamp(s.start_ns)}    –    ${stamp(s.end_ns)}     ·     ${s.end-s.start} frames"
+    line_at(c,range,43.0,p.top,213.0,PrintType {size:9.1,bold:true,rgb:PAGE_BLUE})?
+    line_at(c,role,260.0,p.top,292.0,PrintType {size:9.1,align:2,rgb:PAGE_MUTED})?
+    p.top+=24.0
+    // Only tighten the spacing on busy shots. Keep the type size and
+    // leave room under portrait frames for speech, holds and cues.
+    let rows=events.len()-3
+    p.dense=rows>10
+    let cap=if rows>14 {194.0} else if rows>12 {218.0} else {244.0}
+    let height_pt=std.f64.clamp(163.0*height.to_f64()/width.to_f64(),72.0,cap)
+    let frames=[s.start,key,s.end-1]
+    for j in 0..3 {
+        let x=43.0+j.to_f64()*173.0
+        let filename=["first","key","last"][j]
+        let heading=["FIRST","KEY","LAST"][j]
+        let color=if j==1 {PAGE_BLUE} else {PAGE_MUTED}
+        panel(c,x,p.top,163.0,height_pt,0xf1f5fa)
+        still_on_page(c,"$dir/frames/${p.shot}-$filename.png",x,p.top,163.0,height_pt,dpi)?
+        line_at(c,"$heading    /    F${frames[j]}",x,p.top+height_pt+5.0,163.0,
+            PrintType {align:1,size:8.3,bold:true,rgb:color})?
+    }
+    p.top+=height_pt+27.0
+    let narrative=string_field(row,"action") ?? b.evidence.clone()
+    paragraph(mut p,narrative,PrintType {size:10.9,bold:true,wrap:true})?
+    for pair in ["spoken Speech","pose Pose","gaze Gaze","contact Contact","occlusion Occlusion",
+        "camera Camera","transition Transition","medium Medium","origin Origin","certainty Certainty",
+        "alternative Alternative","reason Reason","note Note"] {
+        let item=pair.split(" ")
+        if string_field(row,item[0]) is .Some(detail) && !detail.is_empty() {
+            paragraph(mut p,"${item[1]}    /    $detail",PrintType {size:9.2,rgb:PAGE_MUTED,wrap:true})?
+        }
+    }
+    p.top+=4.0
+    let route=string_field(row,"route") ?? s.route.clone()
+    let match_text="${s.base_exact} of ${s.end-s.start} exact before recovery    ·    ${plan_percent(s.changed_fraction)} of pixels corrected"
+    paragraph(mut p,"Rebuild    /    $route    ·    $match_text",PrintType {size:8.7,rgb:PAGE_BLUE,bold:true,wrap:true})?
+    paragraph(mut p,b.motion,PrintType {size:8.7,rgb:PAGE_MUTED,wrap:true})?
+    p.top+=6.0
+    for mark in events {print_evidence(mut p,mark)?}
+}
+
+priv fn print_pages(book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs,root:str,file:str,speech:Vec<SpokenRow>)
+    -> u64 needs {Paper} fails {bloodshot.Error} {
+    let pdf=provide {std.mem.Arena} {Paper.new_pdf(label_z(file)?,595.0,842.0)}
+    defer Paper.destroy(pdf)
+    if Paper.status(pdf)!=0 {fail usage("cannot open vector output")}
+    provide {std.mem.Arena} {
+        Paper.metadata(pdf,0,label_z(o.title)?)
+        Paper.metadata(pdf,4,label_z("Rea for Bloodshot")?)
+        // Otherwise Cairo stamps the wall clock into identical editions.
+        Paper.metadata(pdf,5,std.ffi.cstr_static(""))
+    }
+    let pen=Paper.pen(pdf)
+    defer Paper.release(pen)
+    let page=PrintPage {surface:pdf,c:pen,title:o.title.clone(),source:book.source_sha256[0..12].clone(),shots:book.shots.len()}
+    for j in 0..book.shots.len() {
+        let shot=book.shots[j]
+        let row=r.ledger.decisions.get(shot.id) ?? Map.new()
+        let key=chosen_key(row,shot)?
+        let events=shot_events(c,b,shot,row)?
+        if !speech.is_empty() {add_spoken(mut events,shot,speech[j])?}
+        page.shot=j+1
+        print_shot(mut page,shot,b.shots[j],key,root,o.dpi,row,events,book.width,book.height)?
+    }
+    Paper.page(pen)
+    Paper.finish(pdf)
+    if Paper.error(pen)!=0 || Paper.status(pdf)!=0 {fail usage("could not save printed pages")}
+    page.number
+}
+
+priv fn print_book(root:str,book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,Paper,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    fails {bloodshot.Error} {
+    let tmp=scratch(output_parent(o.out)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    print_fonts(o.font)?
+    let speech=print_speech(root,tmp,o,b)?
+    let images="$tmp/study"
+    export_index(root,images,book,b,r)?
+    let file="$tmp/print.pdf"
+    let pages=print_pages(book,b,c,r,o,images,file,speech)?
+    let sha256=file_digest(file)?
+    publish(file,o.out)?
+    bloodshot.measure_stdout("{\"pages\":$pages,\"sha256\":\"$sha256\"}\n")?
+}

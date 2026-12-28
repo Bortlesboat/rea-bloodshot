@@ -199,9 +199,7 @@ def prepare(take, out, args):
         take, SimpleNamespace(speech=args.speech, output=out / "story", pictures=False)
     )["events"]
     if not args.no_pdf:
-        details["book"] = print_book(
-            take, SimpleNamespace(**{**vars(args), "output": out / "shotbook.pdf"}), out
-        )
+        details["book"] = print_book(take, SimpleNamespace(**{**vars(args), "output": out / "shotbook.pdf"}))
     native("plan", take.root, *take.review_flags, "-o", out / "plan")
     native("clean-paths", take.root, "-o", out / "proof")
     return details

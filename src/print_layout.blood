@@ -1,0 +1,139 @@
+namespace rea
+
+priv struct PrintPage {
+    surface:u64
+    c:u64
+    title:str
+    source:str
+    shots:u64
+    shot:u64=0
+    number:u64=0
+    top:f64=0.0
+    events:bool=false
+    dense:bool=false
+}
+
+priv fn page_start(mut page:PrintPage) needs {Paper} fails {bloodshot.Error} {
+    let c=page.c
+    if page.number>0 {Paper.page(c)}
+    if Paper.error(c)!=0 || Paper.status(page.surface)!=0 {fail usage("failed to save PDF page")}
+    page.number+=1
+    page.top=61.0
+    page.events=false
+    panel(c,43.0,28.0,2.4,8.0,PAGE_BLUE)
+    panel(c,47.5,24.0,2.4,12.0,PAGE_BLUE)
+    panel(c,52.0,20.0,2.4,16.0,PAGE_BLUE)
+    panel(c,43.0,47.0,509.0,0.9,PAGE_LIGHT)
+    let blue=PrintType {size:8.8,rgb:PAGE_BLUE,bold:true}
+    line_at(c,"REA   /   BLOODSHOT",62.0,24.5,141.0,blue)?
+    line_at(c,page.title,188.0,24.5,219.0,PrintType {size:8.8,bold:true,align:1})?
+    line_at(c,"SHOT    ${shot_number(page.shot)}   /   ${shot_number(page.shots)}",411.0,24.5,141.0,PrintType {align:2,..blue})?
+    panel(c,43.0,795.0,509.0,0.7,PAGE_LIGHT)
+    let tag=PrintType {size:8.1,rgb:PAGE_MUTED}
+    line_at(c,"Source   ${page.source}",43.0,804.0,139.0,PrintType {bold:true,..tag})?
+    line_at(c,"Frames start at zero. Times follow the source clock.",172.0,804.0,251.0,PrintType {align:1,..tag})?
+    line_at(c,shot_number(page.number),511.0,802.0,41.0,PrintType {align:2,..blue})?
+}
+
+priv fn print_heading(mut page:PrintPage,name:str) needs {Paper} fails {bloodshot.Error} {
+    page_start(mut page)?
+    provide {std.mem.Arena} {
+        let id=Paper.outline(page.surface,0,label_z("${shot_number(page.shot)}   $name")?,label_z("page=${page.number}")?,0)
+        if id<=0 {fail usage("could not index printed shot")}
+    }
+    line_at(page.c,name,43.0,page.top,509.0,PrintType {size:22.0,bold:true})?
+    page.top+=35.0
+}
+
+// Limit one layout run. This makes arbitrarily long cues printable and
+// avoids quadratic layout work or dropping the remainder of a paragraph.
+priv fn print_end(s:str,at:u64) -> u64 {
+    if at+640>=s.len() {return s.len()}
+    let last=at+639
+    while last>at+480 {
+        if s.byte(last)==32 || s.byte(last)==10 {return last+1}
+        last-=1
+    }
+    while (s.byte(last)&192)==128 {last-=1}
+    last
+}
+
+priv fn paragraph(mut page:PrintPage,body:str,style:PrintType) needs {Paper} fails {bloodshot.Error} {
+    let at=0u64
+    while at<body.len() {
+        let stop=print_end(body,at)
+        let line=body[at..stop]
+        let h=typeset(page.c,line,43.0,page.top,509.0,style,false)?
+        if h>714.0 {fail usage("unusually tall shot annotation")}
+        if page.top+h>780.0 {page_start(mut page)?}
+        line_at(page.c,line,43.0,page.top,509.0,style)?
+        page.top+=h+2.75
+        at=stop
+    }
+}
+
+priv fn evidence_header(mut p:PrintPage) needs {Paper} fails {bloodshot.Error} {
+    let accent=PrintType {size:7.8,bold:true,rgb:0xffffff}
+    let y=p.top+5.0
+    panel(p.c,43.0,p.top,509.0,20.0,PAGE_INK)
+    line_at(p.c,"FRAME",52.0,y,51.0,accent)?
+    line_at(p.c,"TIME",109.0,y,68.0,accent)?
+    line_at(p.c,"EVENT",182.0,y,80.0,accent)?
+    line_at(p.c,"EVIDENCE",268.0,y,275.0,accent)?
+    p.top+=20.0
+    p.events=true
+}
+
+priv fn print_evidence(mut p:PrintPage,m:Moment) needs {Paper} fails {bloodshot.Error} {
+    // These three frame numbers sit directly under the three stills.
+    if m.kind=="start" || m.kind=="key" || m.kind=="close" {return}
+    let (name,text,color)=match m.kind {
+        "visual change"=>("Picture","Largest measured change within this shot",PAGE_MUTED)
+        "plate turn"=>("Turn","Tracked image turns ${m.action.clone() ?? "away"}",PAGE_BLUE)
+        "sound attack"=>("Audio","Level rose sharply",PAGE_MUTED)
+        "reviewed"=>("Reviewed",m.action.clone() ?? "",PAGE_BLUE)
+        "hold"=>("Hold",stamp(m.duration_ns ?? 0),PAGE_MUTED)
+        "caption"=>("Caption","${m.text.clone() ?? ""}${if m.continues ?? false {"   ·   continues"} else {""}}",PAGE_INK)
+        "speech gap"=>("Speech gap",stamp(m.duration_ns ?? 0),PAGE_MUTED)
+        "speech estimate"=>("ASR estimate",m.text.clone() ?? "",PAGE_MUTED)
+        "check speech"=>("Check ASR",m.text.clone() ?? "",PAGE_WARN)
+        "unaligned segment"=>("Unaligned",m.text.clone() ?? "",PAGE_WARN)
+        _=>fail usage("unknown event in shot book")
+    }
+    let style=PrintType {size:8.6,rgb:color,wrap:true}
+    let at=0u64
+    while at<text.len() {
+        let stop=print_end(text,at)
+        let value=text[at..stop]
+        let h=typeset(p.c,value,268.0,0.0,275.0,style,false)?
+        let pad=if p.dense {1.5} else {4.0}
+        let total=std.f64.max(if p.dense {16.0} else {20.5},h+2.0*pad)
+        if total>690.0 {fail usage("unusually tall event")}
+        if p.top+total+(if p.events {0.0} else {20.0})>780.0 {page_start(mut p)?}
+        if !p.events {evidence_header(mut p)?}
+        let y=p.top+(total-h)*0.5
+        let label=PrintType {size:8.3,rgb:color,bold:true}
+        line_at(p.c,"F${m.frame}",52.0,y,53.0,label)?
+        line_at(p.c,stamp(m.time_ns),109.0,y,70.0,PrintType {bold:false,..label})?
+        line_at(p.c,if at==0 {name} else {"Continued"},182.0,y,83.0,label)?
+        line_at(p.c,value,268.0,y,275.0,style)?
+        p.top+=total
+        panel(p.c,43.0,p.top-0.4,509.0,0.5,PAGE_LIGHT)
+        at=stop
+    }
+}
+
+test "long captions split at whole UTF-8 characters with no gaps" {
+    let value=""
+    for _ in 0..439 {value.push("光")}
+    let first=print_end(value,0)
+    assert first<=640 && first>0 && first%3==0
+    let result=""
+    let at=0u64
+    while at<value.len() {
+        let next=print_end(value,at)
+        result.push(value[at..next])
+        at=next
+    }
+    assert result==value
+}

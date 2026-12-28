@@ -7,6 +7,7 @@ priv const NOTES_HELP:str="""
     rea correct TAKE sFRAME --set FIELD=VALUE [--set FIELD=VALUE] -o DIR [--by NAME]
     rea memory TAKE [-o LEDGER.json]
     rea videomd TAKE -o DIR
+    rea pdf TAKE -o FILE [--title TEXT] [--dpi 72..600] [--font FILE] [--speech SPEECH.json]
     rea moments TAKE -o DIR [--pictures]
     rea capsule TAKE -o BREAKDOWN.json [--keep-source-text]
     rea capsule-draft TAKE -o DIR [--name SLUG] [--keep-source-text]
@@ -32,6 +33,9 @@ priv struct BookArgs {
     title:str="Shot review"
     name:str="rea-bloodshot"
     keep_text:bool=false
+    dpi:u64=192
+    font:str=""
+    speech:str=""
 }
 
 priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
@@ -57,6 +61,13 @@ priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
         else if key=="--name" && cmd=="capsule-draft" {o.name=move val}
         else if key=="--reviewed" {o.reviewed=move val}
         else if key=="--workspace" && cmd=="review" {o.workspace=move val}
+        else if key=="--dpi" && cmd=="pdf" {
+            o.dpi=std.num.parse_u64(val) ?? 0
+            if o.dpi<72 || o.dpi>600 {fail usage("use 72 to 600 dpi")}
+        }
+        else if key=="--font" && cmd=="pdf" {o.font=move val}
+        else if key=="--speech" && cmd=="pdf" {o.speech=move val}
+        else if key=="--title" && cmd=="pdf" {book_text(val,180,true)?;o.title=move val}
         else if key=="--title" && cmd=="review" {book_text(val,512,true)?;o.title=move val}
         else if key=="--reader" && cmd=="review" {setting("reader",val)?;o.reader=move val}
         else if key=="--set" && cmd=="correct" {o.fields.push(move val)}
@@ -151,7 +162,7 @@ priv fn output_record<T:std.Json>(record:T,path:str) needs {std.sys.Fs,std.os.Li
 }
 
 priv fn book_cli(args:Vec<str>)
-    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,Paper,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
     fails {bloodshot.Error} {
     if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$NOTES_HELP\n")?;return}
     let o=book_args(args)?
@@ -163,6 +174,7 @@ priv fn book_cli(args:Vec<str>)
     check_pair(p,b)?
     let book=plan_hints(root,p,b)?
     let r=revisions(root,b,book,o.reviewed)?
+    if o.command=="pdf" {print_book(root,book,b,p.clock,r,o)?;return}
     if o.command=="capsule" || o.command=="capsule-draft" {capsule_export(root,book,b,r,o)?;return}
     if o.command=="memory" {
         if !o.out.is_empty() {output_record(r.ledger,o.out)?}

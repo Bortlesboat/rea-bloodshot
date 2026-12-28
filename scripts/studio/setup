@@ -15,4 +15,4 @@ fi
 uv pip sync --no-config --only-binary :all: --require-hashes --strict \
     --python "$venv/bin/python" "$root/scripts/studio/requirements.lock"
 uv run --offline --no-config --no-project --python "$venv/bin/python" python -IB -c \
-    'import cv2, faster_whisper, fpdf, numpy, PIL, videomd, yaml; print("Local analysis and interchange tools ready. Speech weights are loaded separately.")'
+    'import cv2, faster_whisper, numpy, PIL, videomd, yaml; print("Local analysis and interchange tools ready. Speech weights are loaded separately.")'

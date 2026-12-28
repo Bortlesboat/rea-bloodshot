@@ -1,0 +1,166 @@
+namespace rea
+
+// Native vector output and font shaping, on the same Linux Cairo stack
+// used by Bloodshot. Keep file and layout policy in Blood. The only
+// handles crossing this boundary are process-local opaque C pointers.
+priv extern service Paper {
+    fn new_pdf(name:std.ffi.CStr,w:f64,h:f64) -> u64 = "cairo_pdf_surface_create";
+    fn status(surface:u64) -> i32 = "cairo_surface_status";
+    fn metadata(surface:u64,kind:i32,txt:std.ffi.CStr) = "cairo_pdf_surface_set_metadata";
+    fn outline(surface:u64,parent:i32,name:std.ffi.CStr,link:std.ffi.CStr,flags:i32) -> i32 = "cairo_pdf_surface_add_outline";
+    fn destroy(surface:u64) = "cairo_surface_destroy";
+    fn finish(surface:u64) = "cairo_surface_finish";
+    fn pen(surface:u64) -> u64 = "cairo_create";
+    fn error(c:u64) -> i32 = "cairo_status";
+    fn release(c:u64) = "cairo_destroy";
+    fn page(c:u64) = "cairo_show_page";
+    fn save(c:u64) = "cairo_save";
+    fn restore(c:u64) = "cairo_restore";
+    fn translate(c:u64,x:f64,y:f64) = "cairo_translate";
+    fn scale(c:u64,x:f64,y:f64) = "cairo_scale";
+    fn ink(c:u64,r:f64,g:f64,b:f64) = "cairo_set_source_rgb";
+    fn at(c:u64,x:f64,y:f64) = "cairo_move_to";
+    fn rect(c:u64,x:f64,y:f64,w:f64,h:f64) = "cairo_rectangle";
+    fn fill(c:u64) = "cairo_fill";
+    fn paint(c:u64) = "cairo_paint";
+    fn png(path:std.ffi.CStr) -> u64 = "cairo_image_surface_create_from_png";
+    fn width(image:u64) -> i32 = "cairo_image_surface_get_width";
+    fn height(image:u64) -> i32 = "cairo_image_surface_get_height";
+    fn new_image(format:i32,w:i32,h:i32) -> u64 = "cairo_image_surface_create";
+    fn image(c:u64,img:u64,x:f64,y:f64) = "cairo_set_source_surface";
+    fn pattern(c:u64) -> u64 = "cairo_get_source";
+    fn filter(p:u64,kind:i32) = "cairo_pattern_set_filter";
+    fn extend(p:u64,kind:i32) = "cairo_pattern_set_extend";
+    fn layout(c:u64) -> u64 = "pango_cairo_create_layout";
+    fn layout_end(l:u64) = "g_object_unref";
+    fn text(l:u64,t:std.ffi.CStr,len:i32) = "pango_layout_set_text";
+    fn wrap(l:u64,w:i32) = "pango_layout_set_wrap";
+    fn column(l:u64,w:i32) = "pango_layout_set_width";
+    fn align(l:u64,a:i32) = "pango_layout_set_alignment";
+    fn ellipsis(l:u64,kind:i32) = "pango_layout_set_ellipsize";
+    fn limit(l:u64,h:i32) = "pango_layout_set_height";
+    fn dimensions(l:u64,mut w:i32,mut h:i32) = "pango_layout_get_size";
+    fn draw(c:u64,l:u64) = "pango_cairo_show_layout";
+    fn face(s:std.ffi.CStr) -> u64 = "pango_font_description_from_string";
+    fn size(font:u64,x:f64) = "pango_font_description_set_absolute_size";
+    fn font(l:u64,f:u64) = "pango_layout_set_font_description";
+    fn free_font(font:u64) = "pango_font_description_free";
+    fn add_font(config:u64,name:std.ffi.CStr) -> i32 = "FcConfigAppFontAddFile";
+}
+
+priv fn label_z(s:str) -> std.ffi.CStr needs {std.mem.Arena} fails {bloodshot.Error} {
+    std.ffi.CStr.from_str(s) catch {e=>fail usage("invalid text in shot book")}
+}
+
+// Coordinates are PDF points, in an A4 page with a 509 pt text column.
+priv const PAGE_INK:u32=0x142139
+priv const PAGE_BLUE:u32=0x1057c4
+priv const PAGE_MUTED:u32=0x465f80
+priv const PAGE_WARN:u32=0x9c4014
+priv const PAGE_LIGHT:u32=0xdce6f3
+
+priv fn pigment(c:u64,color:u32) needs {Paper} {
+    Paper.ink(c,(color>>16).to_f64()/255.0,((color>>8)&255).to_f64()/255.0,(color&255).to_f64()/255.0)
+}
+
+priv fn panel(c:u64,x:f64,y:f64,w:f64,h:f64,color:u32) needs {Paper} {
+    pigment(c,color)
+    Paper.rect(c,x,y,w,h)
+    Paper.fill(c)
+}
+
+@derive(Copy)
+priv struct PrintType {
+    size:f64=9.0
+    bold:bool=false
+    rgb:u32=PAGE_INK
+    align:i32=0
+    wrap:bool=false
+}
+
+// Measure and draw with the same shaped layout. Never pass user text as
+// markup or a Pango font description. Widths and positions stay fractional.
+priv fn typeset(c:u64,value:str,x:f64,y:f64,width:f64,style:PrintType,paint:bool)
+    -> f64 needs {Paper} fails {bloodshot.Error} {
+    let layout=Paper.layout(c)
+    if layout==0 {fail usage("cannot lay out text")}
+    defer Paper.layout_end(layout)
+    let face=if style.bold {Paper.face(std.ffi.cstr_static("Noto Sans Bold"))}
+        else {Paper.face(std.ffi.cstr_static("Noto Sans"))}
+    if face==0 {fail usage("cannot load print face")}
+    defer Paper.free_font(face)
+    Paper.size(face,style.size*1024.0)
+    Paper.font(layout,face)
+    Paper.align(layout,style.align)
+    Paper.column(layout,(width*1024.0).to_i32())
+    if style.wrap {Paper.wrap(layout,2)} else {Paper.ellipsis(layout,3);Paper.limit(layout,-1)}
+    let line=value.replace("\n"," ").replace("\r"," ").replace("\t"," ")
+    provide {std.mem.Arena} {
+        Paper.text(layout,label_z(line)?,-1)
+    }
+    let w=0i32
+    let h=0i32
+    Paper.dimensions(layout,mut w,mut h)
+    if h<0 || w<0 {fail usage("invalid print extent")}
+    if paint {
+        pigment(c,style.rgb)
+        Paper.at(c,x,y)
+        Paper.draw(c,layout)
+    }
+    h.to_f64()/1024.0
+}
+
+priv fn line_at(c:u64,text:str,x:f64,y:f64,width:f64,style:PrintType) needs {Paper} fails {bloodshot.Error} {
+    let _=typeset(c,text,x,y,width,style,true)?
+}
+
+priv fn place_png(c:u64,img:u64,x:f64,y:f64,w:f64,h:f64) needs {Paper} {
+    Paper.save(c)
+    defer Paper.restore(c)
+    Paper.translate(c,x,y)
+    Paper.scale(c,w/Paper.width(img).to_f64(),h/Paper.height(img).to_f64())
+    Paper.image(c,img,0.0,0.0)
+    let pattern=Paper.pattern(c)
+    Paper.filter(pattern,2)
+    Paper.extend(pattern,3)
+    Paper.rect(c,0.0,0.0,Paper.width(img).to_f64(),Paper.height(img).to_f64())
+    Paper.fill(c)
+}
+
+priv fn still_on_page(c:u64,path:str,x:f64,y:f64,w:f64,h:f64,dpi:u64)
+    needs {Paper} fails {bloodshot.Error} {
+    let original=provide {std.mem.Arena} {Paper.png(label_z(path)?)}
+    defer Paper.destroy(original)
+    let width=Paper.width(original).to_f64()
+    let height=Paper.height(original).to_f64()
+    if Paper.status(original)!=0 || width<=0.0 || height<=0.0 {fail usage("invalid shot book picture")}
+    let k=std.f64.min(w/width,h/height)
+    let dw=width*k
+    let dh=height*k
+    let left=x+(w-dw)/2.0
+    let top=y+(h-dh)/2.0
+    let d=k*dpi.to_f64()/72.0
+    if d>=1.0 {place_png(c,original,left,top,dw,dh);return}
+    let iw=std.f64.max(1.0,(width*d).floor()).to_i32()
+    let ih=std.f64.max(1.0,(height*d).floor()).to_i32()
+    let image=Paper.new_image(0,iw,ih)
+    defer Paper.destroy(image)
+    let copy=Paper.pen(image)
+    defer Paper.release(copy)
+    place_png(copy,original,0.0,0.0,iw.to_f64(),ih.to_f64())
+    if Paper.status(image)!=0 || Paper.error(copy)!=0 {fail usage("cannot scale print picture")}
+    place_png(c,image,left,top,dw,dh)
+}
+
+priv fn print_fonts(extra:str) needs {std.sys.Fs,Paper} fails {bloodshot.Error} {
+    let root=install_root()?
+    let fonts="$root/target/native/host/usr/share/fonts/truetype"
+    let paths:Vec<str>=["$fonts/noto/NotoSans-Regular.ttf","$fonts/noto/NotoSans-Bold.ttf"]
+    if !extra.is_empty() {paths.push(local_file(extra)?)}
+    paths.push("$fonts/droid/DroidSansFallbackFull.ttf")
+    for path in paths {
+        provide {std.mem.Arena} {
+            if Paper.add_font(0,label_z(path)?)!=1 {fail usage("cannot load font '$path'")}
+        }
+    }
+}

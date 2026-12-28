@@ -79,6 +79,21 @@ for rule in 'del(.version)' '.history[0].by=""' '.history[0].after=""' \
     reject memory take --reviewed invalid
     reject plan take --reviewed invalid -o bad
 done
+# Searchable, deterministic print copies use the same approved key frames.
+"$rea" pdf take --reviewed final --dpi 90 --title 'The last light / 最后的光' -o book.pdf >printed
+test "$(head -c4 book.pdf)" = '%PDF'
+grep -aqF '/ToUnicode' book.pdf
+ok printed '.pages==2'
+printf '%s  book.pdf\n' "$(jq -r .sha256 printed)" | sha256sum --check -
+reject pdf take -o book.pdf
+reject pdf take --dpi 0 -o bad
+reject pdf take --dpi 601 -o bad
+reject pdf take --dpi 72 --dpi 90 -o bad
+reject pdf take --font words.srt -o bad
+reject pdf take --font missing -o bad
+"$rea" pdf take --reviewed final --dpi 90 --title 'The last light / 最后的光' -o copy.pdf >copy
+cmp book.pdf copy.pdf
+cmp printed copy
 "$rea" moments take --reviewed final --pictures -o story >count
 ok story/moments.json '.shots[1].interpretation=="reviewed" and
     all(.shots[];.events|map(.time_ns)|.==sort) and

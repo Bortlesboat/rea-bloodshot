@@ -46,11 +46,11 @@ priv const HELP: str = """
       rea models [--fetch-speech WEIGHTS]
       rea stems TAKE_OR_MEDIA -o OUT [--voice MATCHING_AUDIO]
       rea sight | review | apply-review | correct | prefs | memory | moments
-      rea videomd | capsule-draft | capsule | eval | benchmark
+      rea videomd | pdf | capsule-draft | capsule | eval | benchmark
 
     Optional local adapters (rea setup-tools)
       rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound] [--srt FILE] [--asr] [--ocr eng]
-      rea face-clip | asr | pdf | diagnose
+      rea face-clip | asr | diagnose
       rea videomd PACKAGE --check
 
     Native film tools
@@ -265,7 +265,7 @@ priv fn command_help(cmd:str) -> Option<str> {
 }
 
 pub fn run(args: Vec<str>) -> u8
-    needs { std.tasks.Tasks, baku.Baku, std.sys.Env, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    needs { Paper, std.tasks.Tasks, baku.Baku, std.sys.Env, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     if args.is_empty() || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
         bloodshot.measure_stdout("$HELP\n")?
@@ -287,7 +287,7 @@ pub fn run(args: Vec<str>) -> u8
         "stems" => split_stems(args)?
         "sight" => sight(args)?
         "prefs" => workspace_cli(args)?
-        "review" | "memory" | "correct" | "apply-review" | "videomd" | "moments" | "capsule" | "capsule-draft" => book_cli(args)?
+        "review" | "memory" | "correct" | "apply-review" | "videomd" | "pdf" | "moments" | "capsule" | "capsule-draft" => book_cli(args)?
         "clean-paths" | "provenance" => export_evidence(args)?
         "plan" | "remake-plan" | "remake-run" | "assemble" => batch_command(args)?
         "report" => rebuild_report(args)?
@@ -422,7 +422,7 @@ pub fn run(args: Vec<str>) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.tasks.PoolTasks, baku.Baku, bloodshot.FilmHost, std.os.Libc } {
+    provide { Paper, std.tasks.PoolTasks, baku.Baku, bloodshot.FilmHost, std.os.Libc } {
         try { run(std.os.args())? } catch {
             bloodshot.Error { kind, detail } => {
                 std.sys.Stdio.eprintln("rea: $detail")

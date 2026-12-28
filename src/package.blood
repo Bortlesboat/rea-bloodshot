@@ -1,7 +1,10 @@
 Package {
     name: "rea"
     entry: "rea.main"
-    ffi: .Some { value: Ffi { symbols: [] } }
+    ffi: .Some { value: Ffi {
+        symbols: ["cairo_*", "pango_*", "g_object_unref", "FcConfigAppFontAddFile"]
+        linux: Link { libs: ["pangocairo-1.0", "pango-1.0", "gobject-2.0"] }
+    } }
     caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
     deps: [
         Dep { name: "baku", allow_ffi: true }
