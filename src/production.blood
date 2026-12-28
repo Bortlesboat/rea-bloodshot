@@ -125,6 +125,22 @@ priv fn beat(p: Project,b: Breakdown,j: u64, cue_start: u64, onset_start: u64) -
             if at>=shot.start_ns.to_i64() { result.onset_ns.push(at.to_u64()) }
         }
     }
+    for layer in 0..p.pieces.len() {
+        let a=p.pieces[layer]
+        if a.start>=shot.end || a.end<=shot.start {continue}
+        if a.stencil is .Some(s) {
+            let fit=s.paint
+            let hex="#"
+            hex.push_hex_u64(fit.rgb.to_u64(),6)
+            result.review.push("Layer $layer uses $hex at alpha ${fit.alpha}/255, fitted from ${fit.witnesses} registered positions seen both covered and uncovered. Edit p.recolor in film.blood.")
+            if s.hidden>0 {
+                result.review.push("The repeated outline predicts ${s.hidden} hidden samples behind fixed graphics. Inspect the path before moving an occluder.")
+            }
+            if fit.inferred>0 {
+                result.review.push("${fit.inferred} background samples under the subject were estimated by reversing the blend. Their original values are unknown.")
+            }
+        }
+    }
     if result.changed_fraction>0.01 { result.review.push("Inspect the uncorrected shapes and plate before replacing a subject.") }
     if result.medium_hint=="unknown" { result.review.push("Confirm source material and technique. Pixel evidence is inconclusive.") }
     if result.boundary_hint=="local change" { result.review.push("Check whether this is an overlay change or a new scene.") }

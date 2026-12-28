@@ -6,6 +6,7 @@ namespace rea
 pub struct Borders {
     pub top: u64 = 0
     pub bottom: u64 = 0
+    pub composite: bool = false
 }
 
 pub fn same_row(a:[u8], b:[u8], i:u64, j:u64, w:u64) -> bool {
@@ -68,7 +69,7 @@ pub fn fixed_graphics(mut p:Project,k:u64,edge:Borders,roll:u64) {
         p.poses[stop].separated=true
         stop+=1
     }
-    if roll==p.rolls.len() {p.rolls.push(Roll {width:padded_size(p.clock.width)})}
+    p.rolls[roll].width=padded_size(p.clock.width)
     for i in 0..2u64 {
         let height=if i==0 {edge.top} else {edge.bottom}
         if height==0 {continue}

@@ -130,10 +130,14 @@ priv fn displacement(a:[u8], b:[u8], w:u64, h:u64) -> Option<Motion> {
 
 priv fn step_of(a:[u8], b:[u8], w:u64, h:u64, mut edge:Borders) -> Option<Motion> {
     if edge.top+edge.bottom>0 {return screen_motion(a,b,w,h,mut edge)}
+    if edge.composite && a==b {return .Some(Motion {confidence:1.0,inliers:121})}
     let direct=displacement(a,b,w,h)
     if direct is .Some(d) && (d.x!=0.0 || d.y==0.0) {return direct}
-    if screen_motion(a,b,w,h,mut edge) is .Some(d) {return .Some(d)}
-    direct
+    if !edge.composite && screen_motion(a,b,w,h,mut edge) is .Some(d) {return .Some(d)}
+    if direct.is_some() {return direct}
+    let proposal=common_step(a,b,w,h)
+    if proposal.is_some() {edge.composite=true}
+    proposal
 }
 
 priv fn translate_run(p:Project,mut src:bloodshot.VideoSource,k:u64,mut edge:Borders) -> Vec<Motion>
@@ -233,6 +237,7 @@ pub fn extend_pans(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
     let previous:Vec<Vec<Motion>>=[]
     let borders:Vec<Borders>=[]
     let roll=p.rolls.len()
+    let shelf=PanShelf {first_lane:std.num.max(roll,8u64)}
     for k in 0..p.plates.len() {
         let slot = candidate(p,k,mut s)
         let backup:Vec<Motion>=[]
@@ -270,7 +275,7 @@ pub fn extend_pans(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
     let raw = std.bytes.Bytes.zeroed(old.info.frame_bytes())
     if s.width<=2048 && s.height<=2048 && s.width*s.height<=2097152 {
         for edge in borders {
-            if edge.top+edge.bottom>0 {s.texels=2;break}
+            if edge.composite || edge.top+edge.bottom>0 {s.texels=2;break}
         }
     }
     let wide = canvas(s.width*s.texels,s.height*s.texels)?
@@ -282,8 +287,22 @@ pub fn extend_pans(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
         for k in 0..p.plates.len() {
             let strip = Vec.filled(s.width*s.height*4,255u8)
             if s.origins[k] is .Some(o) {
-                if stitch(mut src,p,k,o,s.width,borders[k],mut strip)? {
-                    fixed_graphics(mut p,k,borders[k],roll)
+                let edge=borders[k]
+                let fixed=edge.top+edge.bottom>0
+                let valid=stitch(mut src,p,k,o,s.width,edge,mut strip)?
+                if valid && fixed {
+                    valid=(shelf.held.is_some() || p.rolls.len()<16) && p.pieces.len()+2<=8192
+                    if valid {
+                        let index=reserve_roll(mut shelf,mut p,true)
+                        fixed_graphics(mut p,k,edge,index)
+                    }
+                } else if !valid && !fixed {
+                    strip=Vec.filled(s.width*s.height*4,255u8)
+                    if separate_pan(p,k,o,s.width,mut strip,mut src)? is .Some(art) {
+                        valid=install_surfaces(mut shelf,mut p,k,move art)
+                    }
+                }
+                if valid {
                     for i in p.plates[k]..p.poses.len() {
                         if p.poses[i].plate!=.Some(k) { break }
                         let m = p.poses[i].motion

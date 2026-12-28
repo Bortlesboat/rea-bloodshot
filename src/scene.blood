@@ -239,7 +239,7 @@ impl bloodshot.Painter for Rig {
                 } else { stage.video(video,t,clip,1.0) }
             }
             if pose.separated {
-                draw_art(rig,frame,ui.Rect.new(0.0,0.0,sample.vw_pt,sample.vh_pt),mut stage,v)
+                draw_art(rig,frame,ui.Rect.new(0.0,0.0,sample.vw_pt,sample.vh_pt),mut stage,mut v)
             }
             // Bloodshot composites images after panels within a layer. Seal
             // the image before opening a distinct foreground pre-composition.
@@ -346,6 +346,9 @@ pub fn render_pose(mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<
     }
     film.rig.ox=0.0
     film.rig.oy=0.0
+    if film.rig.matte.is_none() && !film.rig.show_overlays && encoded_stencil(film.rig.project,frame) is .Some(j) {
+        paint_stencil(film.rig.project,frame,j,mut pixels)
+    }
 }
 
 test "the Vulkan grid covers a tall frame including its short final edge" {

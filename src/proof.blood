@@ -128,8 +128,10 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
     let still_graphics = 0u64
     let motion_graphics = 0u64
     let frames_with_shapes = 0u64
+    let stencil=false
     for piece in p.pieces {
         if piece.start >= end || piece.end <= start { continue }
+        if piece.stencil.is_some() {stencil=true}
         if piece.hold { still_graphics+=1 } else { motion_graphics+=1 }
     }
     let held = 0u64
@@ -171,7 +173,9 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
         } else {
             "${count - held - 1} changes and $held holds across $count frames"
         }
-    let plan = if layered>0 {
+    let plan = if stencil {
+        "Change the recovered color in film.blood or adjust the silhouette and path in scene.json. The portable timeline uses a transparent still with position keys."
+    } else if layered>0 {
         "Change each element separately in scene.json or the Bloodshot timeline. Held and animated artwork retains its original pixels."
     } else if traced == count {
         "Adjust fill colors and shape bounds in the drawing poses."
@@ -190,7 +194,9 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
         frames_traced: traced, frames_hybrid: hybrid, frames_layered: layered, changed_pixels: changed, detail_bytes: bytes,
         still_graphics, motion_graphics, frames_with_shapes,
         evidence: if layered>0 {
-            "$still_graphics held graphics and $motion_graphics moving layers. $frames_with_shapes frames with editable shapes. ${look.evidence}"
+            let fixed=if still_graphics==1 {"graphic"} else {"graphics"}
+            let moving=if motion_graphics==1 {"layer"} else {"layers"}
+            "$still_graphics held $fixed and $motion_graphics moving $moving. $frames_with_shapes frames with editable shapes. ${look.evidence}"
         } else {"$traced of $count frames fully traced. $hybrid with foreground layers. ${look.evidence}"},
         lighting: look.lighting.clone(), color: std.text.join(look.palette, ", ")
     }

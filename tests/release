@@ -29,6 +29,17 @@ REA_TEST_OCR=1 ./tests/studio
     tmp="$(mktemp -d "$PWD/target/corpus.XXXXXXXX")"
     trap 'rm -rf -- "$tmp"' EXIT
     ./tests/corpus -o "$tmp/signals"
+    ./rea remake "$tmp/signals/layers.mkv" -o "$tmp/surfaces" > "$tmp/layers.json"
+    (
+        root="$PWD"
+        . scripts/environment
+        uv run --offline --no-config --no-project --python "$root/target/studio/bin/python" \
+            python -IB tests/surfaces.py "$tmp/surfaces" "$tmp/signals/layers.mkv"
+    )
+    ./rea decompose "$tmp/signals/ref.mkv" -o "$tmp/bars" > "$tmp/bars.json"
+    ./rea timeline "$tmp/bars" -o "$tmp/editor" > "$tmp/editor.json"
+    jq -e '.matched_before_detail==96 and .corrected_pixels==0' "$tmp/editor/proof.json" >/dev/null
+    test ! -e "$tmp/editor/detail.mov"
     ./rea benchmark "$tmp/signals/cases.json" --strict -o "$tmp/measured"
     jq -e '.summary.development | .passed==7 and .verified_frames==768 and
         .matched_cuts==8 and .matched_positions==192 and .category_matches==5' \

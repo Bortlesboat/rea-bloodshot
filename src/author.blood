@@ -14,6 +14,16 @@ pub fn Project.adjust(mut p: Project, id:u64, dx:f64, dy:f64, opacity:f64) {
     p.pieces[id].opacity=opacity
 }
 
+/// Change the color of a recovered stencil. Its path and opacity are independent.
+pub fn Project.recolor(mut p:Project,id:u64,rgb:u32) {
+    if id>=p.pieces.len() {return}
+    if p.pieces[id].stencil is .Some(s) {
+        let changed=s.clone()
+        changed.paint.rgb=rgb
+        p.pieces[id].stencil=.Some(move changed)
+    }
+}
+
 pub fn rect(x: u64, y: u64, width: u64, height: u64, rgb: u32) -> Shape {
     Shape { x, y, width, height, rgb, kind: "rect", confidence: 1.0 }
 }
@@ -115,6 +125,13 @@ pub fn authored(p: Project) -> str {
     out.push("/// place(first, end, plate, dx, dy, zoom, rotation) offsets the tracked motion.\n")
     out.push("pub fn direct_scene(mut p: Project) {\n")
     let statements = 0u64
+    for j in 0..p.pieces.len() {
+        if statements>=512 || out.len()>98304 {break}
+        if p.pieces[j].stencil is .Some(s) {
+            out.push("    p.recolor($j, ${literal(s.paint.rgb)})\n")
+            statements+=1
+        }
+    }
     for shot in 0..p.cuts.len() {
         let i = p.cuts[shot]
         let stop = p.cuts.get_cloned(shot + 1) ?? p.poses.len()

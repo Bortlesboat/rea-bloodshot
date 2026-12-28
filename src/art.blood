@@ -1,6 +1,6 @@
 namespace rea
 
-/// Opaque foreground samples on a transparent canvas. Each piece has one
+/// Foreground samples on a transparent canvas. Each piece has one
 /// source, its own position, visibility and lifetime. A held piece occupies
 /// one picture on its roll regardless of the number of displayed frames.
 @derive(Copy,std.Json)
@@ -27,9 +27,12 @@ pub struct Piece {
     pub dx: f64 = 0.0
     pub dy: f64 = 0.0
     pub opacity: f64 = 1.0
+    pub stencil: Option<Stencil> = .None
 }
 
-pub fn Piece.length(a: Piece) -> u64 { if a.hold { 1 } else { a.end-a.start } }
+pub fn Piece.single(a:Piece) -> bool {a.hold || a.stencil.is_some()}
+
+pub fn Piece.length(a: Piece) -> u64 { if a.single() { 1 } else { a.end-a.start } }
 
 pub fn validate_art(p: Project) fails { bloodshot.Error } {
     if p.rolls.len()>16 || p.pieces.len()>8192 {
@@ -52,12 +55,15 @@ pub fn validate_art(p: Project) fails { bloodshot.Error } {
             !(a.opacity>=0.0 && a.opacity<=1.0 && a.dx.abs()<=65536.0 && a.dy.abs()<=65536.0) {
             fail bloodshot.err(.Timeline,"invalid or overlapping artwork at frame ${a.start}")
         }
+        if a.stencil is .Some(s) && !valid_stencil(s,a,p) {
+            fail bloodshot.err(.Timeline,"invalid foreground fit at frame ${a.start}")
+        }
         last[a.lane]=a.end
     }
 }
 
-// Write one independently seekable lossless media stream per roll. Alpha
-// is binary. Pixels under holes and padding are always zero.
+// Write one independently seekable lossless media stream per roll.
+// Alpha is straight. Pixels under holes and padding are always zero.
 priv fn roll_encoder(dir: str, k: u64, r: Roll) -> std.sys.PipeChild
     needs { std.sys.Process } fails { bloodshot.Error } {
     let cmd=std.sys.command("ffmpeg")
@@ -106,18 +112,18 @@ pub fn bake_art(p: Project, mut video: bloodshot.VideoSource, dir: str)
             let ready=false
             for j in 0..p.pieces.len() {
                 let a=p.pieces[j]
-                if i<a.start || i>=a.end || (a.hold && i!=a.sample) { continue }
-                if !ready {
+                if i<a.start || i>=a.end || (a.single() && i!=a.sample) { continue }
+                if !ready && a.stencil.is_none() {
                     read_frame(mut video,i,mut raw)?
                     ready=true
                 }
                 let r=p.rolls[a.roll]
-                let dst=cut_piece(a,r,raw,p.clock.width,bg)
-                let at=a.index + if a.hold { 0 } else { i-a.start }
+                let dst=if a.stencil is .Some(s) {stencil_pixels(s,r)} else {cut_piece(a,r,raw,p.clock.width,bg)}
+                let at=a.index + if a.single() { 0 } else { i-a.start }
                 if counts[a.roll]!=at { fail bloodshot.err(.Timeline,"out-of-order artwork") }
                 counts[a.roll]+=1
                 writers[a.roll].write_all(dst.view_of()) catch { e => fail bloodshot.err(.Encode,"writing layer $j failed") }
-                if a.hold { still(dir,j,"art",r.width,r.height,dst)? }
+                if a.single() { still(dir,j,"art",r.width,r.height,dst)? }
             }
         }
         for i in 0..counts.len() {
@@ -163,10 +169,33 @@ pub fn open_scene(dir: str, move p: Project, mut sources: Vec<bloodshot.VideoSou
     move film
 }
 
-pub fn draw_art(rig: Rig, frame: u64, clip: ui.Rect, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>) {
+pub fn draw_art(rig: Rig, frame: u64, clip: ui.Rect, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
     stage.bleed_begin(v)
-    for a in rig.project.pieces {
+    let encoded:Option<u64>=if rig.show_overlays {.None} else {encoded_stencil(rig.project,frame)}
+    let foreground=false
+    for j in 0..rig.project.pieces.len() {
+        if encoded==.Some(j) {continue}
+        let a=rig.project.pieces[j]
         if frame<a.start || frame>=a.end || a.opacity<=0.0 { continue }
+        if a.stencil is .Some(s) {
+            let pos=s.path[frame-a.start]
+            let fill=ui.Color.from_rgb(s.paint.rgb,(s.paint.alpha.to_f64()*a.opacity/255.0).to_f32())
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform.identity())
+            for k in 0..s.bands.len() {
+                let b=s.bands[k]
+                let x=((pos.x+b.x).to_f64()+a.dx).to_f32()-rig.ox
+                let y=((pos.y+b.y).to_f64()+a.dy).to_f32()-rig.oy
+                shape(mut v,mut stage,"ink-$j-$k",ui.Rect.new(x,y,b.w.to_f32(),b.h.to_f32()),"rect",fill)
+            }
+            stage.layer_end(v)
+            // Seal the stencil before the next video pass. Otherwise the
+            // host batches the held graphics with the background plate.
+            if !foreground {
+                stage.layer_begin(v,bloodshot.gpu.LayerTransform.identity())
+                foreground=true
+            }
+            continue
+        }
         let r=rig.project.rolls[a.roll]
         let x=(a.x.to_f64()+a.dx).to_f32()-rig.ox
         let y=(a.y.to_f64()+a.dy).to_f32()-rig.oy
@@ -175,5 +204,6 @@ pub fn draw_art(rig: Rig, frame: u64, clip: ui.Rect, mut stage: bloodshot.Stage,
         let t=bloodshot.frame_to_ns(index,bloodshot.Fps(30u32))
         stage.video_clipped(rig.rolls[a.roll],t,rect,clip,a.opacity.to_f32(),false)
     }
+    if foreground {stage.layer_end(v)}
     stage.bleed_end(v)
 }

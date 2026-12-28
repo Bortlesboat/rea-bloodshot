@@ -1,0 +1,270 @@
+namespace film
+
+// Compare the same numbered exposure in all three movies. Each plate
+// has its own presentation timestamps. The review clock runs at 24 fps.
+priv const FPS:u32 = 24u32
+priv const PAPER:u32 = 0xf4f7fb
+priv const BLUE:u32 = 0x7ed0ff
+priv const PEACH:u32 = 0xffbf90
+priv const MUTED:u32 = 0xa1b1c4
+
+@derive(std.Json)
+priv struct Run {
+    id:str
+    recovered:u64
+    reference:Reference
+}
+
+@derive(std.Json)
+priv struct Reference {
+    failed:str=""
+}
+
+@derive(Copy, std.Json)
+priv struct ErrorSample {
+    frame:u64
+    mae:f64
+}
+
+priv struct Line {
+    values:Vec<f64>=[]
+    mean:f64=0.0
+}
+
+priv struct Strip {
+    art:bloodshot.VideoPlate
+    starts:Vec<u64>
+}
+
+priv struct Chapter {
+    start:u64
+    count:u64
+    title:str
+    note:str
+    clips:Vec<Strip>
+    error:Vec<Line>
+    ceiling:f64
+    missing:str
+}
+
+priv struct Study {
+    chapters:Vec<Chapter>
+}
+
+priv fn copy(id:str) -> (str,str) fails {bloodshot.Error} {
+    match id {
+        "actor" => ("Behind the post","Watch the leading edge of the blue disc as it disappears and returns.")
+        "scroll" => ("Hold the header","The page moves two pixels per frame. The blue toolbar stays still.")
+        "cards" => ("Four title cards","Read the letters and watch the background change every 30 frames.")
+        "ref" => ("Small change, hard cut","The first two shots differ in just one small part of the picture.")
+        "pan" => ("Reverse the camera","The field moves three pixels per frame, then changes direction.")
+        "layers" => ("One disc, two posts","Watch the translucent disc cross the posts as the camera moves.")
+        "motion" => ("Moving texture","Follow the fine lines and the small moving shapes in the test pattern.")
+        "fish" => ("Underwater detail","Look at the outlines of the fins. Footage from NOAA Ocean Exploration.")
+        "insert" => ("A question in the middle","The NOAA clip cuts to a question, then returns to the dive.")
+        _ => fail bloodshot.err(.Cli,"unknown corpus case '$id'")
+    }
+}
+
+priv fn two(n:u64) -> str { if n<10 {"0$n"} else {"$n"} }
+priv fn three(n:u64) -> str { if n<100 {"0${two(n)}"} else {"$n"} }
+
+priv fn decimal(value:f64) -> str {
+    let ticks=(value*100.0+0.5).to_u64()
+    if ticks==0 && value>0.0 {"<0.01"} else {"${ticks/100}.${two(ticks%100)}"}
+}
+
+priv fn stamp(i:u64) -> u64 { bloodshot.frame_to_ns(i,bloodshot.Fps(FPS)) }
+
+priv fn metrics(path:str,n:u64) -> Line needs {std.sys.Fs} fails {bloodshot.Error} {
+    let raw=bloodshot.read_text_file(path)?
+    let frames=std.json.decode<Vec<ErrorSample>>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    if frames.len()!=n {fail bloodshot.err(.Verify,"incomplete frame metrics for $path")}
+    let result=Line {}
+    for value in frames {
+        if value.frame!=result.values.len() || !(value.mae>=0.0 && value.mae<=255.0) {
+            fail bloodshot.err(.Verify,"invalid or reordered samples in $path")
+        }
+        result.values.push(value.mae)
+        result.mean+=value.mae
+    }
+    result.mean/=n.to_f64()
+    move result
+}
+
+priv fn load(file:str,n:u64,mut sources:Vec<bloodshot.VideoSource>) -> Strip
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    let source=bloodshot.VideoSource.open(file)?
+    let plate=source.plate()
+    let info=source.info
+    sources.push_linear(move source)
+    if info.frame_count!=n || info.width*9!=info.height*16 {
+        fail bloodshot.err(.Verify,"expected $n wide frames from $file")
+    }
+    let dates=std.buf.filled<u64>(n+1,0)
+    let pts=std.buf.slice_mut<u64>(mut dates,0,n+1)
+    if bloodshot.Host.video_probe(file,mut pts)!=n || dates.get(0)!=info.duration_ns {
+        fail bloodshot.err(.Io,"missing exposure times in $file")
+    }
+    let starts:Vec<u64>=[]
+    for i in 0..n {starts.push(dates.get(i+1))}
+    Strip {art:plate,starts:move starts}
+}
+
+priv fn chapter(run:Run,first:u64,mut sources:Vec<bloodshot.VideoSource>) -> Chapter
+    needs {std.sys.Fs,bloodshot.Host} fails {bloodshot.Error} {
+    let n=run.recovered
+    let id=run.id
+    let (title,note)=copy(id)?
+    if n==0 || n>240 {fail bloodshot.err(.Verify,"expected 1 to 240 pictures in $id")}
+    // The full-size source panel is the lossless replay verified by tests/redraw.
+    let clips:Vec<Strip>=[load("$id/finished.mov",n,mut sources)?,load("$id/preview.mp4",n,mut sources)?]
+    let error:Vec<Line>=[metrics("$id/preview/frames.json",n)?]
+    let missing=run.reference.failed
+    if missing.is_empty() {
+        clips.push(load("$id/original/code/remake.mp4",n,mut sources)?)
+        error.push(metrics("$id/reference/frames.json",n)?)
+    }
+    let ceiling=1.0f64
+    for line in error {
+        for value in line.values {ceiling=std.num.max(ceiling,value.ceil())}
+    }
+    Chapter {start:first,count:n,title,note,clips:move clips,error:move error,ceiling,missing:missing.clone()}
+}
+
+priv fn bar(mut v:ui.View<bloodshot.PreviewMsg>,id:str,x:f32,y:f32,w:f32,h:f32,ink:u32) {
+    let _=bloodshot.draw_panel(mut v,id,ui.Rect.new(x,y,w,h),
+        bloodshot.PanelSpec {radius:0.0,fill:ui.Color.from_rgb(ink,1.0)})
+}
+
+priv fn label(mut v:ui.View<bloodshot.PreviewMsg>,mut stage:bloodshot.Stage,
+        key:str,text:str,x:f32,y:f32,pt:f32,ink:u32) {
+    bloodshot.draw_text(mut v,mut stage,key,text,bloodshot.TextSpec {
+        x,y,size_pt:pt,face:ui.FACE_BOLD,ink:ui.Color.from_rgb(ink,1.0)})
+}
+
+priv fn lane(mut v:ui.View<bloodshot.PreviewMsg>,ch:Chapter,row:u64,frame:u64,y:f32,ink:u32) {
+    let space=1344.0f32/ch.count.to_f32()
+    let dim=if row==0 {0x2d6082u32} else {0x815640u32}
+    bar(mut v,"zero$row",496.0,y+62.0,1344.0,2.0,0x2b3a50)
+    if row<ch.error.len() {
+        let values=ch.error[row].values
+        for j in 0..ch.count {
+            let height=std.num.max(1.0f32,60.0f32*(values[j]/ch.ceiling).to_f32())
+            let x=496.0+space*j.to_f32()
+            bar(mut v,"point$row-$j",x,y+62.0-height,space-1.0,height,if j<=frame {ink} else {dim})
+        }
+    }
+}
+
+impl bloodshot.Painter for Study {
+    fn draw(r:Study,s:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let k=0u64
+        let n=r.chapters.len()
+        while k+1<n && r.chapters[k+1].start<=s.frame {k+=1}
+        let ch=r.chapters[k]
+        let i=std.num.min(ch.count-1,s.frame-ch.start)
+        let style=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(0x0a111d,1.0))})
+        v.stack("artboard",ui.Box {style,w:.Fill,h:.Fill}) {mut v =>
+            bar(mut v,"mark-a",80.0,53.0,8.0,26.0,BLUE)
+            bar(mut v,"mark-b",94.0,44.0,8.0,35.0,BLUE)
+            bar(mut v,"mark-c",108.0,35.0,8.0,44.0,BLUE)
+            label(mut v,mut stage,"brand","Rea for Bloodshot",138.0,37.0,33.0,PAPER)
+            label(mut v,mut stage,"kind","PREVIEW COMPARISON",532.0,48.0,20.0,MUTED)
+            label(mut v,mut stage,"chapter","${two(k+1)}  /  ${two(n)}",1720.0,43.0,25.0,PAPER)
+            let step=380.0f32/n.to_f32()
+            for j in 0..n {
+                bar(mut v,"tick$j",1300.0+j.to_f32()*step,57.0,step-6.0,8.0,
+                    if j==k {BLUE} else if j<k {0x35566e} else {0x222f40})
+            }
+            bar(mut v,"rule",80.0,105.0,1760.0,2.0,0x223148)
+            label(mut v,mut stage,"title",ch.title,78.0,127.0,68.0,PAPER)
+            label(mut v,mut stage,"note",ch.note,80.0,222.0,27.0,MUTED)
+            label(mut v,mut stage,"count","${ch.count} / ${ch.count}",1530.0,137.0,47.0,BLUE)
+            label(mut v,mut stage,"proof","Frames after recovery",1534.0,205.0,23.0,MUTED)
+
+            for j in 0..3u64 {
+                let x=80.0+600.0*j.to_f32()
+                let text=if j==0 {"Source"} else if j==1 {"Rea for Bloodshot"} else {"Rea Video"}
+                let ink=if j==0 {PAPER} else if j==1 {BLUE} else {PEACH}
+                bar(mut v,"accent$j",x,310.0,7.0,26.0,ink)
+                label(mut v,mut stage,"head$j",text,x+20.0,300.0,31.0,ink)
+                if j<ch.clips.len() {
+                    let strip=ch.clips[j]
+                    stage.video(strip.art,strip.starts[i],ui.Rect.new(x,360.0,560.0,315.0),1.0)
+                } else {
+                    bar(mut v,"absent",x,360.0,560.0,315.0,0x141f2e)
+                    label(mut v,mut stage,"empty","No preview",x+48.0,455.0,43.0,PAPER)
+                    let why=if ch.missing=="decompose" {"Analysis stopped"} else {"Code render stopped"}
+                    label(mut v,mut stage,"reason",why,x+50.0,524.0,26.0,MUTED)
+                }
+                let row=if j==0 {"Frame  ${three(i)}   /   ${three(ch.count-1)}"}
+                    else if j<ch.clips.len() {"Mean error    ${decimal(ch.error[j-1].mean)}"} else {"Unpaired"}
+                label(mut v,mut stage,"average$j",row,x,694.0,26.0,PAPER)
+            }
+            bar(mut v,"axis",80.0,757.0,1760.0,2.0,0x223148)
+            label(mut v,mut stage,"axisTitle","ERROR BY FRAME",80.0,786.0,20.0,MUTED)
+            label(mut v,mut stage,"hint","Lower is closer. Both previews use the same scale.",496.0,783.0,22.0,MUTED)
+            label(mut v,mut stage,"scale","0 to ${ch.ceiling.to_u64()}",1682.0,783.0,22.0,MUTED)
+            for j in 0..2u64 {
+                let y=834.0+80.0*j.to_f32()
+                let tone=if j==0 {BLUE} else {PEACH}
+                let value=if j<ch.error.len() {decimal(ch.error[j].values[i])} else {"–"}
+                let name=if j==0 {"Bloodshot"} else {"Rea Video"}
+                label(mut v,mut stage,"tool$j",name,80.0,y+16.0,27.0,tone)
+                label(mut v,mut stage,"error$j",value,320.0,y+16.0,27.0,PAPER)
+                lane(mut v,ch,j,i,y,tone)
+            }
+            let cursor=496.0+1344.0*(i.to_f32()+0.5)/ch.count.to_f32()
+            // Give the playhead two visible handles. Both rows share this frame.
+            bar(mut v,"frame-line",cursor-2.0,828.0,4.0,162.0,PAPER)
+            bar(mut v,"frame-top",cursor-10.0,819.0,20.0,10.0,PAPER)
+            bar(mut v,"frame-bottom",cursor-10.0,989.0,20.0,10.0,PAPER)
+            label(mut v,mut stage,"foot","Uncorrected H.264 previews    /    Mean absolute BGRA error, measured before this review encode",
+                80.0,1018.0,21.0,MUTED)
+        }
+    }
+}
+
+priv fn play() -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+    std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    let raw=bloodshot.read_text_file("pictures.json")?
+    let inputs=std.json.decode<Vec<Run>>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    if inputs.is_empty() || inputs.len()>9 {fail bloodshot.err(.Cli,"expected one to nine corpus clips")}
+    let sources=Vec.new_linear<bloodshot.VideoSource>()
+    defer {for src in move sources {src.close()}}
+    let chapters:Vec<Chapter>=[]
+    let cuts:Vec<u64>=[]
+    let frames=0u64
+    for id in ["actor","scroll","cards","ref","pan","layers","motion","fish","insert"] {
+        for run in inputs {
+            if run.id==id {
+                let ch=chapter(run,frames,mut sources)?
+                if frames!=0 {cuts.push(stamp(frames))}
+                frames+=ch.count
+                chapters.push(move ch)
+                break
+            }
+        }
+    }
+    if chapters.len()!=inputs.len() {fail bloodshot.err(.Cli,"unknown or repeated corpus input")}
+    let seq=bloodshot.Seq.new()
+    seq.seek(stamp(frames))
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
+        scale:.OneX,fps:bloodshot.Fps(FPS),shutter_samples:bloodshot.SubSamples(1u8),shutter_deg:bloodshot.ShutterDeg(0u16)}
+    let scene=bloodshot.Scene<Study> {title:"How close is the drawing?",spec,duration_ns:stamp(frames),
+        tl:seq.compile_timeline()?,rig:Study {chapters:move chapters},cuts:move cuts,audio:[],auto_glide:false}
+    bloodshot.run_cli(scene)
+}
+
+pub fn main() -> u8 {
+    provide {bloodshot.FilmHost} {
+        try {play()?} catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}
+
+test "fractional error stays visible and the review runs at 24 exposures per second" {
+    assert decimal(0.0)=="0.00" && decimal(0.004)=="<0.01"
+    assert decimal(8.237)=="8.24" && decimal(19.9999)=="20.00"
+    assert stamp(96)==4000000000 && three(4)=="004" && three(239)=="239"
+}

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Measure each drawing before correction. This optional comparison requires
+# a local Rea Video CLI and the constant-cadence inputs from tests/corpus.
+set -Eeuo pipefail
+umask 077
+if [[ $# != 3 || ! -f "$1/cases.json" || ! -x "$2" || -e "$3" ]]; then
+    echo 'Usage: tests/redraw CORPUS_DIR /absolute/path/to/rea-video NEW_DIR' >&2
+    exit 2
+fi
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+corpus="$(realpath -- "$1")"
+ref="$(realpath -- "$2")"
+mkdir -- "$3"
+out="$(realpath -- "$3")"
+rea="$root/rea"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2 HF_HUB_OFFLINE=1 UV_OFFLINE=true
+jq -e '.version==1 and (.cases|length>0) and
+       ([.cases[].id]|unique|length)==(.cases|length) and
+       all(.cases[]; (.id|test("^[a-z0-9_-]+$")) and .source==(.id+".mkv") and
+                     (.truth.frames|type=="number" and .>0 and .==floor))' "$corpus/cases.json" >/dev/null
+
+score() {
+    local file="$1" dest="$2"
+    "$rea" compare "$src" "$file" -o "$dest" >"$dest.json"
+    jq -e --argjson n "$frames" '.compared==$n and .verdict.frame_count==$n and
+        .verdict.candidate_frames==$n and .verdict.dimensions_match' "$dest.json" >/dev/null
+    jq -n --slurpfile m "$dest/frames.json" --slurpfile c "$dest.json" \
+        '($c[0].verdict) as $v | $m[0] |
+        {compared:length, exact_frames:$v.matched_frames,
+         timing_errors:$v.timing_errors, duration_matches:$v.duration_matches,
+         mean_bgra_error:(map(.mae)|add / length), mean_sampled_ssim:(map(.sampled_ssim)|add / length),
+         peak_error_frame:$c[0].worst.frame}' >"$dest/score.json"
+}
+
+while read -r -u 3 id frames; do
+    path="$out/$id"
+    mkdir "$path"
+    src="$corpus/$id.mkv"
+    hash="$(sha256sum <"$src" | cut -d' ' -f1)"
+    fps="$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "$src")"
+    [[ $fps =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]]
+    echo "Scoring $id at $fps"
+    (
+        cd "$path"
+        "$rea" decompose "$src" -o take >import.json
+        "$rea" code-remake take -o project >code.json
+        "$rea" render project/editor --edit -o layers.mov >edit.json
+        "$rea" render project/editor -o finished.mov >play.json
+        "$rea" verify "$src" finished.mov --bgra >delivery.json
+        jq -e --argjson n "$frames" '.exact and .matched_frames==$n and .timing_errors==0' delivery.json >/dev/null
+        score project/base.mov base
+        score layers.mov layers
+        # H.264 is a preview only. Keep one sample per input picture at
+        # nominal rate. Save clock differences independently of appearance.
+        ffmpeg -nostdin -n -v error -xerror -filter_threads 1 -i layers.mov -map 0:v:0 -an \
+            -vf "settb=${fps#*/}/${fps%/*},setpts=N" -r "$fps" -fps_mode cfr \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium -threads:v 6 preview.mp4
+        score preview.mp4 preview
+        stage=decompose
+        status=0
+        "$ref" decompose "$src" -o original --lang en --no-stems --no-ocr --no-asr --no-vlm --workers 1 \
+            >original.log 2>&1 || status=$?
+        if ((status == 0)); then
+            stage=code-remake
+            "$ref" code-remake original --no-compare >original-code.log 2>&1 || status=$?
+        fi
+        if ((status == 0)); then
+            score original/code/remake.mp4 reference
+            report=reference/score.json
+        else
+            echo "Rea Video $stage exited $status on $id. The case is unpaired." >&2
+            jq -n --arg stage "$stage" --argjson status "$status" '{failed:$stage,exit:$status}' >failure.json
+            report=failure.json
+        fi
+        test "$(sha256sum <"$src" | cut -d' ' -f1)" = "$hash"
+        jq -n --arg id "$id" --arg hash "$hash" --arg fps "$fps" \
+            --slurpfile b base/score.json --slurpfile l layers/score.json --slurpfile p preview/score.json \
+            --slurpfile r "$report" --slurpfile d delivery.json \
+            '{id:$id,sha256:$hash,rate:$fps,base:$b[0],layers:$l[0],preview:$p[0],reference:$r[0],
+              recovered:$d[0].matched_frames}' >result.json
+    )
+done 3< <(jq -r '.cases[]|[.id,.truth.frames]|@tsv' "$corpus/cases.json")
+jq -s --argjson total "$(jq '.cases|length' "$corpus/cases.json")" '
+    if length!=$total then error("Incomplete case set") else sort_by(.id) end' \
+    "$out"/*/result.json >"$out/pictures.json"
+echo "$out/pictures.json"

@@ -1,0 +1,269 @@
+namespace rea
+
+// A viewport can move under fixed panels and a small moving subject.
+// A majority match is a proposed step only. Check every pixel after
+// registering the complete run, before adding any layers to the project.
+priv fn common_step(a:[u8], b:[u8], w:u64, h:u64) -> Option<Motion> {
+    if w<68 || h<68 || w*h>2097152 {return .None}
+    let points:Vec<u64>=[]
+    for y in 0..11u64 {
+        let row=(h-35)*y/10
+        for x in 0..11u64 {
+            let at=4*((row+17)*w+17+(w-35)*x/10)
+            if a.load_u32_le(at)!=b.load_u32_le(at) {points.push(at)}
+        }
+    }
+    if points.len()<40 {return .None}
+    let best=0u64
+    let next=0u64
+    let result=Motion {}
+    let origin=4*(w+1)*16
+    let threshold=(6*points.len()+9)/10
+    for row in 0..33u64 {
+        for col in 0..33u64 {
+            if row==16 && col==16 {continue}
+            let offset=4*(row*w+col)
+            let misses=0u64
+            for at in points {
+                let pos=at-origin+offset
+                if a.load_u32_le(at)!=b.load_u32_le(pos) ||
+                    a.load_u32_le(at-4)!=b.load_u32_le(pos-4) ||
+                    a.load_u32_le(at+4*w)!=b.load_u32_le(pos+4*w) {
+                    misses+=1
+                    if misses>points.len()-threshold {break}
+                }
+            }
+            let count=points.len()-misses
+            if count<threshold {continue}
+            if count>best {
+                next=best
+                best=count
+                result=Motion {x:col.to_f64()-16.0,y:row.to_f64()-16.0,
+                    inliers:count,confidence:count.to_f64()/points.len().to_f64()}
+            } else {next=std.num.max(next,count)}
+        }
+    }
+    if best*10<7*points.len() || (best-next)*10<points.len() {return .None}
+    .Some(result)
+}
+
+// Merge adjacent horizontal runs with identical endpoints. Tiny islands
+// that happen to hold the same value stay in the camera test.
+priv fn still_windows(unchanged:[bool], w:u64, h:u64) -> Option<Vec<Window>> {
+    let runs:Vec<Window>=[]
+    for y in 0..h {
+        let x=0u64
+        while x<w {
+            if !unchanged[y*w+x] {x+=1;continue}
+            let left=x
+            while x<w && unchanged[y*w+x] {x+=1}
+            if x-left<3 {continue}
+            let joined=for r in mut runs {
+                if r.y+r.h==y && r.x==left && r.w==x-left {
+                    r.h+=1
+                    break true
+                }
+            } else {false}
+            if !joined {
+                if runs.len()>=32 {return .None}
+                runs.push(Window {x:left,y,w:x-left,h:1})
+            }
+        }
+    }
+    let kept:Vec<Window>=[]
+    let area=0u64
+    for r in runs {
+        if r.h<3 || r.w*r.h<24 {continue}
+        area+=r.w*r.h
+        kept.push(r)
+    }
+    if area*2>w*h {return .None}
+    .Some(move kept)
+}
+
+priv fn view_offset(o:Origin,m:Motion) -> Origin {
+    Origin {x:(o.x.to_f64()-m.x.round()).to_u64(),y:(o.y.to_f64()-m.y.round()).to_u64()}
+}
+
+@derive(Copy)
+priv struct MovingBounds {
+    x0:u64=std.u64.MAX
+    y0:u64=std.u64.MAX
+    x1:u64=0
+    y1:u64=0
+    area:u64=0
+}
+
+priv fn MovingBounds.note(mut f:MovingBounds,x:u64,y:u64) {
+    f.x0=std.num.min(f.x0,x)
+    f.x1=std.num.max(f.x1,x+1)
+    f.y0=std.num.min(f.y0,y)
+    f.y1=std.num.max(f.y1,y+1)
+    f.area+=1
+}
+
+priv fn MovingBounds.bounds(f:MovingBounds) -> u64 {
+    if f.area==0 {0} else {(f.x1-f.x0)*(f.y1-f.y0)}
+}
+
+priv struct Overlays {
+    fixed:Vec<Window>
+    stencil:Option<Stencil>
+}
+
+priv fn separate_pan(p:Project,k:u64,o:Origin,stride:u64,mut strip:Vec<u8>,
+        mut src:bloodshot.VideoSource) -> Option<Overlays> needs {bloodshot.Host} fails {bloodshot.Error} {
+    let w=p.clock.width
+    let h=p.clock.height
+    let start=p.plates[k]
+    let stop=start
+    while stop<p.poses.len() && p.poses[stop].plate==.Some(k) {
+        if p.poses[stop].drawing.is_some() || p.poses[stop].separated {return .None}
+        stop+=1
+    }
+    if strip.len()>8388608*4 || start>=stop || stop-start<5 || stop-start>240 || w*h>2097152 || w>4096 || h>4096 {return .None}
+    let pixels=std.bytes.Bytes.zeroed(src.info.frame_bytes())
+    let first=std.bytes.Bytes.zeroed(src.info.frame_bytes())
+    let frame=first.slice_mut(0,first.len())
+    read_frame(mut src,start,mut frame)?
+    let same=Vec.filled(w*h,true)
+    for i in (start+1)..stop {
+        let raw=pixels.slice_mut(0,pixels.len())
+        read_frame(mut src,i,mut raw)?
+        for j in 0..w*h {
+            if raw[4*j+3]!=255 || frame[4*j+3]!=255 {return .None}
+            if same[j] && raw.load_u32_le(4*j)!=frame.load_u32_le(4*j) {same[j]=false}
+        }
+    }
+    let .Some(fixed)=still_windows(same.view_of(),w,h) else {return .None}
+    let exclude=Vec.filled(w*h,false)
+    for r in fixed {
+        for y in r.y..r.y+r.h {for x in r.x..r.x+r.w {exclude[y*w+x]=true}}
+    }
+
+    // A fixed-color layer toggles between at most two values at a
+    // registered position. Their order depends on which side of the
+    // moving subject reveals the background first.
+    let backs=Vec.filled(strip.len()/4,0u32)
+    let other=Vec.filled(backs.len(),0u32)
+    let motion=false
+    for i in start..stop {
+        let raw=pixels.slice_mut(0,pixels.len())
+        read_frame(mut src,i,mut raw)?
+        let base=view_offset(o,p.poses[i].motion)
+        for y in 0..h {
+            let row=(y+base.y)*stride+base.x
+            for x in 0..w {
+                let screen=y*w+x
+                if exclude[screen] {continue}
+                let at=row+x
+                let color=raw.load_u32_le(4*screen)
+                if backs[at]==0 {backs[at]=color}
+                else if backs[at]!=color {
+                    if other[at]!=0 && other[at]!=color {return .None}
+                    other[at]=color
+                    motion=true
+                }
+            }
+        }
+    }
+    let coating:Option<PaintFit>=.None
+    if motion {
+        coating=recover_backdrop(mut backs,other.view_of(),stride)
+        if coating.is_none() {return .None}
+    }
+    for at in 0..backs.len() {
+        if backs[at]==0 {continue}
+        for c in 0..4u64 {strip[4*at+c]=component(backs[at],(c*8).to_u32()).to_u8()}
+    }
+    if !motion {
+        if fixed.is_empty() {return .None}
+        return .Some(Overlays {fixed:move fixed,stencil:.None})
+    }
+
+    // Require sustained, localized motion. A single damaged pixel,
+    // an isolated flash or a field of texture noise cannot become a track.
+    let views:Vec<Silhouette>=[]
+    let samples=0u64
+    for i in start..stop {
+        let raw=pixels.slice_mut(0,pixels.len())
+        read_frame(mut src,i,mut raw)?
+        let base=view_offset(o,p.poses[i].motion)
+        let patch=Silhouette {}
+        for y in 0..h {
+            let row=(y+base.y)*stride+base.x
+            for x in 0..w {
+                let j=y*w+x
+                if !exclude[j] && raw.load_u32_le(4*j)!=strip.view_of().load_u32_le(4*(row+x)) {
+                    patch.bounds.note(x,y)
+                    patch.samples.push((y*w+x).to_u32())
+                }
+            }
+        }
+        let b=patch.bounds
+        samples+=b.area
+        if b.area<12 || b.area*10>w*h || b.bounds()*5>w*h || b.area*6<b.bounds() || samples>8388608 {
+            return .None
+        }
+        views.push(move patch)
+    }
+    let .Some(paint)=coating else {return .None}
+    let .Some(stencil)=recover_stencil(views,w,h,exclude.view_of(),paint) else {return .None}
+    .Some(Overlays {fixed:move fixed,stencil:.Some(move stencil)})
+}
+
+// Held art and moving art have separate rolls. A tall held bar should
+// not force a small moving fragment to occupy that height on disk.
+@derive(Copy)
+priv struct PanShelf {
+    held:Option<u64>=.None
+    moving:Option<u64>=.None
+    first_lane:u64
+}
+
+priv fn reserve_roll(mut s:PanShelf, mut p:Project, held:bool) -> u64 {
+    let current=if held {s.held} else {s.moving}
+    if current is .Some(k) {return k}
+    let k=p.rolls.len()
+    p.rolls.push(Roll {})
+    if held {s.held=.Some(k)} else {s.moving=.Some(k)}
+    k
+}
+
+priv fn PanShelf.place(mut s:PanShelf,mut p:Project,first:u64,stop:u64,lane:u64,r:Window,move stencil:Option<Stencil>) {
+    let held=stencil.is_none()
+    let k=reserve_roll(mut s,mut p,held)
+    let a=Piece {start:first,end:stop,sample:first,hold:held,lane,kind:if held {"graphic"} else {"motion"},
+        x:r.x,y:r.y,width:r.w,height:r.h,roll:k,index:p.rolls[k].frames,stencil:move stencil}
+    p.rolls[k].width=std.num.max(p.rolls[k].width,padded_size(r.w))
+    p.rolls[k].height=std.num.max(p.rolls[k].height,padded_size(r.h))
+    p.rolls[k].frames+=a.length()
+    p.pieces.push(move a)
+}
+
+priv fn install_surfaces(mut s:PanShelf,mut p:Project,k:u64,move art:Overlays) -> bool {
+    let count=art.fixed.len()+if art.stencil.is_some() {1} else {0}
+    let needed=0u64
+    if s.held.is_none() && !art.fixed.is_empty() {needed+=1}
+    if s.moving.is_none() && art.stencil.is_some() {needed+=1}
+    if count+s.first_lane>16 || count+p.pieces.len()>8192 || needed+p.rolls.len()>16 {return false}
+    let first=p.plates[k]
+    let stop=first
+    while stop<p.poses.len() && p.poses[stop].plate==.Some(k) {
+        p.poses[stop].separated=true
+        stop+=1
+    }
+    let lane=s.first_lane
+    if art.stencil is .Some(sprite) {
+        let pos=sprite.path[0]
+        let r=Window {x:pos.x,y:pos.y,w:0,h:0}
+        for band in sprite.bands {
+            r.w=std.num.max(r.w,band.x+band.w)
+            r.h=std.num.max(r.h,band.y+band.h)
+        }
+        s.place(mut p,first,stop,lane,r,.Some(move sprite))
+        lane+=1
+    }
+    for panel in art.fixed {s.place(mut p,first,stop,lane,panel,.None);lane+=1}
+    true
+}

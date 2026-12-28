@@ -1,0 +1,137 @@
+namespace rea
+
+/// A single solid, possibly translucent paint over a moving background.
+/// Witnesses count registered positions seen in both states. Inferred
+/// positions have an algebraic estimate under paint, never an observation.
+@derive(Copy,std.Json)
+pub struct PaintFit {
+    pub rgb:u32
+    pub alpha:u32
+    pub witnesses:u64
+    pub inferred:u64=0
+}
+
+@derive(Copy)
+priv struct Toggle { x:u32, y:u32 }
+
+@inline priv fn component(c:u32, shift:u32) -> u32 { (c>>shift)&255u32 }
+
+@inline priv fn blend_byte(back:u32, front:u32, alpha:u32) -> u32 {
+    (back*(255u32-alpha) + front*alpha + 127u32)/255u32
+}
+
+priv fn blend_over(back:u32, paint:PaintFit) -> u32 {
+    let color=0xff000000u32
+    for s in [0u32,8u32,16u32] {
+        color|=blend_byte(component(back,s),component(paint.rgb,s),paint.alpha)<<s
+    }
+    color
+}
+
+// Both orders are possible. At a given opacity, each channel needs a
+// single shared ink value for every pair. Reject underdetermined samples.
+priv fn fit_channel(samples:Vec<Toggle>, shift:u32, alpha:u32) -> Option<u32> {
+    let best:Option<u32>=.None
+    for ink in 0u32..256u32 {
+        let fits=for p in samples {
+            let x=component(p.x,shift)
+            let y=component(p.y,shift)
+            if blend_byte(x,ink,alpha)!=y && blend_byte(y,ink,alpha)!=x {break false}
+        } else {true}
+        if fits {
+            if best.is_some() {return .Some(256u32)}
+            best=.Some(ink)
+        }
+    }
+    best
+}
+
+priv fn shared_ink(a:[u32], b:[u32], witnesses:u64) -> Option<PaintFit> {
+    if a.len()!=b.len() || witnesses<32 {return .None}
+    let samples:Vec<Toggle>=[]
+    let stride=(witnesses+255)/256
+    let counter=0u64
+    let lower=1u32
+    for j in 0..b.len() {
+        if b[j]==0 {continue}
+        if counter%stride==0 {
+            samples.push(Toggle {x:a[j],y:b[j]})
+            for s in [0u32,8u32,16u32] {
+                let x=component(a[j],s)
+                let y=component(b[j],s)
+                lower=std.num.max(lower,if x>y {x-y} else {y-x})
+            }
+        }
+        counter+=1
+    }
+    if counter!=witnesses {return .None}
+    let fitted:Option<PaintFit>=.None
+    for alpha in lower..256u32 {
+        let .Some(green)=fit_channel(samples,8u32,alpha) else {continue}
+        let .Some(blue)=fit_channel(samples,0u32,alpha) else {continue}
+        let .Some(red)=fit_channel(samples,16u32,alpha) else {continue}
+        // A second opacity with unresolved channels also makes the
+        // sampled evidence ambiguous. Do not guess a preferred solution.
+        if red>255 || green>255 || blue>255 {return .None}
+        let model=PaintFit {rgb:blue|(green<<8)|(red<<16),alpha,witnesses}
+        // Channel evidence must agree on which color is underneath.
+        let consistent=for p in samples {
+            if blend_over(p.x,model)!=p.y && blend_over(p.y,model)!=p.x {break false}
+        } else {true}
+        if consistent {
+            if fitted.is_some() {return .None}
+            fitted=.Some(model)
+        }
+    }
+    fitted
+}
+
+// Estimate one compatible background color, including the quantization
+// step. Only use it between witnessed edges of the same paint. An opaque
+// mix cannot supply any information about a hidden color.
+priv fn unmix(color:u32, fit:PaintFit) -> Option<u32> {
+    if fit.alpha==255 || color==0 {return .None}
+    let residual=255u32-fit.alpha
+    let back=0xff000000u32
+    for s in [0u32,8u32,16u32] {
+        let want=component(color,s)*255u32
+        let cover=component(fit.rgb,s)*fit.alpha
+        let left=if want>cover {want-cover} else {0u32}
+        let value=std.num.min(255u32,(left+residual/2u32)/residual)
+        back|=value<<s
+    }
+    if blend_over(back,fit)!=color || back==color {return .None}
+    .Some(back)
+}
+
+// All nonzero samples are opaque BGRA. Zero is reserved for never seen.
+priv fn recover_backdrop(mut base:Vec<u32>, other:[u32], stride:u64) -> Option<PaintFit> {
+    if stride==0 || base.len()%stride!=0 || other.len()!=base.len() {return .None}
+    let count=0u64
+    for value in other {if value!=0 {count+=1}}
+    let .Some(fit)=shared_ink(base.view_of(),other,count) else {return .None}
+    for j in 0..base.len() {
+        if other[j]==0 {continue}
+        if blend_over(other[j],fit)==base[j] {base[j]=other[j]}
+        else if blend_over(base[j],fit)!=other[j] {return .None}
+    }
+    if fit.alpha<255 {
+        for row in 0..(base.len()/stride) {
+            let begin:Option<u64>=.None
+            for x in 0..stride {
+                let j=row*stride+x
+                if other[j]!=0 {
+                    if begin is .Some(start) {
+                        for at in start..j {
+                            let .Some(value)=unmix(base[at],fit) else {return .None}
+                            base[at]=value
+                            fit.inferred+=1
+                        }
+                    }
+                    begin=.Some(j+1)
+                } else if begin.is_some() && unmix(base[j],fit).is_none() {begin=.None}
+            }
+        }
+    }
+    .Some(fit)
+}

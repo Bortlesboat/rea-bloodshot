@@ -1,0 +1,116 @@
+namespace rea
+
+priv fn toggle_fields(ink:PaintFit) -> (Vec<u32>,Vec<u32>) {
+    let a:Vec<u32>=[]
+    let b:Vec<u32>=[]
+    for i in 0u32..192u32 {
+        let c=0xff000000u32|i|(((i*71u32)&255u32)<<8)|(((i*43u32)&255u32)<<16)
+        let mixed=blend_over(c,ink)
+        a.push(if i%2u32==0 {c} else {mixed})
+        b.push(if i%2u32==0 {mixed} else {c})
+    }
+    (move a,move b)
+}
+
+test "two-way observations recover one ink and reject a broken witness" {
+    for alpha in [107u32,201u32,254u32,255u32] {
+        let chosen=PaintFit {rgb:0x3465df,alpha,witnesses:192}
+        let (first,other)=toggle_fields(chosen)
+        let fit=shared_ink(first.view_of(),other.view_of(),192)
+        assert fit.is_some()
+        let actual=fit ?? PaintFit {rgb:0,alpha:0,witnesses:0}
+        assert actual.rgb==chosen.rgb && actual.alpha==chosen.alpha
+        assert shared_ink(first.view_of(),other.view_of(),31).is_none()
+        // Even indices change the covered sample, including for opaque ink.
+        other[96]=0xff010203u32
+        assert recover_backdrop(mut first,other.view_of(),16).is_none()
+    }
+}
+
+test "a single flat pair cannot disambiguate color and opacity" {
+    let a=Vec.filled(64,0xff363636u32)
+    let b=Vec.filled(64,0xff777777u32)
+    assert shared_ink(a.view_of(),b.view_of(),64).is_none()
+    assert recover_backdrop(mut a,b.view_of(),0).is_none()
+}
+
+test "inverse colors are bracketed on one row and must recompose exactly" {
+    let ink=PaintFit {rgb:0xebae4c,alpha:153,witnesses:192}
+    let (base,other)=toggle_fields(ink)
+    let hidden=blend_over(0xff354658u32,ink)
+    for i in [0u64,15,16,40] {base[i]=hidden;other[i]=0}
+    let fit=recover_backdrop(mut base,other.view_of(),16)
+    assert fit.is_some()
+    assert (fit ?? ink).inferred==1
+    assert base[0]==hidden && base[15]==hidden && base[16]==hidden
+    assert base[40]!=hidden && blend_over(base[40],ink)==hidden
+    let solid=PaintFit {alpha:255,..ink}
+    assert unmix(0xffebae4cu32,solid).is_none()
+    assert unmix(0xff000000u32,ink).is_none()
+}
+
+test "integer registration tolerates a fixed header but rejects repeating stripes" {
+    let a=Vec.zeroed_u8(96*96*4)
+    let b=Vec.zeroed_u8(96*96*4)
+    for y in 24..96u64 {
+        for x in 0..96u64 {
+            let at=4*(y*96+x)
+            a[at]=(x%4).to_u8()
+            a[at+1]=y.to_u8()
+            b[at]=((x+3)%4).to_u8()
+            b[at+1]=(y+2).to_u8()
+        }
+    }
+    assert common_step(a.view_of(),b.view_of(),96,96).is_none()
+    for y in 24..96u64 {
+        for x in 0..96u64 {
+            let at=4*(y*96+x)
+            a[at]=x.to_u8()
+            b[at]=(x+3).to_u8()
+        }
+    }
+    let shift=common_step(a.view_of(),b.view_of(),96,96) ?? Motion {}
+    assert shift.x== -3.0 && shift.y== -2.0 && shift.confidence>=0.7
+}
+
+test "stencil recovery refuses two indistinguishable placements behind posts" {
+    let views:Vec<Silhouette>=[]
+    let fixed=Vec.filled(12*6,false)
+    for y in 0..6u64 {
+        fixed[y*12+4]=true
+        fixed[y*12+6]=true
+    }
+    for i in 0..5u64 {
+        let x=if i==4 {5u64} else {i%2}
+        let width=if i==4 {1u64} else {2u64}
+        let sample=Silhouette {bounds:MovingBounds {x0:x,x1:x+width,y0:0,y1:6,area:width*6}}
+        for y in 0..6u64 {
+            for j in x..x+width {sample.samples.push((y*12+j).to_u32())}
+        }
+        views.push(move sample)
+    }
+    let paint=PaintFit {alpha:204,rgb:0x725411,witnesses:64}
+    assert recover_stencil(views,12,6,fixed.view_of(),paint).is_none()
+    for y in 0..6u64 {fixed[y*12+4]=false}
+    let answer=recover_stencil(views,12,6,fixed.view_of(),paint)
+    assert answer.is_some()
+    if answer is .Some(s) {
+        assert s.hidden==6 && s.bands.len()==1 && s.path[4].x==5 && s.path[4].y==0
+    }
+}
+
+test "stencil bounds and repeated bands fail before drawing" {
+    let p=Project {clock:Clock {width:128,height:128,codec:"png",format:"bgra",num:1,den:24,
+        pts:[0,1],duration:2,variable:false},cuts:[0],poses:[Pose {},Pose {}]}
+    let a=Piece {start:0,end:2,sample:0,x:4,y:6,width:15,height:24,hold:false,lane:8,kind:"motion"}
+    let s=Stencil {paint:PaintFit {rgb:0x871933,alpha:132,witnesses:189},
+        bands:[PaintBand {x:0,y:0,w:15,h:24}],path:[Origin {x:4,y:6}, Origin {x:10,y:8}]}
+    assert valid_stencil(s,a,p)
+    s.path[0].x=114
+    assert !valid_stencil(s,a,p)
+    s.path[0].x=4
+    s.bands.push(PaintBand {x:3,y:7,w:2,h:1})
+    assert !valid_stencil(s,a,p)
+    s.bands[1].w=std.u64.MAX
+    assert !valid_stencil(s,a,p)
+}
