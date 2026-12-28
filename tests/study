@@ -2,6 +2,16 @@
 # Exercise the complete offline route before optional Studio dependencies.
 set -Eeuo pipefail
 umask 077
+review=
+if [[ $# != 0 ]];then
+    if [[ $# != 2 || $1 != --save-review || -z $2 ]];then
+        echo 'Usage: tests/study [--save-review NEW.html]' >&2
+        exit 2
+    fi
+    review="$2"
+    if [[ "$review" != /* ]];then review="$PWD/$review";fi
+    if [[ -L "$review" || -e "$review" ]];then echo 'Review destination exists' >&2;exit 1;fi
+fi
 root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
 . "$root/scripts/environment"
 rea="$root/target/rea"
@@ -80,4 +90,7 @@ jq '.clock_sha256=""' brief/study.json >invalid
 mv invalid brief/study.json
 reject study film.mp4 --copy-aac --from-study brief -o bad
 test -z "$(find "$tmp" -name '.rea-*' -print -quit)"
+if [[ -n "$review" ]];then
+    (set -C;cat voice.html >"$review")
+fi
 echo 'PASS  native compact study, source-bound replay, verified delivery and rollback'

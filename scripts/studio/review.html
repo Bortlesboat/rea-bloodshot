@@ -24,14 +24,23 @@ h3{font-size:13px;letter-spacing:.4px;margin:19px 0 5px}p{margin:6px 0 13px;over
 .stamp{color:#315293}.flag{padding:8px 12px;margin:8px 0;background:#fff4d6;color:#745014;border-left:3px solid #e0a108}
 label{display:block;font-size:13px;color:#485a70;font-weight:600;margin-top:11px}select,input,textarea{display:block;margin:4px 0;width:100%;color:var(--ink);font-weight:400}select{display:flex;justify-content:space-between;align-items:center}select::picker-icon{margin-inline-start:auto}textarea{resize:vertical;min-height:70px}
 details{margin-top:16px;border-top:1px solid var(--rule);padding:12px 0 0}summary{font-weight:600;cursor:pointer}
-.excerpt{max-width:29rem;padding:10px 12px;margin-top:8px;border:1px solid var(--rule);border-radius:10px;background:#f8faff}
-.excerpt:focus{outline:2px solid var(--accent);outline-offset:1px}
-.cue{display:flex;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;margin-bottom:5px}
-.cue span{color:#465570}.cue b{font-size:15px}.wave{position:relative;display:flex;align-items:center;height:36px;margin:7px 1px 11px}
-.wave i{background:#3f71d5;flex:1;border-right:1px solid #f8faff;border-radius:1px}
-.wave b,.wave em{position:absolute;inset-block:0;width:2px;background:#ed7605}.wave em{background:#102039}
-#listen{margin-top:12px;font-weight:600;font-size:13px;color:#184cca}
-.evidence-audio{display:block;width:100%;height:34px}
+.excerpt{max-width:31rem;padding:11px 13px;margin:8px 1px 2px;border:1px solid var(--rule);border-radius:11px;background:#f8faff}
+.excerpt:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:#f3f7ff}
+.cue{display:flex;align-items:baseline;justify-content:space-between;gap:3px 13px;flex-wrap:wrap;margin:1px 0 8px}
+.cue span{color:#405471;font-size:13px}.cue b{font-size:16px}
+.deck{display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:44px}
+.deck button{display:grid;place-items:center;background:var(--accent);color:white;width:38px;height:38px;border:0;border-radius:50%;padding:0}
+.deck button:hover{background:#0a389e}.deck button:after{content:"";margin-left:3px;border:7px solid transparent;border-left:11px solid currentColor;border-right:none}
+.deck button.playing:after{margin:0;width:5px;height:13px;border:0;border-inline:4px solid currentColor}
+.deck time{color:#294977;font:600 12px/1.2 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.wave{position:relative;display:flex;align-items:center;height:44px;min-width:0;overflow:hidden;border-radius:3px}
+.wave i{background:#3667ca;flex:1;min-width:0;box-shadow:inset -1px 0 #f8faff99;border-radius:1px}
+.wave b,.wave em{position:absolute;top:2px;bottom:2px;width:2px;background:#ed7605}.wave em{background:#102039}
+.wave input{position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:ew-resize;outline:none}
+.wave:focus-within{outline:2px solid #6298e0;outline-offset:3px}
+.clock-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.clock-heading h2{margin:0}#listen{font-weight:600;font-size:13px;color:#184cca}
+.excerpt p{margin:5px 0;color:#9b3100}
 .event details{margin:2px 0 0}.event summary{font-size:12px;font-weight:500}.event .stamp{display:block}
 #marks .citation{display:grid;grid-template-columns:72px minmax(0,1fr) auto;align-items:start;gap:5px;margin-top:9px}
 #marks .citation>*{margin:0}#marks button{font-size:13px;padding:8px}#marks input{padding:8px 4px}
@@ -61,7 +70,7 @@ dialog::backdrop{background:rgb(9 18 35/.84)}
 <h1 id="headline"></h1><div id="hint" class="muted"></div>
 <div id="stills"></div><video hidden id="video" controls playsinline preload="metadata"></video>
 <section><h2>Picture evidence</h2><div id="observations"></div><div id="numbers"></div></section>
-<section><h2>On the clock</h2><div id="events"></div><button id="listen" hidden></button></section>
+<section><div class="clock-heading"><h2>On the clock</h2><button id="listen" hidden></button></div><div id="events"></div></section>
 <section id="paths"><h2>Tracked subjects</h2><div id="tracks"></div></section>
 </article>
 <aside><h2>Direction</h2><p class="muted">Check each suggestion against the frames. Export your edits before closing this page.</p><div id="form"></div><h3>Key actions</h3><p class="muted">Cite the frame where each action happens.</p><div id="marks"></div><button id="cite">Add action</button></aside>
@@ -147,7 +156,8 @@ if(checks.length){
   if(!target)return
   selected=idx
   $("listen").textContent=(idx+1)+" / "+checks.length+" · Next voice clip →"
-  target.focus({preventScroll:true})
+  const control=target.querySelector(".deck:not([hidden]) button")||target
+  control.focus({preventScroll:true})
   target.scrollIntoView({block:"center"})
  }
 }
@@ -167,30 +177,72 @@ function addExcerpt(detail,clip,words,frame,captions){
   add(label,"b",w.text)
   if(cue)add(label,"span","Caption · "+cue.text)
  }
- const wave=add(card,"div",undefined,"wave")
- wave.setAttribute("aria-hidden","true")
- const peak=Math.max(1,...clip.envelope)
- for(const v of clip.envelope)add(wave,"i").style.height=Math.max(4,100*v/peak)+"%"
- for(const t of clip.markers)add(wave,"b").style.left=(100*t/clip.samples)+"%"
- const head=add(wave,"em")
+ const label="excerpt near frame "+(words[0]?.frame??frame)
  const player=add(card,"audio",undefined,"evidence-audio")
- player.setAttribute("aria-label","Audio excerpt near frame "+(words[0]?.frame??frame))
- player.controls=true
- player.preload="none"
- player.src=Object.hasOwn(sounds,clip.file)?"data:audio/wav;base64,"+sounds[clip.file]:clip.file
+ const deck=add(card,"div",undefined,"deck")
+ const play=add(deck,"button")
+ const wave=add(deck,"div",undefined,"wave")
+ const peak=Math.max(1,...clip.envelope)
+ for(const v of clip.envelope)add(wave,"i").style.height=Math.max(4,90*v/peak)+"%"
+ for(const t of clip.markers)add(wave,"b").style.left=(100*t/clip.samples)+"%"
+ const head=add(wave,"em"),seek=add(wave,"input"),duration=add(deck,"time","")
+ seek.type="range"
+ seek.min=seek.value="0"
+ seek.step="0.001"
+ seek.disabled=true
+ seek.setAttribute("aria-label","Seek "+label)
+ play.setAttribute("aria-label","Play "+label)
+ play.onclick=()=>{
+  if(!player.paused){player.pause();return}
+  if(player.ended)player.currentTime=0
+  player.play().catch(e=>{if(e.name!=="AbortError")fallback()})
+ }
+ function fallback(){
+  if(deck.hidden)return
+  deck.hidden=true
+  player.controls=true
+  player.style.maxWidth="100%"
+  add(card,"p","Use the browser player or save the audio to listen offline.")
+  const link=add(card,"a","Save WAV")
+  link.href=player.src
+  link.download=clip.file.split("/").pop()
+ }
  function update(){
-  head.hidden=!player.currentTime||player.ended||!Number.isFinite(player.duration)
-  if(!head.hidden)head.style.left=100*player.currentTime/player.duration+"%"
+  const t=player.currentTime
+  if(!Number.isFinite(player.duration)||!player.duration)return
+  head.hidden=!t||player.ended
+  if(!head.hidden)head.style.left=Math.min(99,100*t/player.duration)+"%"
+  seek.value=player.ended?0:t
+  seek.setAttribute("aria-valuetext",Number(seek.value).toFixed(3)+" of "+player.duration.toFixed(3)+" seconds")
+ }
+ function ready(){
+  if(!Number.isFinite(player.duration)||!player.duration)return
+  seek.disabled=false
+  seek.max=player.duration
+  duration.textContent=player.duration.toFixed(2)+" s"
+  duration.title=clip.samples+" samples per channel"
+  update()
  }
  let animation=0
  function follow(){
   update()
   if(!player.paused&&!player.ended)animation=requestAnimationFrame(follow)
  }
+ function state(){
+  const playing=!player.paused&&!player.ended
+  play.classList.toggle("playing",playing)
+  play.setAttribute("aria-label",(playing?"Pause ":"Play ")+label)
+  cancelAnimationFrame(animation)
+  follow()
+ }
  head.hidden=true
- player.onplaying=()=>{cancelAnimationFrame(animation);follow()}
- player.onpause=()=>{cancelAnimationFrame(animation);update()}
- player.onseeked=player.onended=update
+ seek.oninput=()=>{player.currentTime=Number(seek.value);update()}
+ player.onloadedmetadata=player.ondurationchange=ready
+ player.onplay=player.onpause=player.onended=state
+ player.onseeked=update
+ player.onerror=fallback
+ player.preload="metadata"
+ player.src=Object.hasOwn(sounds,clip.file)?"data:audio/wav;base64,"+sounds[clip.file]:clip.file
 }
 function sync(){
  let n=0
