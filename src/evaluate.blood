@@ -47,12 +47,11 @@ priv fn label_path(root:str,file:str) -> str {
     if std.path.is_abs(file) {file.clone()} else {std.path.join(root,file)}
 }
 
-// Optional codecs for label files and Unicode transcripts live at the same
-// boundary as ASR. Send file names as separate arguments without a shell.
+// Only YAML requires the optional local label reader.
 priv fn label_adapter<T:std.Json>(extra:Vec<str>) -> T needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     let root=install_root()?
     if !(try std.sys.Fs.stat("$root/target/studio/bin/python")).is_ok() {
-        fail usage("run ./rea setup-tools to read YAML or speech labels")
+        fail usage("run ./rea setup-tools to read YAML labels")
     }
     let script=local_file("$root/scripts/studio/label_tools.py")?
     let args:Vec<str>=["run","--offline","--no-config","--no-project","--no-python-downloads",
@@ -64,10 +63,20 @@ priv fn label_adapter<T:std.Json>(extra:Vec<str>) -> T needs {std.sys.Fs,std.sys
 }
 
 @derive(std.Json)
-priv struct WordPair {reference:Vec<str>,recognized:Vec<str>}
+priv struct SpeechText {text:str}
 
-priv fn grade_speech(c:LabelCase,take:str,base:str,tmp:str,asr:bool) -> Option<WordGrade>
-    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+@derive(std.Json)
+priv struct SpeechEvidence {
+    source_sha256:str
+    clock_sha256:Option<str>=.None
+    version:Option<u64>=.None
+    audio_sha256:Option<str>=.None
+    audio_start_ns:Option<i64>=.None
+    segments:Vec<SpeechText>
+}
+
+priv fn grade_speech(c:LabelCase,take:str,b:Breakdown,base:str,tmp:str,asr:bool) -> Option<WordGrade>
+    needs {std.sys.Fs,std.sys.Process,Lexicon} fails {bloodshot.Error} {
     let speech=if asr {
         if !c.speech.is_empty() {fail usage("choose either supplied speech or --asr")}
         let _=tool(local_file("${install_root()?}/rea")?,["asr",take.clone(),"-o","$tmp/transcript"],1048576)?
@@ -75,11 +84,21 @@ priv fn grade_speech(c:LabelCase,take:str,base:str,tmp:str,asr:bool) -> Option<W
     } else if !c.speech.is_empty() {label_path(base,c.speech)} else {""}
     let .Some(text)=c.truth.speech else {return .None}
     if speech.is_empty() {fail usage("no transcript for the speech benchmark")}
-    bloodshot.write_text_file("$tmp/expected.txt",text)?
-    let pair=label_adapter<WordPair>(["words",take.clone(),local_file(speech)?,"$tmp/expected.txt"])?
-    let n=pair.reference.len()
-    let m=pair.recognized.len()
-    let edits=word_edits(pair.reference,pair.recognized)
+    let evidence=batch_json<SpeechEvidence>(local_file(speech)?)?
+    if evidence.source_sha256!=b.source_sha256 {fail usage("speech belongs to different media")}
+    if evidence.clock_sha256.is_some() {
+        let origin=b.audio_start_us.checked_mul(1000) ?? fail usage("invalid audio start")
+        if evidence.version!=.Some(1) || evidence.clock_sha256!=.Some(b.clock_sha256.clone()) ||
+            !b.audio_included || evidence.audio_sha256!=.Some(b.audio_sha256.clone()) ||
+            evidence.audio_start_ns!=.Some(origin) {fail usage("speech does not match the audio clock")}
+    }
+    let heard=""
+    for segment in evidence.segments {heard.push(" ");heard.push(segment.text)}
+    let reference=word_tokens(text)?
+    let recognized=word_tokens(heard)?
+    let n=reference.len()
+    let m=recognized.len()
+    let edits=word_edits(reference,recognized)
     .Some(WordGrade {reference_words:n,recognized_words:m,edits,wer:fraction_of(edits,n)})
 }
 
@@ -98,7 +117,7 @@ priv fn package_bytes(root:str,depth:u64) -> u64 needs {std.sys.Fs} fails {blood
 }
 
 priv fn eval_case(c:LabelCase,o:GradeArgs,base:str,work:str) -> CaseGrade
-    needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.tasks.Tasks} fails {bloodshot.Error} {
+    needs {Lexicon,std.sys.Fs,std.sys.Process,std.sys.Clock,std.tasks.Tasks} fails {bloodshot.Error} {
     let tmp=scratch(work)?
     defer {std.sys.Fs.remove_tree(tmp) ?? ()}
     let source=if c.source.is_empty() {""} else {local_file(label_path(base,c.source))?}
@@ -128,7 +147,7 @@ priv fn eval_case(c:LabelCase,o:GradeArgs,base:str,work:str) -> CaseGrade
         .Some(info.len)
     }
     let seconds=(std.sys.Clock.now()-started).to_f64()/1e9
-    let words=grade_speech(c,take,base,tmp,o.asr)?
+    let words=grade_speech(c,take,b,base,tmp,o.asr)?
     let row=score_labels(c,p,b,book,o.slack,words)?
     if o.rebuild {row.import_and_render_seconds=.Some(seconds)}
     row.package_bytes=package_bytes(take,0)?
@@ -150,7 +169,7 @@ priv fn eval_case(c:LabelCase,o:GradeArgs,base:str,work:str) -> CaseGrade
     move row
 }
 
-priv fn evaluate(args:Vec<str>) needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Stdio,std.tasks.Tasks} fails {bloodshot.Error} {
+priv fn evaluate(args:Vec<str>) needs {Lexicon,std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Stdio,std.tasks.Tasks} fails {bloodshot.Error} {
     if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$TEST_SET_HELP\n")?;return}
     let o=grade_args(args)?
     let file=local_file(o.labels)?

@@ -3,6 +3,10 @@
 set -euo pipefail
 umask 077
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+if [[ ${1:-} == setup-speech ]]; then
+    shift
+    exec "$root/scripts/setup-speech" "$@"
+fi
 if [[ ${1:-} == setup-tools ]]; then
     shift
     exec "$root/scripts/studio/setup" "$@"
@@ -45,8 +49,25 @@ if [[ $# == 2 && "$1" == help ]]; then
     set -- "$2" --help
 fi
 # Keep the picture, decisions and revision checks in one executable.
-# Only the external validator and optional speech annotations need adapters.
+# Native speech is preferred once installed. Legacy model directories
+# and explicit faster-whisper selection retain their existing adapter.
 case "${1:-}" in
+    asr)
+        backend="${REA_ASR_BACKEND:-auto}"
+        case "$backend" in
+            auto)
+                model=base.en
+                for ((i=2; i<=$#; ++i)); do
+                    if [[ ${!i} == --model && $i -lt $# ]]; then j=$((i+1)); model="${!j}"; fi
+                done
+                if [[ ${2:-} == --help || ${2:-} == -h || $model == *.bin ]] ||
+                   [[ ! -d "$model" && ( -x "$root/target/speech/whisper-cli-1.9.6" || ! -x "$root/target/studio/bin/python" ) ]]; then
+                    exec "$root/target/rea" "$@"
+                fi ;;
+            native) exec "$root/target/rea" "$@" ;;
+            faster-whisper) ;;
+            *) echo 'rea: choose REA_ASR_BACKEND=auto, native or faster-whisper' >&2;exit 2 ;;
+        esac ;;
     face-clip)
         landmark=
         for option in "$@"; do

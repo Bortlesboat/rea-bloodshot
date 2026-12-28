@@ -7,12 +7,11 @@ root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
 cd "$root"
 . scripts/environment
 native=(
-    survey face-clip decompose probe summary tiles frames sight review moments apply-review
+    survey asr face-clip decompose probe summary tiles frames sight review moments apply-review
     correct prefs memory models stems pdf videomd clean-paths capsule capsule-draft code-remake
     compare drive plan remake-plan remake-run assemble remake eval
 )
-studio=(asr)
-diff -u <(printf '%s\n' "${native[@]}" "${studio[@]}" | sort) \
+diff -u <(printf '%s\n' "${native[@]}" | sort) \
     <(awk -F'`' '/^\| `/{print $2}' docs/coverage.md | sort)
 ./rea --help >/dev/null
 for verb in "${native[@]}" track bind section reframe stitch cues report index frame render verify \
@@ -20,7 +19,7 @@ for verb in "${native[@]}" track bind section reframe stitch cues report index f
     page="$(target/rea "$verb" --help)"
     grep -Fq "rea $verb " <<<"$page" || { printf '%s\n' "$page" >&2;exit 1; }
 done
-for verb in "${studio[@]}" diagnose study;do
+for verb in diagnose study;do
     page="$(./rea "$verb" --help)"
     grep -Fq "rea $verb " <<<"$page"
 done

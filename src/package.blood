@@ -2,8 +2,8 @@ Package {
     name: "rea"
     entry: "rea.main"
     ffi: .Some { value: Ffi {
-        symbols: ["cairo_*", "pango_*", "g_object_unref", "FcConfigAppFontAddFile"]
-        linux: Link { libs: ["pangocairo-1.0", "pango-1.0", "gobject-2.0"] }
+        symbols: ["cairo_*", "pango_*", "g_object_unref", "g_utf8_normalize", "g_utf8_casefold", "g_unichar_isalnum", "g_strlcpy", "g_free", "FcConfigAppFontAddFile"]
+        linux: Link { libs: ["pangocairo-1.0", "pango-1.0", "gobject-2.0", "glib-2.0"] }
     } }
     caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
     deps: [

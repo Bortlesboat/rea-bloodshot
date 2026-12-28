@@ -1,0 +1,60 @@
+namespace rea
+
+// GLib already ships with the type stack. Ask it for Unicode NFKC and
+// full case folding, leaving punctuation and word boundaries to Blood.
+priv extern service Lexicon {
+    fn normalize(s:std.ffi.CStr,n:i64,form:i32) -> u64 = "g_utf8_normalize";
+    fn fold(s:u64,n:i64) -> u64 = "g_utf8_casefold";
+    fn letter(code:u32) -> i32 = "g_unichar_isalnum";
+    fn copy(@ptr mut dest:[u8],source:u64,n:u64) -> u64 = "g_strlcpy";
+    fn release(s:u64) = "g_free";
+}
+
+priv fn normalized_text(text:str) -> str needs {Lexicon} fails {bloodshot.Error} {
+    if text.len()>16777216 {fail usage("speech text exceeds 16 MiB")}
+    let normal=provide {std.mem.Arena} {Lexicon.normalize(label_z(text)?,-1,3)}
+    if normal==0 {fail usage("cannot normalize speech text")}
+    defer Lexicon.release(normal)
+    let lower=Lexicon.fold(normal,-1)
+    if lower==0 {fail usage("cannot fold speech text")}
+    defer Lexicon.release(lower)
+    let probe=Vec.filled(1,0u8)
+    let n=Lexicon.copy(mut probe,lower,1)
+    if n>33554432 {fail usage("normalized speech exceeds 32 MiB")}
+    let bytes=Vec.filled(n+1,0u8)
+    if Lexicon.copy(mut bytes,lower,n+1)!=n {fail usage("cannot read normalized speech")}
+    std.text.from_utf8_slice(bytes[0..n]) catch {e=>fail usage("invalid normalized speech")}
+}
+
+priv fn word_tokens(text:str) -> Vec<str> needs {Lexicon} fails {bloodshot.Error} {
+    let folded=normalized_text(text)?
+    let words:Vec<str>=[]
+    let current=""
+    let apostrophe=false
+    let at=0u64
+    for ch in folded.chars() {
+        let n=if ch<128 {1u64} else if ch<2048 {2u64} else if ch<65536 {3u64} else {4u64}
+        if Lexicon.letter(ch)!=0 {
+            if apostrophe {current.push("'")}
+            current.push(folded[at..at+n])
+            apostrophe=false
+        } else if (ch==39 || ch==8217) && !current.is_empty() && !apostrophe {
+            apostrophe=true
+        } else {
+            if !current.is_empty() {words.push(move current);current=""}
+            apostrophe=false
+        }
+        at+=n
+    }
+    if !current.is_empty() {words.push(move current)}
+    move words
+}
+
+test "full Unicode fold and punctuation preserve internal apostrophes" {
+    provide {Lexicon} {
+        let row=word_tokens("ＡＢＣ ① · STRAßE  Can’t___A’B ‘蓝色’ Ⅲ  ''")?
+        assert row.len()==7
+        assert row[0]=="abc" && row[1]=="1" && row[2]=="strasse"
+        assert row[3]=="can't" && row[4]=="a'b" && row[5]=="蓝色" && row[6]=="iii"
+    }
+}

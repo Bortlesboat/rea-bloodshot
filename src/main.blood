@@ -44,6 +44,8 @@ priv const HELP: str = """
 
     Native review and scoring (run a command with --help)
       rea models [--fetch-speech WEIGHTS]
+      rea setup-speech [MODEL]
+      rea asr PROJECT_OR_MEDIA -o OUT [--model NAME] [--help]
       rea face-clip PROJECT -o OUT [--shot sFRAME] [--source VIDEO] [--help]
       rea stems TAKE_OR_MEDIA -o OUT [--voice MATCHING_AUDIO]
       rea sight | review | apply-review | correct | prefs | memory | moments
@@ -51,7 +53,7 @@ priv const HELP: str = """
 
     Optional local adapters (rea setup-tools)
       rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound] [--srt FILE] [--asr] [--ocr eng]
-      rea asr | diagnose
+      rea diagnose
       rea videomd PACKAGE --check
 
     Native film tools
@@ -246,7 +248,7 @@ priv fn command_help(cmd:str) -> Option<str> {
         "cues"=>"Read UTF-8 SubRip captions and report their measured intervals."
         "bind"=>"Bind replacement artwork to a measured region and export a timed RGBA patch."
         "reframe"=>"Conform a roll to the take's presentation intervals with a supplied crop or by ordinal."
-        "models"=>"Inspect the verified stack, installed local tools and cached speech models. Only --fetch-speech downloads weights. Use ./rea setup-tools before fetching a model."
+        "models"=>"Inspect the verified stack, installed local tools and cached speech models. Use rea setup-speech for native speech. --fetch-speech fetches weights for the optional faster-whisper adapter."
         "stems"=>"Split an aligned voice or estimate a center signal with Bloodshot. Check the sum and independently decode both saved WAV files. A correct sum cannot prove isolation."
         "lettering"=>"Generate a separate editable English text draft. Run rea setup-ocr first."
         _=>return .None
@@ -266,7 +268,7 @@ priv fn command_help(cmd:str) -> Option<str> {
 }
 
 pub fn run(args: Vec<str>) -> u8
-    needs { Paper, std.tasks.Tasks, baku.Baku, std.sys.Env, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    needs { Lexicon, Paper, std.tasks.Tasks, baku.Baku, std.sys.Env, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     if args.is_empty() || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
         bloodshot.measure_stdout("$HELP\n")?
@@ -286,6 +288,7 @@ pub fn run(args: Vec<str>) -> u8
     match args[0] {
         "eval" | "benchmark" => evaluate(args)?
         "stems" => split_stems(args)?
+        "asr" => asr(args)?
         "sight" => sight(args)?
         "prefs" => workspace_cli(args)?
         "review" | "memory" | "correct" | "apply-review" | "videomd" | "pdf" | "moments" | "capsule" | "capsule-draft" => book_cli(args)?
@@ -424,7 +427,7 @@ pub fn run(args: Vec<str>) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { Paper, std.tasks.PoolTasks, baku.Baku, bloodshot.FilmHost, std.os.Libc } {
+    provide { Lexicon, Paper, std.tasks.PoolTasks, baku.Baku, bloodshot.FilmHost, std.os.Libc } {
         try { run(std.os.args())? } catch {
             bloodshot.Error { kind, detail } => {
                 std.sys.Stdio.eprintln("rea: $detail")

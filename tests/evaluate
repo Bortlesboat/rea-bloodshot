@@ -32,6 +32,15 @@ test "$(find rebuilt -type f | wc -l)" -eq 3
 "$rea" remake black.mov --sound --srt cue.srt -o take >log
 jq '.cases[0].take="take"' inputs.json >existing.json
 "$rea" eval existing.json --strict -o read >summary
+# Unicode speech scoring must work before setting up Python or speech models.
+jq '.cases[0].speech="dialogue.json" | .cases[0].truth.speech="CAFÉ can\u0027t 1"' existing.json >spoken.json
+jq '{version,source_sha256,clock_sha256,audio_sha256,audio_start_ns:(.audio_start_us*1000),
+     segments:[{text:"Cafe\u0301 can’t ①."}]}' take/breakdown.json >dialogue.json
+"$rea" eval spoken.json --strict -o folded >speech-score
+jq -e '.cases[0].speech | .reference_words==3 and .recognized_words==3 and .edits==0' folded/evaluation.json >/dev/null
+jq '.clock_sha256="unrelated"' dialogue.json >stale.json
+jq '.cases[0].speech="stale.json"' spoken.json >bad-speech.json
+reject eval bad-speech.json -o bad
 jq -e '.cases[0] | .captions.errors==[] and .attacks.extra==[] and .delivery.audio_matches and
     .manual_seconds==0 and .input_bytes>0 and .disk_amplification>0 and .package_bytes>0' read/evaluation.json >/dev/null
 jq -e --arg sum "$(sha256sum existing.json | cut -d" " -f1)" '.labels_sha256==$sum' read/evaluation.json >/dev/null

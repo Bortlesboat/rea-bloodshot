@@ -5,10 +5,10 @@ import wave
 from pathlib import Path
 from types import SimpleNamespace
 
-from common import Take, check, decode, directory, inside, load, local, native, save, sha
+from common import ROOT, Take, parse, run, check, decode, directory, inside, load, local, native, save, sha
 from editorial import check_book, moments, page, print_book, speech_for, write_index
 from lettering import scan
-from sound import audio_input, stream, transcribe
+from sound import audio_input, stream
 
 
 def configure(p, cmd):
@@ -154,20 +154,16 @@ def prepare(take, out, args):
             name = "captions." + ext
             shutil.copyfile(inside(take.root, name), pack / name)
         check(native("cues", pack / "captions.srt") == take.b["cues"], "Original captions changed")
-    verified = audio_input(take.root) if args.asr or args.audio_previews else None
+    verified = audio_input(take.root) if args.audio_previews else None
     if args.asr:
         folder = out / "speech"
-        folder.mkdir()
-        options = SimpleNamespace(
-            model=args.model,
-            language=args.language,
-            pause=0.24,
-            threads=2,
-            turns=None,
-            speakers=None,
-            align=pack / "captions.srt" if take.b["cues"] else None,
-        )
-        details["asr"] = transcribe(verified[0], dict(verified[1]), options, folder)
+        flags = ["--model", args.model]
+        if args.language:
+            flags.extend(["--language", args.language])
+        if take.b["cues"]:
+            flags.extend(["--align", pack / "captions.srt"])
+        answer = run(ROOT / "rea", "asr", take.root, *flags, "-o", folder)
+        details["asr"] = parse(answer)
         args.speech = folder
     speech = speech_for(take, args.speech)
     if args.speech and not args.asr:

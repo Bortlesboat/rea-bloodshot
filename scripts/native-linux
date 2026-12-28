@@ -12,7 +12,7 @@ fonts=host/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf
 # second compiler toolchain or the development headers.
 typesetting=(libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0
              libglib2.0-0t64 libdatrie1 libthai0 libthai-data libfribidi0)
-ink=(pangocairo-1.0 pango-1.0 gobject-2.0)
+ink=(pangocairo-1.0 pango-1.0 gobject-2.0 glib-2.0)
 typeset_links() {
     local name dir="$stage/native/host/usr/lib/x86_64-linux-gnu"
     for name in "${ink[@]}"; do

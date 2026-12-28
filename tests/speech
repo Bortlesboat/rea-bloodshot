@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Native speech integration. Run ./rea setup-speech base.en first.
+set -euo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+export REA_ASR_BACKEND=native
+tmp="$(mktemp -d "$root/target/speech.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+rea="$root/rea"
+film="$root/films/llm"
+input="$film/audio/narration.wav"
+script="$film/How-Does-an-LLM-Work.en.srt"
+reject() {
+    if "$rea" asr "$input" "$@" >unexpected 2>error;then
+        echo "Unexpectedly accepted: $*" >&2;exit 1
+    fi
+    grep -q '^rea: ' error
+}
+"$rea" models | jq -e '.native.voice_engine and (.native.voice_models|index("base.en")!=null)' >/dev/null
+reject --threads 0 -o bad
+reject --speakers 0 -o bad
+reject --pause nan -o bad
+reject --threads 2 --threads 3 -o bad
+reject --speakers 2 --turns labels.json -o bad
+reject --language --help -o bad
+reject --model unavailable -o bad
+test ! -e bad
+"$rea" asr "$input" -o transcript --align "$script" --speakers 2 >result
+jq -e '.script_tokens==201 and .matched_tokens>165 and .timed_matches>150 and .words>170' result >/dev/null
+jq -e --arg hash "$(sha256sum "$script" | cut -d" " -f1)" '.script_sha256==$hash and
+    .script_words==201 and [.cues[].index]==[range(0;98)] and .matched >= .timed_matches' \
+    transcript/alignment.json >/dev/null
+jq -e --arg sha "$(sha256sum "$input" | cut -d" " -f1)" --slurpfile report transcript/alignment.json '
+    .source_sha256==$sha and (.model_sha256|length)==64 and
+    ([.words[]|.speaker]|unique)==["group-1","group-2"] and
+    all(.words[]; .anchor_only==(.start_ns==.end_ns)) and
+    ([.words|to_entries[]|select(.value.check_script)|.key]==
+        ([$report[0].differences[].review_indices[]]|unique))' transcript/speech.json >/dev/null
+"$rea" cues transcript/proposed.srt >/dev/null
+"$rea" cues transcript/speech.srt >/dev/null
+reject -o transcript
+printf '%s\n' 'PASS  native speech, two acoustic groups, script differences, onsets, SRT and source hashes'

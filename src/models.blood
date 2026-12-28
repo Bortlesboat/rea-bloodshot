@@ -6,6 +6,10 @@ priv struct Versions {
     @std.Json(rename: "Bloodshot") engine:str
     @std.Json(rename: "Baku") sdk:str
     verified:bool
+    voice_engine:bool=false
+    voice_models:Vec<str>=[]
+    frontal_data:bool=false
+    vector_pdf:bool=true
 }
 
 @derive(std.Json)
@@ -66,6 +70,12 @@ priv fn list_models() needs {std.sys.Fs,std.sys.Env,std.sys.Stdio,std.sys.Proces
         sdk:bloodshot.read_text_file("$root/baku/revision")?.trim()
         verified:(try tool("$root/scripts/verify-stack",[],65536)).is_ok()
     }
+    let dir="$root/target/speech"
+    versions.voice_engine=installed("$dir/whisper-cli-1.9.6")
+    for id in ["tiny.en","tiny","base.en","base","small.en","small","medium.en","medium"] {
+        if installed("$dir/ggml-$id.bin") && installed("$dir/ggml-$id.bin.sha256") {versions.voice_models.push(id.clone())}
+    }
+    versions.frontal_data=installed("$root/target/native/host/usr/share/opencv4/haarcascades/$FRONTAL_XML")
     let lib="$root/target/studio/lib/python3.11/site-packages"
     let ocr=std.sys.Env.var_non_empty("REA_TESSERACT") ?? "tesseract"
     let modules=LocalModules {

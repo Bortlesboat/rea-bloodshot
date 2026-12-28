@@ -1,0 +1,151 @@
+namespace rea
+
+priv const ASR_HELP:str="""
+    rea asr PROJECT_OR_MEDIA -o SPEECH_DIR [--model NAME_OR_BIN] [--language CODE]
+        [--threads 1..64] [--pause SECONDS] [--speakers 1..12 | --turns FILE]
+        [--align ORIGINAL.srt] [--fast]
+
+    The default native engine uses local whisper.cpp weights. Install them
+    once with rea setup-speech base.en or choose a multilingual model.
+    Named models combine decoder and attention timestamps. --fast and
+    custom .bin weights keep the decoder timestamps alone.
+    Word times are estimates. Onsets without durations are marked. Speaker
+    groups describe acoustic similarity only. --align never prompts the
+    recognizer with the answer or changes the original script.
+    """
+
+priv struct AsrOptions {
+    input:str=""
+    output:str=""
+    model:str="base.en"
+    language:str=""
+    threads:u64=2
+    pause:i64=240000000
+    speakers:u64=0
+    turns:str=""
+    script:str=""
+    fast:bool=false
+}
+
+priv fn asr_args(args:Vec<str>) -> AsrOptions fails {bloodshot.Error} {
+    let o=AsrOptions {}
+    let seen:Map<str,bool>=Map.new()
+    let i=1u64
+    while i<args.len() {
+        let key=if args[i]=="--output" {"-o"} else {args[i].clone()}
+        if !key.starts_with("-") && o.input.is_empty() {o.input=key.clone();i+=1;continue}
+        if seen.contains(key) {fail usage("duplicate $key")}
+        seen.insert(key.clone(),true)
+        if key=="--fast" {o.fast=true;i+=1;continue}
+        let val=flag_value(args,i)?
+        match key {
+            "-o"=>o.output=move val
+            "--model"=>o.model=move val
+            "--language"=>{
+                if val.len()>16 {fail usage("invalid language code")}
+                for ch in val.chars() {
+                    if !(ch>=97 && ch<=122) && ch!=45 {fail usage("use a lower-case language code")}
+                }
+                o.language=move val
+            }
+            "--threads"=>o.threads=std.num.parse_u64(val) ?? 0
+            "--pause"=>{
+                let seconds=std.num.parse_f64(val) ?? 0.0
+                if !(seconds>0.0 && seconds<3600.0) {fail usage("pause must be positive and under an hour")}
+                o.pause=std.num.max(1i64,even_pixel(seconds*1e9))
+            }
+            "--speakers"=>{
+                o.speakers=std.num.parse_u64(val) ?? 0
+                if o.speakers<1 || o.speakers>12 {fail usage("choose 1 to 12 speaker groups")}
+            }
+            "--turns"=>o.turns=move val
+            "--align"=>o.script=move val
+            _=>fail usage("unknown speech option '$key'")
+        }
+        i+=2
+    }
+    if o.input.is_empty() || o.output.is_empty() || o.threads==0 || o.threads>64 ||
+        (o.speakers>0 && !o.turns.is_empty()) {fail usage(ASR_HELP)}
+    move o
+}
+
+priv fn engine_file(file:str) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    let path=local_file(file) catch {e=>fail usage("missing speech engine or model. Run ./rea setup-speech base.en")}
+    let wanted=bloodshot.read_text_file("$file.sha256")?
+    if wanted.trim()!=file_digest(path)? {fail usage("speech installation changed. Re-run ./rea setup-speech")}
+    move path
+}
+
+priv fn recognition_model(dir:str,name:str) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    if name.ends_with(".bin") {return local_file(name)?}
+    match name {
+        "tiny.en" | "tiny" | "base.en" | "base" | "small.en" | "small" | "medium.en" | "medium"=>
+            engine_file("$dir/ggml-$name.bin")?
+        _=>fail usage("provide a local GGML .bin or an installed model name")
+    }
+}
+
+priv fn recognition_pcm(media:str,target:str) -> i64 needs {std.sys.Process} fails {bloodshot.Error} {
+    let _=tool("ffmpeg",["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file",
+        "-i",media.clone(),"-map","0:a:0","-af",SYNC,"-ar","16000","-ac","1",
+        "-c:a","pcm_s16le","-f","wav",target.clone()],65536)?
+    let bytes=tool("ffprobe",["-v","error","-protocol_whitelist","file","-show_entries","stream=duration_ts",
+        "-select_streams","a:0","-of","csv=p=0",target.clone()],4096)?
+    let line=std.text.from_utf8(bytes) catch {e=>fail usage("cannot check speech samples")}
+    let samples=std.num.parse_i64(line.trim()) ?? 0
+    if samples<=0 || samples>2147483600 {fail usage("empty or oversize speech track")}
+    samples*62500
+}
+
+priv fn transcribe_local(input:str,wav:str,work:str,opts:AsrOptions,proof:StemReport)
+    -> Transcript needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let store="${install_root()?}/target/speech"
+    let exe=engine_file("$store/whisper-cli-1.9.6")?
+    let weights=recognition_model(store,opts.model)?
+    let model_digest=file_digest(weights)?
+    let engine_digest=file_digest(exe)?
+    let language=if !opts.language.is_empty() {opts.language.clone()}
+        else if weights.contains(".en.") {"en"} else {"auto"}
+    let bytes=file_digest(input)?
+    let duration=recognition_pcm(input,wav)?
+    let last=proof.audio_start_ns.checked_add(duration) ?? fail usage("speech timing overflow")
+    let refine= !opts.fast && !opts.model.ends_with(".bin")
+    let args:Vec<str>=["-t","${opts.threads}","-m",weights.clone(),"-l",language,"-f",wav.clone(),
+        "-ojf","-of","$work/raw","-sow","-ml","56","-bs","5","-np"]
+    if refine {args.push("-nfa");args.push("-dtw");args.push(opts.model.clone())}
+    let _=tool(exe,move args,67108864)?
+    if file_digest(weights)?!=model_digest || file_digest(exe)?!=engine_digest || file_digest(input)?!=bytes ||
+        (proof.clock_sha256.is_none() && bytes!=proof.source_sha256) {fail usage("speech inputs changed")}
+    let raw=batch_json<RawTranscript>(member(work,"raw.json")?)?
+    let doc=Transcript {source_sha256:proof.source_sha256.clone(),clock_sha256:proof.clock_sha256.clone(),
+        audio_sha256:proof.audio_sha256.clone(),duration_ns:proof.duration_ns,audio_start_ns:proof.audio_start_ns,
+        model_sha256:model_digest,engine_sha256:engine_digest,language:raw.result.language.clone()}
+    if refine {doc.timing_method="decoder and attention"}
+    read_estimates(mut doc,raw,last,opts.pause)?
+    if !opts.turns.is_empty() {assign_turns(mut doc,opts.turns,last)?}
+    if opts.speakers>0 {group_voices(mut doc,wav,work,opts.speakers)?}
+    move doc
+}
+
+priv fn asr(args:Vec<str>) needs {Lexicon,std.sys.Fs,std.sys.Process,std.os.Libc,std.sys.Stdio} fails {bloodshot.Error} {
+    if args[1]=="--help" || args[1]=="-h" {bloodshot.measure_stdout("$ASR_HELP\n")?;return}
+    let o=asr_args(args)?
+    let info=StemReport {}
+    let source=stem_input(o.input,mut info)?
+    if info.clock_sha256.is_none() {
+        let (_,_,time)=stem_layout(source)?
+        info.audio_start_ns=time
+    }
+    let work=scratch(output_parent(o.output)?)?
+    defer {std.sys.Fs.remove_tree(work) ?? ()}
+    let out=scratch(work)?
+    let doc=transcribe_local(source,"$work/audio.wav",work,o,info)?
+    save_dialogue("$out/speech.srt",doc.segments)?
+    let extra=if o.script.is_empty() {""} else {align_dialogue(mut doc,o.script,out)?}
+    bloodshot.write_text_file("$out/speech.json",std.json.encode_pretty(doc))?
+    commit_folder(out,o.output)?
+    let anchors=0u64
+    for word in doc.words {if word.anchor_only {anchors+=1}}
+    let first="{\"language\":${std.json.encode(doc.language)},\"segments\":${doc.segments.len()},\"words\":${doc.words.len()}"
+    bloodshot.measure_stdout("$first,\"anchor_only\":$anchors,\"pauses\":${doc.pauses.len()}$extra}\n")?
+}

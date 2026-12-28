@@ -1,0 +1,162 @@
+namespace rea
+
+// Sparse, monotonic word alignment. For each length keep the chain with
+// the earliest speech endpoint. Visit matches in reverse speech order
+// for each script token so a token can never be used twice.
+@derive(Copy)
+priv struct ScriptLink {label:u64,spoken:u64,prior:u64}
+
+priv fn pair_tokens(left:Vec<str>,right:Vec<str>) -> Vec<u64> fails {bloodshot.Error} {
+    let n=left.len()
+    let m=right.len()
+    let links=Vec.filled(n,m)
+    let first=0u64
+    while first<n && first<m && left[first]==right[first] {links[first]=first;first+=1}
+    let a=n
+    let b=m
+    while first<a && first<b && left[a-1]==right[b-1] {a-=1;b-=1;links[a]=b}
+    let last:Map<str,u64>=Map.new()
+    let prev=Vec.filled(m,m)
+    for j in first..b {
+        prev[j]=last.get(right[j]) ?? m
+        last.insert(right[j].clone(),j)
+    }
+    let nodes:Vec<ScriptLink>=[]
+    let tails:Vec<u64>=[]
+    let attempts=0u64
+    for i in first..a {
+        let j=last.get(left[i]) ?? m
+        while j<m {
+            attempts+=1
+            if attempts>16000000 || nodes.len()>2097152 {fail usage("very repetitive transcript. Align smaller sections")}
+            let lo=0u64
+            let hi=tails.len()
+            while lo<hi {
+                let mid=lo+(hi-lo)/2
+                if nodes[tails[mid]].spoken<j {lo=mid+1} else {hi=mid}
+            }
+            if lo==tails.len() || nodes[tails[lo]].spoken!=j {
+                let parent=if lo==0 {std.u64.MAX} else {tails[lo-1]}
+                let index=nodes.len()
+                nodes.push(ScriptLink {label:i,spoken:j,prior:parent})
+                if lo==tails.len() {tails.push(index)} else {tails[lo]=index}
+            }
+            j=prev[j]
+        }
+    }
+    if !tails.is_empty() {
+        let pos=tails[tails.len()-1]
+        while pos<nodes.len() {
+            let item=nodes[pos]
+            links[item.label]=item.spoken
+            pos=item.prior
+        }
+    }
+    move links
+}
+
+priv struct DialogueTokens {items:Vec<str>=[],owners:Vec<u64>=[]}
+
+priv fn token_row(mut dst:DialogueTokens,text:str,id:u64) needs {Lexicon} fails {bloodshot.Error} {
+    let parts=word_tokens(text)?
+    for part in parts {dst.items.push(part.clone());dst.owners.push(id)}
+}
+
+@derive(std.Json)
+priv struct ScriptIssue {
+    kind:str
+    clock:str
+    start_ns:i64
+    end_ns:i64
+    script:Vec<str>=[]
+    speech:Vec<str>=[]
+    cue_indices:Vec<u64>=[]
+    word_indices:Vec<u64>=[]
+    review_indices:Vec<u64>=[]
+}
+
+priv fn append_index(mut list:Vec<u64>,index:u64) {
+    if list.is_empty() || list[list.len()-1]!=index {list.push(index)}
+}
+
+// There can be two plausible repetitions at a cue boundary. Keep both
+// on the review list, without treating both as mistakes in the score.
+priv fn script_gap(s:DialogueTokens,t:DialogueTokens,cues:Vec<Cue>,words:Vec<HeardWord>,
+    a:u64,i:u64,b:u64,j:u64) -> ScriptIssue {
+    let name=if a==i {"extra speech"} else if b==j {"script only"} else {"different words"}
+    let gap=ScriptIssue {kind:name,clock:if b==j {"script"} else {"speech"},start_ns:std.i64.MAX,end_ns:std.i64.MIN}
+    for k in a..i {gap.script.push(s.items[k].clone());append_index(mut gap.cue_indices,s.owners[k])}
+    for k in b..j {gap.speech.push(t.items[k].clone());append_index(mut gap.word_indices,t.owners[k])}
+    let before=b
+    let after=j
+    if a==i {
+        let inside=a>0 && a<s.items.len() && s.owners[a-1]==s.owners[a]
+        if a>0 && (inside || s.items[a-1]==t.items[b]) {append_index(mut gap.cue_indices,s.owners[a-1])}
+        if a<s.items.len() && s.items[a]==t.items[j-1] {append_index(mut gap.cue_indices,s.owners[a])}
+        while before>0 && t.items[before-1]==t.items[b] {before-=1}
+        while after<t.items.len() && t.items[after]==t.items[j-1] {after+=1}
+    }
+    for k in before..after {append_index(mut gap.review_indices,t.owners[k])}
+    for k in gap.review_indices {
+        gap.start_ns=std.num.min(gap.start_ns,words[k].start_ns)
+        gap.end_ns=std.num.max(gap.end_ns,words[k].end_ns)
+    }
+    if b==j {
+        for k in gap.cue_indices {
+            gap.start_ns=std.num.min(gap.start_ns,cues[k].start_ns.to_i64())
+            gap.end_ns=std.num.max(gap.end_ns,cues[k].end_ns.to_i64())
+        }
+    }
+    move gap
+}
+
+@derive(std.Json)
+priv struct ScriptCue {
+    index:u64
+    original_start_ns:u64
+    original_end_ns:u64
+    start_ns:u64
+    end_ns:u64
+    text:str
+    matched:u64=0
+    timed_matches:u64=0
+    words:u64=0
+    proposed:bool=false
+    drift_ns:Option<i64>=.None
+}
+
+@derive(std.Json)
+priv struct ScriptReport {
+    script_sha256:str
+    source_sha256:str
+    audio_sha256:Option<str>
+    script_words:u64
+    recognized_words:u64
+    matched:u64=0
+    timed_matches:u64=0
+    coverage:Option<f64>=.None
+    differences:Vec<ScriptIssue>=[]
+    cues:Vec<ScriptCue>=[]
+}
+
+// Reverting one proposed boundary can collide with a neighbour. Each
+// proposal can revert only once, so the queue is bounded by 3 * len.
+priv fn protect_cues(mut rows:Vec<ScriptCue>) {
+    let queue:Vec<u64>=[]
+    for i in 0..rows.len() {queue.push(i)}
+    let k=0u64
+    while k<queue.len() {
+        let i=queue[k]
+        k+=1
+        if !rows[i].proposed {continue}
+        if (i>0 && rows[i-1].end_ns>rows[i].start_ns) ||
+            (i+1<rows.len() && rows[i+1].start_ns<rows[i].end_ns) {
+            rows[i].proposed=false
+            rows[i].start_ns=rows[i].original_start_ns
+            rows[i].end_ns=rows[i].original_end_ns
+            rows[i].drift_ns=.None
+            if i>0 {queue.push(i-1)}
+            if i+1<rows.len() {queue.push(i+1)}
+        }
+    }
+}

@@ -1,0 +1,187 @@
+namespace rea
+
+@derive(Copy,std.Json)
+priv struct TokenTimes {
+    @std.Json(rename: "from") first:i64
+    @std.Json(rename: "to") last:i64
+}
+@derive(std.Json)
+priv struct RawToken {text:str,offsets:TokenTimes,p:f64,t_dtw:i64= -1}
+@derive(std.Json)
+priv struct RawPhrase {text:str,offsets:TokenTimes,tokens:Vec<RawToken>}
+@derive(std.Json)
+priv struct LanguageInfo {language:str}
+@derive(std.Json)
+priv struct RawTranscript {result:LanguageInfo,transcription:Vec<RawPhrase>}
+
+@derive(std.Json)
+priv struct Phrase {
+    start_ns:i64
+    end_ns:i64
+    text:str
+    speaker:Option<str>=.None
+}
+@derive(std.Json)
+priv struct HeardWord {
+    start_ns:i64
+    end_ns:i64
+    text:str
+    segment:u64
+    probability:f64
+    anchor_only:bool=false
+    attention_ns:Option<i64>=.None
+    speaker:Option<str>=.None
+    check_script:bool=false
+}
+@derive(Copy,std.Json)
+priv struct QuietSpan {start_ns:i64,end_ns:i64}
+@derive(std.Json)
+priv struct Transcript {
+    version:u64=1
+    source_sha256:str
+    clock_sha256:Option<str>=.None
+    audio_sha256:Option<str>=.None
+    duration_ns:Option<u64>=.None
+    audio_start_ns:i64
+    engine:str="whisper.cpp 1.9.6"
+    engine_sha256:str
+    model_sha256:str
+    script_sha256:Option<str>=.None
+    language:str
+    speaker_method:str="unknown"
+    timing_method:str="decoder"
+    segments:Vec<Phrase>=[]
+    words:Vec<HeardWord>=[]
+    pauses:Vec<QuietSpan>=[]
+}
+
+priv fn heard_ns(ms:i64,offset:i64,last:i64) -> i64 fails {bloodshot.Error} {
+    let delta=ms.checked_mul(1000000) ?? fail usage("speech time out of range")
+    let at=offset.checked_add(delta) ?? fail usage("speech start out of range")
+    std.num.min(last,std.num.max(offset,at))
+}
+
+// Combine subword pieces without manufacturing a duration for an onset.
+// The timestamps and probabilities are estimates, including punctuation.
+priv fn phrase_words(row:RawPhrase,index:u64,offset:i64,last:i64,mut words:Vec<HeardWord>)
+    fails {bloodshot.Error} {
+    let start=words.len()
+    for t in row.tokens {
+        if t.text.starts_with("[_") && t.text.ends_with("]") {continue}
+        let piece=t.text.trim()
+        if piece.is_empty() {continue}
+        if !(t.p>=0.0 && t.p<=1.0) {fail usage("invalid token probability")}
+        let a=heard_ns(t.offsets.first,offset,last)?
+        let b=std.num.max(a,heard_ns(t.offsets.last,offset,last)?)
+        if words.len()==start || t.text.starts_with(" ") || t.text.starts_with("\n") {
+            words.push(HeardWord {segment:index,text:piece.clone(),probability:t.p,
+                start_ns:a,end_ns:b,anchor_only:a==b})
+        } else {
+            let pos=words.len()-1
+            words[pos].text.push(piece)
+            words[pos].end_ns=std.num.max(words[pos].end_ns,b)
+            words[pos].probability=std.f64.min(t.p,words[pos].probability)
+            words[pos].anchor_only=words[pos].start_ns==words[pos].end_ns
+        }
+        if t.t_dtw>=0 {
+            let ms=t.t_dtw.checked_mul(10) ?? fail usage("invalid attention timestamp")
+            let k=words.len()-1
+            words[k].attention_ns=.Some(heard_ns(ms,offset,last)?)
+        }
+    }
+}
+
+// Combine the decoder's token clock with the end of each token's
+// cross-attention path. Never borrow a duration across a missing anchor
+// or make a word overlap a neighbour to gain a closer apparent match.
+priv fn blend_boundary(t:i64,attention:i64) -> i64 {
+    // A bounded midpoint stays continuous even across long silences.
+    t+std.num.max(-250000000i64,std.num.min(250000000i64,(attention-t)/2))
+}
+
+priv fn refine_timings(mut words:Vec<HeardWord>,origin:i64) {
+    let last=origin
+    let previous=origin
+    for i in 0..words.len() {
+        let stop=words[i].end_ns
+        let start=words[i].start_ns
+        let boundary=words[i].attention_ns ?? stop
+        let start_anchor=last
+        last=boundary
+        if words[i].anchor_only {
+            previous=std.num.max(previous,stop)
+            continue
+        }
+        let a=std.num.max(previous,start)
+        let b=stop
+        if words[i].attention_ns.is_some() && start_anchor<=boundary {
+            a=std.num.max(previous,blend_boundary(start,start_anchor))
+            b=blend_boundary(stop,boundary)
+        }
+        // Reserve at least half of the following word, or its exact
+        // onset if it has no duration. Never retime an onset-only hit.
+        if i+1<words.len() {
+            let next=words[i+1]
+            if next.start_ns>=stop {b=std.num.min(b,next.start_ns+(next.end_ns-next.start_ns)/2)}
+        }
+        if b<=a {a=std.num.max(previous,start);b=stop}
+        if b>a {words[i].start_ns=a;words[i].end_ns=b}
+        previous=words[i].end_ns
+    }
+}
+
+priv fn read_estimates(mut doc:Transcript,raw:RawTranscript,last:i64,pause_ns:i64) fails {bloodshot.Error} {
+    let origin=doc.audio_start_ns
+    for row in raw.transcription {
+        let a=heard_ns(row.offsets.first,origin,last)?
+        let b=heard_ns(row.offsets.last,origin,last)?
+        let text=row.text.trim()
+        if text.is_empty() || b<=a {continue}
+        phrase_words(row,doc.segments.len(),origin,last,mut doc.words)?
+        doc.segments.push(Phrase {start_ns:a,end_ns:b,text:text.clone()})
+    }
+    if doc.timing_method=="decoder and attention" {refine_timings(mut doc.words,origin)}
+    for i in 1..doc.words.len() {
+        let a=doc.words[i-1].end_ns
+        let b=doc.words[i].start_ns
+        if b-a>=pause_ns {doc.pauses.push(QuietSpan {start_ns:a,end_ns:b})}
+    }
+}
+
+priv fn save_dialogue(path:str,rows:Vec<Phrase>) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let cues:Vec<Cue>=[]
+    for s in rows {
+        let a=std.num.max(s.start_ns,0i64).to_u64()
+        let b=std.num.max(s.end_ns,0i64).to_u64()
+        if (a+500000)/1000000<(b+500000)/1000000 {
+            cues.push(Cue {start_ns:a,end_ns:b,text:s.text.clone()})
+        }
+    }
+    if cues.is_empty() {return}
+    let text=srt(cues)
+    let _=parse_captions(text) catch {e=>fail usage("invalid speech captions. ${e.detail}")}
+    bloodshot.write_text_file(path,text)?
+}
+
+test "pieces and anchors follow the audio offset including preroll" {
+    let row=RawPhrase {text:" Bloop is",offsets:TokenTimes {first:20,last:520},tokens:[
+        RawToken {text:"[_BEG_]",offsets:TokenTimes {first:0,last:20},p:1.0},
+        RawToken {text:" Bl",offsets:TokenTimes {first:20,last:140},p:0.8},
+        RawToken {text:"oop",offsets:TokenTimes {first:140,last:290},p:0.9},
+        RawToken {text:" is",offsets:TokenTimes {first:520,last:520},p:0.6}]}
+    let result:Vec<HeardWord>=[]
+    phrase_words(row,0,-100000000,400000000,mut result)?
+    assert result.len()==2 && result[0].text=="Bloop" && result[0].probability==0.8
+    assert result[0].start_ns== -80000000 && result[0].end_ns==190000000
+    assert result[1].anchor_only && result[1].start_ns==400000000
+}
+
+test "a long pause after a word cannot introduce an overlapping estimate" {
+    let words:Vec<HeardWord>=[practice_word("blue",0,100000000),practice_word("light",100000000,210000000),
+        practice_word("now",280000000,280000000)]
+    words[0].attention_ns=.Some(200000000)
+    words[1].attention_ns=.Some(1340000000)
+    refine_timings(mut words,0)
+    assert words[0].end_ns<=words[1].start_ns && words[1].end_ns>words[1].start_ns
+    assert words[1].end_ns<=280000000 && words[2].start_ns==280000000 && words[2].anchor_only
+}

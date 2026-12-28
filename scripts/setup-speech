@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Optional local recognition. Only this explicit installer contacts the
+# network. No caller audio or text is sent out.
+set -euo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+dest="$root/target/speech"
+version=1.9.6
+revision=5359861c739e955e79d9a303bcbc70fb988958b1
+source_sum=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445
+usage() {
+    echo 'Usage: ./rea setup-speech [tiny.en|base.en|small.en|medium.en|tiny|base|small|medium|--engine-only]'
+}
+if (( $# > 1 )); then usage >&2; exit 2; fi
+model="${1:-base.en}"
+case "$model" in
+    -h|--help) usage; exit ;;
+    --engine-only) expected= ;;
+    tiny.en) expected=921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f ;;
+    tiny) expected=be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21 ;;
+    base.en) expected=a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002 ;;
+    base) expected=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe ;;
+    small.en) expected=c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d ;;
+    small) expected=1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b ;;
+    medium.en) expected=cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356 ;;
+    medium) expected=6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208 ;;
+    *) usage >&2; exit 2 ;;
+esac
+mkdir -p "$dest"
+exec 9>"$root/target/speech.lock"
+flock 9
+stage="$(mktemp -d "$root/target/.voice.XXXXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+obtain() {
+    local path=$1 url=$2 digest=$3 cache=$4
+    if [[ -n $cache ]]; then
+        cp -- "$cache" "$path"
+    else
+        curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$path" "$url"
+    fi
+    printf '%s  %s\n' "$digest" "$path" | sha256sum --check --status - || {
+        echo "Unexpected digest for $(basename -- "$path")" >&2
+        exit 1
+    }
+}
+engine="$dest/whisper-cli-$version"
+if [[ ! -x $engine || ! -s "$engine.sha256" ]] ||
+   [[ "$(sha256sum <"$engine" | cut -d' ' -f1)" != "$(<"$engine.sha256")" ]]; then
+    for command in c++ make tar; do
+        command -v "$command" >/dev/null || { echo "setup-speech needs $command" >&2;exit 1; }
+    done
+    driver=(cmake)
+    if ! command -v cmake >/dev/null; then
+        command -v uvx >/dev/null || { echo 'Install CMake or Astral uv first.' >&2;exit 1; }
+        driver=(uvx cmake@4.5.1)
+    fi
+    obtain "$stage/source.tgz" "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v$version" \
+        "$source_sum" "${REA_WHISPER_SOURCE:-}"
+    mkdir "$stage/src"
+    tar --strip-components=1 -xzf "$stage/source.tgz" -C "$stage/src"
+    "${driver[@]}" -S "$stage/src" -B "$stage/build" -G 'Unix Makefiles' \
+        -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_EXAMPLES=ON \
+        -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DGGML_CCACHE=OFF \
+        -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF >&2
+    "${driver[@]}" --build "$stage/build" -j 3 --target whisper-cli >&2
+    "$stage/build/bin/whisper-cli" --help >"$stage/help" 2>&1
+    grep -q -- '--output-json-full' "$stage/help"
+    sha256sum <"$stage/build/bin/whisper-cli" | cut -d' ' -f1 >"$stage/digest"
+    install -m600 "$stage/src/LICENSE" "$dest/whisper-LICENSE"
+    mv -T -- "$stage/build/bin/whisper-cli" "$engine"
+    mv -T -- "$stage/digest" "$engine.sha256"
+fi
+if [[ -n $expected ]]; then
+    file="ggml-$model.bin"
+    if [[ ! -s "$dest/$file" ]] || [[ "$(sha256sum <"$dest/$file" | cut -d' ' -f1)" != "$expected" ]]; then
+        obtain "$stage/$file" "https://huggingface.co/ggerganov/whisper.cpp/resolve/$revision/$file" \
+            "$expected" "${REA_WHISPER_WEIGHTS:-}"
+        mv -T -- "$stage/$file" "$dest/$file"
+    fi
+    printf '%s\n' "$expected" >"$stage/digest"
+    mv -T -- "$stage/digest" "$dest/$file.sha256"
+fi
+printf '{"engine":"whisper.cpp","version":"%s","model":"%s","sha256":"%s"}\n' "$version" "$model" "$expected"

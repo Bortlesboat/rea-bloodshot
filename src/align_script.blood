@@ -1,0 +1,118 @@
+namespace rea
+
+priv fn compare_script(mut doc:Transcript,cues:Vec<Cue>,hash:str) -> ScriptReport
+    needs {Lexicon} fails {bloodshot.Error} {
+    let script=DialogueTokens {}
+    let heard=DialogueTokens {}
+    for k in 0..cues.len() {
+        if cues[k].end_ns>std.i64.MAX.to_u64() {fail usage("speech cue outside signed clock")}
+        token_row(mut script,cues[k].text,k)?
+    }
+    for k in 0..doc.words.len() {token_row(mut heard,doc.words[k].text,k)?}
+    let n=script.items.len()
+    let m=heard.items.len()
+    let links=pair_tokens(script.items,heard.items)?
+    let report=ScriptReport {script_words:n,recognized_words:m,script_sha256:hash.clone(),
+        source_sha256:doc.source_sha256.clone(),audio_sha256:doc.audio_sha256.clone()}
+    let disputed=Vec.filled(cues.len(),false)
+    let a=0u64
+    let b=0u64
+    for i in 0..(n+1) {
+        if i<n && links[i]==m {continue}
+        let j=if i<n {links[i]} else {m}
+        if a<i || b<j {
+            let gap=script_gap(script,heard,cues,doc.words,a,i,b,j)
+            for k in gap.cue_indices {disputed[k]=true}
+            for k in gap.review_indices {doc.words[k].check_script=true}
+            report.differences.push(move gap)
+        }
+        a=i+1
+        b=j+1
+    }
+    let pos=0u64
+    for k in 0..cues.len() {
+        let original=cues[k]
+        let row=ScriptCue {index:k,text:original.text.clone(),
+            original_start_ns:original.start_ns,original_end_ns:original.end_ns,
+            start_ns:original.start_ns,end_ns:original.end_ns}
+        let start=pos
+        while pos<n && script.owners[pos]==k {
+            let j=links[pos]
+            if j<m {
+                row.matched+=1
+                if !doc.words[heard.owners[j]].anchor_only {row.timed_matches+=1}
+            }
+            pos+=1
+        }
+        row.words=pos-start
+        if row.words>0 && row.words==row.matched && !disputed[k] {
+            let head=doc.words[heard.owners[links[start]]]
+            let tail=doc.words[heard.owners[links[pos-1]]]
+            if !head.anchor_only && !tail.anchor_only && head.start_ns>=0 && tail.end_ns>head.start_ns {
+                row.start_ns=head.start_ns.to_u64()
+                row.end_ns=tail.end_ns.to_u64()
+                row.proposed=true
+                row.drift_ns=.Some(head.start_ns-original.start_ns.to_i64())
+            }
+        }
+        report.matched+=row.matched
+        report.timed_matches+=row.timed_matches
+        report.cues.push(move row)
+    }
+    report.coverage=fraction_of(report.matched,n)
+    protect_cues(mut report.cues)
+    move report
+}
+
+priv fn align_dialogue(mut doc:Transcript,path:str,out:str) -> str needs {std.sys.Fs,Lexicon} fails {bloodshot.Error} {
+    let source=local_file(path)?
+    let body=bloodshot.read_text_file(source)?
+    let hash=digest(body)
+    let cues=parse_captions(body) catch {e=>fail usage(e.detail)}
+    doc.script_sha256=.Some(hash.clone())
+    let report=compare_script(mut doc,cues,hash)?
+    let draft:Vec<Cue>=[]
+    for c in report.cues {draft.push(Cue {start_ns:c.start_ns,end_ns:c.end_ns,text:c.text.clone()})}
+    let text=srt(draft)
+    let _=parse_captions(text) catch {e=>fail usage(e.detail)}
+    if file_digest(source)?!=hash {fail usage("script changed during alignment")}
+    bloodshot.write_text_file("$out/alignment.json",std.json.encode_pretty(report))?
+    bloodshot.write_text_file("$out/proposed.srt",text)?
+    ",\"matched_tokens\":${report.matched},\"timed_matches\":${report.timed_matches},\"script_tokens\":${report.script_words},\"differences\":${report.differences.len()}"
+}
+
+priv fn practice_word(text:str,start:i64,stop:i64) -> HeardWord {
+    HeardWord {text:text.clone(),start_ns:start,end_ns:stop,segment:0,anchor_only:stop==start,probability:1.0}
+}
+
+test "repeated speech and onsets do not move the script" {
+    provide {Lexicon} {
+        let doc=Transcript {source_sha256:"",audio_start_ns:0,engine_sha256:"",model_sha256:"",language:"en",
+            words:[practice_word("a",20,120),practice_word("a!",120,125),practice_word("b",130,235)]}
+        let row=compare_script(mut doc,[Cue {start_ns:0,end_ns:100,text:"a"},Cue {start_ns:100,end_ns:200,text:"b"}],"")?
+        assert row.matched==2 && row.differences.len()==1
+        let gap=row.differences[0]
+        assert gap.kind=="extra speech" && gap.review_indices.len()==2 && gap.word_indices.len()==1
+        assert gap.cue_indices.len()==1 && gap.cue_indices[0]==0
+        assert doc.words[0].check_script && doc.words[1].check_script && !row.cues[0].proposed
+        doc.words=[practice_word("a",22,22)]
+        let onset=compare_script(mut doc,[Cue {start_ns:0,end_ns:100,text:"a"}],"")?
+        assert onset.matched==1 && onset.timed_matches==0 && !onset.cues[0].proposed
+    }
+}
+
+test "an inserted word, omitted cue or replacement protects original timing" {
+    provide {Lexicon} {
+        let doc=Transcript {source_sha256:"",audio_start_ns:0,engine_sha256:"",model_sha256:"",language:"en",
+            words:[practice_word("a",20,120),practice_word("b",130,235)]}
+        let row=compare_script(mut doc,[Cue {start_ns:0,end_ns:100,text:"a"},Cue {start_ns:100,end_ns:200,text:"b"},
+            Cue {start_ns:200,end_ns:300,text:"c"}],"")?
+        assert row.matched==2 && row.differences[0].kind=="script only" && row.differences[0].start_ns==200
+        for s in row.cues {assert !s.proposed}
+        doc.words=[practice_word("a",20,120),practice_word("or",120,125),practice_word("b",130,235)]
+        let inserted=compare_script(mut doc,[Cue {start_ns:0,end_ns:240,text:"a b"}],"")?
+        assert !inserted.cues[0].proposed && inserted.differences[0].speech[0]=="or"
+        let changed=compare_script(mut doc,[Cue {start_ns:0,end_ns:240,text:"a and b"}],"")?
+        assert changed.differences[0].kind=="different words" && changed.differences[0].script[0]=="and"
+    }
+}

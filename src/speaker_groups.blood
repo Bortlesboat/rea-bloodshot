@@ -1,0 +1,181 @@
+namespace rea
+
+@derive(std.Json)
+priv struct SpeakerTurn {start_ns:i64,end_ns:i64,speaker:str}
+
+priv fn tag_turn(turns:Vec<SpeakerTurn>,a:i64,b:i64) -> Option<str> {
+    let mid=a+(b-a)/2
+    let lo=0u64
+    let hi=turns.len()
+    while lo<hi {
+        let j=lo+(hi-lo)/2
+        if turns[j].end_ns<=mid {lo=j+1} else {hi=j}
+    }
+    if lo<turns.len() && turns[lo].start_ns<=mid {.Some(turns[lo].speaker.clone())} else {.None}
+}
+
+priv fn assign_turns(mut doc:Transcript,file:str,last:i64) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let turns=batch_json<Vec<SpeakerTurn>>(local_file(file)?)?
+    let previous=doc.audio_start_ns
+    for t in turns {
+        if previous>t.start_ns || t.start_ns>=t.end_ns || t.end_ns>last {fail usage("invalid speaker turns")}
+        book_text(t.speaker,256,true)?
+        previous=t.end_ns
+    }
+    doc.speaker_method="supplied"
+    for i in 0..doc.words.len() {
+        doc.words[i].speaker=tag_turn(turns,doc.words[i].start_ns,doc.words[i].end_ns)
+    }
+    for i in 0..doc.segments.len() {
+        doc.segments[i].speaker=tag_turn(turns,doc.segments[i].start_ns,doc.segments[i].end_ns)
+    }
+}
+
+// Twenty-four triangular filters, logarithmically spaced over the range
+// 80..7600 Hz. A real waveform has the same power spectrum in either
+// direction of Bloodshot's normalized FFT, up to one constant factor.
+priv struct Cepstrum {window:Vec<f64>=[],edges:Vec<f64>=[],basis:Vec<f64>=[]}
+
+priv fn speech_bank() -> Cepstrum {
+    let bank=Cepstrum {}
+    for k in 0..400 {bank.window.push(0.5-0.5*std.f64.cos(6.283185307179586*k.to_f64()/399.0))}
+    for i in 0..26 {bank.edges.push(2.56*std.f64.exp(std.f64.ln(95.0)*i.to_f64()/25.0))}
+    for j in 1..14 {
+        for k in 0..24 {bank.basis.push(std.f64.cos((k.to_f64()+0.5)*j.to_f64()*3.141592653589793/24.0))}
+    }
+    move bank
+}
+
+priv fn segment_features(fd:std.os.Fd,a:u64,b:u64,bank:Cepstrum) -> Vec<f64>
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    if a+400>b {fail usage("a speaker group needs at least 25 ms of audio per segment")}
+    let frame=Vec.filled(512,bloodshot.Complex {})
+    let energy=Vec.filled(24,0.0f64)
+    let features=Vec.filled(26,0.0f64)
+    let chunk=std.bytes.Bytes.with_capacity(3200)
+    let start=a
+    let count:f64=0.0
+    while start+400<=b {
+        frame_audio(fd,start*8,3200,mut chunk)?
+        for j in 0..400 {frame[j]=bloodshot.Complex {re:bank.window[j]*pcm_number(chunk.view_of(),j)?}}
+        for j in 400..512 {frame[j]=bloodshot.Complex {}}
+        sound_ifft(mut frame)?
+        for i in 0..24 {
+            let l=bank.edges[i]
+            let center=bank.edges[i+1]
+            let r=bank.edges[i+2]
+            let power=0.0
+            for k in std.f64.ceil(l).to_u64()..std.f64.ceil(r).to_u64() {
+                let w=std.f64.min((k.to_f64()-l)/(center-l),(r-k.to_f64())/(r-center))
+                power+=w*(frame[k].re*frame[k].re+frame[k].im*frame[k].im)
+            }
+            energy[i]=std.f64.ln(power+1e-17)
+        }
+        for i in 0..13 {
+            let v=0.0
+            for k in 0..24 {v+=bank.basis[24*i+k]*energy[k]}
+            features[i]+=v
+            features[i+13]+=v*v
+        }
+        count+=1.0
+        start+=160
+    }
+    for i in 0..13 {
+        features[i]/=count
+        features[i+13]=std.f64.sqrt(std.f64.max(0.0,features[i+13]/count-features[i]*features[i]))
+    }
+    move features
+}
+
+priv fn voice_distance(a:Vec<f64>,b:Vec<f64>) -> f64 {
+    let total=0.0
+    for i in 0..a.len() {let d=a[i]-b[i];total+=d*d}
+    total
+}
+
+priv fn acoustic_groups(mut rows:Vec<Vec<f64>>,k:u64) -> Vec<u64> fails {bloodshot.Error} {
+    let n=rows.len()
+    if n<k || k==0 {fail usage("too few segments for speaker groups")}
+    for j in 0..26 {
+        let mean=0.0
+        for r in rows {mean+=r[j]}
+        mean/=n.to_f64()
+        let sum=0.0
+        for r in rows {sum+=(r[j]-mean)*(r[j]-mean)}
+        let scale=std.f64.sqrt(sum/n.to_f64())+1e-6
+        for i in 0..n {rows[i][j]=(rows[i][j]-mean)/scale}
+    }
+    let centers:Vec<Vec<f64>>=[rows[0].clone()]
+    while centers.len()<k {
+        let largest=0.0
+        let index=0u64
+        for i in 0..n {
+            let nearest=1e25
+            for c in centers {nearest=std.f64.min(nearest,voice_distance(rows[i],c))}
+            if nearest>largest {index=i;largest=nearest}
+        }
+        if largest<1e-8 {fail usage("segments cannot be separated into that many groups")}
+        centers.push(rows[index].clone())
+    }
+    let picks=Vec.filled(n,k)
+    for _ in 0..32 {
+        let changed=false
+        let counts=Vec.filled(k,0u64)
+        let sums:Vec<Vec<f64>>=[]
+        for _ in 0..k {sums.push(Vec.filled(26,0.0f64))}
+        for i in 0..n {
+            let index=0u64
+            let best=1e25
+            for j in 0..k {
+                let cost=voice_distance(rows[i],centers[j])
+                if cost<best {best=cost;index=j}
+            }
+            if picks[i]!=index {picks[i]=index;changed=true}
+            counts[index]+=1
+            for j in 0..26 {sums[index][j]+=rows[i][j]}
+        }
+        if !changed {break}
+        for i in 0..k {
+            if counts[i]==0 {fail usage("empty speaker group. Try fewer groups")}
+            for j in 0..26 {centers[i][j]=sums[i][j]/counts[i].to_f64()}
+        }
+    }
+    move picks
+}
+
+priv fn group_voices(mut doc:Transcript,wav:str,work:str,n:u64)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    if doc.segments.len()<n {fail usage("too few segments to estimate speaker groups")}
+    let groups=Vec.filled(doc.segments.len(),0u64)
+    if n>1 {
+        let pcm="$work/voice.pcm"
+        let samples=stem_pcm(wav,pcm,1)?
+        let input=std.sys.Fs.open(pcm,.Read) catch {e=>fail usage("cannot read spoken excerpts")}
+        defer std.sys.Fs.close_quiet(move input)
+        let bank=speech_bank()
+        let features:Vec<Vec<f64>>=[]
+        for s in doc.segments {
+            let a=((s.start_ns-doc.audio_start_ns+31250)/62500).to_u64()
+            let b=((s.end_ns-doc.audio_start_ns+31250)/62500).to_u64()
+            features.push(segment_features(input,a,std.num.min(b,samples),bank)?)
+        }
+        groups=acoustic_groups(mut features,n)?
+    }
+    doc.speaker_method="estimated acoustic clusters"
+    for i in 0..groups.len() {doc.segments[i].speaker=.Some("group-${groups[i]+1}")}
+    for i in 0..doc.words.len() {doc.words[i].speaker=doc.segments[doc.words[i].segment].speaker.clone()}
+}
+
+test "explicit speaker turns use half-open intervals and preserve gaps" {
+    let turns:Vec<SpeakerTurn>=[SpeakerTurn {start_ns:0,end_ns:100,speaker:"A"},SpeakerTurn {start_ns:110,end_ns:150,speaker:"B"}]
+    assert tag_turn(turns,50,60)==.Some("A")
+    assert tag_turn(turns,90,110).is_none()
+    assert tag_turn(turns,110,110)==.Some("B")
+    assert tag_turn(turns,150,160).is_none()
+}
+
+test "separate sustained changes in spectral character" {
+    let features:Vec<Vec<f64>>=[Vec.filled(26,0.0f64),Vec.filled(26,5.0f64),Vec.filled(26,0.2f64),Vec.filled(26,4.8f64)]
+    let groups=acoustic_groups(mut features,2)?
+    assert groups[0]==groups[2] && groups[1]==groups[3] && groups[0]!=groups[1]
+}
