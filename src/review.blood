@@ -156,7 +156,7 @@ priv fn boards(dir:str,review:Review,c:Clock,inline:bool) -> Vec<str>
 // The decoder only supplies bytes. Survey uses exactly the detector, frame
 // coordinates, time base and shot representatives used during full import.
 // Two adjacent frames suffice. Do not create a full-size intermediate movie.
-priv fn survey_samples(dir:str,src:str,c:Clock) -> Vec<Observation>
+priv fn survey_samples(dir:str,src:str,c:Clock,timed:bool) -> Vec<Observation>
     needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     let tmp=scratch(dir)?
     defer {std.sys.Fs.remove_tree(tmp) ?? ()}
@@ -164,7 +164,7 @@ priv fn survey_samples(dir:str,src:str,c:Clock) -> Vec<Observation>
     let n=if compact {std.num.min(c.width,48)*std.num.min(c.height,32)*12} else {c.width*c.height*4}
     let pending=std.bytes.Bytes.with_capacity(n*2)
     let samples=Vec.with_capacity<Observation>(c.pts.len())
-    let reader=if compact {grid_reader(tmp,src,c)?} else {plane_reader(src,"bgra",false)?}
+    let reader=if compact {grid_reader(tmp,src,c,timed)?} else {plane_reader(src,"bgra",false)?}
     try {
         for i in 0..c.pts.len() {
             let before=if i>0 {n} else {0u64}
@@ -182,7 +182,29 @@ priv fn survey_samples(dir:str,src:str,c:Clock) -> Vec<Observation>
         check_reader(mut reader,mut pending)?
     } catch {e=>{reader.abort();fail e}}
     finish_reader(move reader)?
+    if timed && !clock_confirmed(c,bloodshot.read_text_file("$tmp/stamps.txt")?,false) {
+        fail bloodshot.err(.Timeline,"survey decoder clock differs from packet index")
+    }
     move samples
+}
+
+// The packet table is only a proposal. If a presentation is absent,
+// out of order or retimed, obtain the full decoded clock and rescan.
+// Bound the scratch timing file separately from the source duration.
+priv fn survey_observations(dir:str,src:str) -> (Clock,Vec<Observation>)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let (c,proposed)=import_clock(src)?
+    checked_clock(c)?
+    if proposed {
+        if c.width*c.height>=57600 && c.pts.len()<=131072 &&
+            (try survey_samples(dir,src,c,true)) is .Ok(samples) {
+            return (move c,move samples)
+        }
+        c=probe(src)?
+        checked_clock(c)?
+    }
+    let samples=survey_samples(dir,src,c,false)?
+    (move c,move samples)
 }
 
 priv fn selections(review:Review,frames:u64) -> Vec<u64> {
@@ -235,11 +257,15 @@ priv fn survey_stills(dir:str,src:str,review:Review,c:Clock) -> Vec<Appearance>
                 }
                 if got==0 {fail bloodshot.err(.Verify,"missing storyboard frame $i")}
             }
-            while next<want.len() && want[next]==i {
+            // One exposure can supply several roles in a short shot.
+            if next<want.len() && want[next]==i {
                 let pixels=pending.view_of()[0..n]
-                if next%3==1 {looks.push(appearance(pixels,c.width,c.height))}
-                still(dir,next/3+1,roles[next%3],c.width,c.height,pixels)?
-                next+=1
+                let picture=png(pixels,c.width,c.height)
+                while next<want.len() && want[next]==i {
+                    if next%3==1 {looks.push(appearance(pixels,c.width,c.height))}
+                    write_new("$dir/frames/${next/3+1}-${roles[next%3]}.png",picture.view_of())?
+                    next+=1
+                }
             }
             pending.consume(n)
         }
@@ -253,13 +279,11 @@ priv fn survey_stills(dir:str,src:str,review:Review,c:Clock) -> Vec<Appearance>
 pub fn survey(path:str,output:str,options:Import) -> Review
     needs {std.sys.Fs,std.sys.Process,bloodshot.Host} fails {bloodshot.Error} {
     let src=local_file(path)?
-    let clock=probe(src)?
-    checked_clock(clock)?
     let hash=file_digest(src)?
-    let (review,manual)=review_inputs(options,hash,clock)?
     let dir=prepare(output)?
     errdefer {std.sys.Fs.remove_tree(dir) ?? ()}
-    let samples=survey_samples(dir,src,clock)?
+    let (clock,samples)=survey_observations(dir,src)?
+    let (review,manual)=review_inputs(options,hash,clock)?
     let starts=choose_starts(samples,options,manual)?
     choose_keys(mut review,clock,starts,samples)
     if options.marks_only || options.scrub {

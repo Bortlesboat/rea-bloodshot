@@ -3,7 +3,7 @@ namespace rea
 // At full HD, copying every converted frame through a pipe would carry
 // 8,294,400 bytes for 1,536 points. Ask the decoder for those exact BGRA
 // pixels plus their right and lower neighbors. No scaling or interpolation.
-pub fn grid_reader(dir:str, src:str, c:Clock) -> std.sys.IoChild
+pub fn grid_reader(dir:str, src:str, c:Clock,timed:bool) -> std.sys.IoChild
     needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     let cols = std.num.min(c.width,48)
     let rows = std.num.min(c.height,32)
@@ -26,13 +26,28 @@ pub fn grid_reader(dir:str, src:str, c:Clock) -> std.sys.IoChild
     let size="${cols*3}x$rows"
     // Use presentation ordinals only for synchronizing these two one-frame
     // maps. All timing decisions still use the film's original PTS.
-    cmd.args=["-nostdin","-v","error","-xerror","-filter_threads","1",
-        "-protocol_whitelist","file","-i",src.clone(),
+    // Split before the ordinal remap. A single-pixel branch retains the
+    // decoder's exact presentation stamps, time base and final duration.
+    // It witnesses the clock only. Image analysis uses the unmodified grid.
+    let graph=if timed {
+        "[0:v:0]format=bgra,split[view][time];[time]crop=1:1:0:0[stamp];[view]settb=1/1,setpts=N[canvas]"
+    } else {
+        "[0:v:0]format=bgra,settb=1/1,setpts=N[canvas]"
+    }
+    graph.push(";[canvas][1:v:0][2:v:0]remap,format=bgra[snips]")
+    cmd.args=["-nostdin","-v","error","-xerror","-n","-filter_threads","1"]
+    if timed {cmd.args.push("-copyts")}
+    for value in ["-protocol_whitelist","file","-i",src.clone(),
         "-f","rawvideo","-video_size",size.clone(),"-pixel_format","gray16le","-framerate","1","-i","$dir/x.u16",
         "-f","rawvideo","-video_size",size.clone(),"-pixel_format","gray16le","-framerate","1","-i","$dir/y.u16",
-        "-filter_complex_threads","1","-filter_complex",
-        "[0:v:0]format=bgra,settb=1/1,setpts=N[canvas];[canvas][1:v:0][2:v:0]remap,format=bgra[snips]",
-        "-map","[snips]","-fps_mode","passthrough","-threads:v","1","-pix_fmt","bgra","-f","rawvideo","-"]
+        "-filter_complex_threads","1","-filter_complex",graph,
+        "-map","[snips]","-fps_mode","passthrough","-threads:v","1","-pix_fmt","bgra","-f","rawvideo","pipe:1"] {
+        cmd.args.push(value.clone())
+    }
+    if timed {
+        for value in ["-map","[stamp]","-fps_mode","passthrough","-threads:v","1","-pix_fmt","bgra",
+            "-enc_time_base:v","demux","-f","framehash","$dir/stamps.txt"] {cmd.args.push(value.clone())}
+    }
     std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {
         e=>fail bloodshot.err(.Io,"cannot start survey grid decoder")
     }

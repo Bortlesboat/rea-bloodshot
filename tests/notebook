@@ -71,6 +71,29 @@ rea remake "$src" --review notes.json -o take
 rea decompose "$src" --review notes.json --measure-only -o compact
 cmp survey/review.json take/review.json
 cmp survey/cadence.json take/cadence.json
+# A one-exposure shot shares its three roles. For dense cuts, survey
+# must also consume decoded pictures which no shot uses as a still.
+for project in survey compact take; do
+    cmp "$project/frames/1-first.png" "$project/frames/1-key.png"
+    cmp "$project/frames/1-first.png" "$project/frames/1-last.png"
+    for shot in 1 2 3; do
+        for role in first key last; do
+            cmp "$project/frames/$shot-$role.png" "take/frames/$shot-$role.png"
+        done
+    done
+done
+ff -f lavfi -i 'testsrc2=s=96x64:r=25' -frames:v 17 -threads:v 1 -c:v ffv1 dense.mkv
+rea survey dense.mkv --cuts 0,1,2,3,10,12,14 -o dense
+rea decompose dense.mkv --review dense/review.json --measure-only -o dense-take
+for shot in {1..7}; do
+    for role in first key last; do
+        cmp "dense/frames/$shot-$role.png" "dense-take/frames/$shot-$role.png"
+    done
+done
+ff -i dense.mkv -vf 'select=eq(n\,9)' -frames:v 1 -pix_fmt bgra -f rawvideo frame9.raw
+ff -i dense/frames/4-last.png -pix_fmt bgra -f rawvideo still9.raw
+cmp frame9.raw still9.raw
+echo 'PASS  duplicate roles, sparse selections and dense storyboard pictures agree with source ordinals'
 rm "$src" take/master.mov
 sha256sum take/{breakdown,review,production,scene}.json take/frames/* >original.sha
 jq '.shots[0].key=null | .shots[1].key=5 | .shots[2].key=11' notes.json >edit.json

@@ -79,3 +79,112 @@ test "$status" = 1
 jq -e '(.exact|not) and .matched_frames==24 and .matched_native_frames==24 and
     .timing_errors>0' different >/dev/null
 echo 'PASS  independent presentation clock on both planes, B frames, VFR, missing and extra packets, wrong ticks and discard flags'
+
+# A verified original can emit only selected pixels. Wrong packet stamps,
+# changed files and older decoder records must exercise the full fallback.
+export FF_REAL="$(command -v ffmpeg)"
+cat > bin/ffmpeg <<'SH'
+#!/usr/bin/env bash
+set -eo pipefail
+case " $* " in
+    *" -copyts -ss "*)
+        echo seek >> "$CALL_LOG"
+        if [[ $(grep -cx seek "$CALL_LOG") == 2 ]];then
+            case "$SEEK_FAULT" in
+                error) exit 1 ;;
+                empty) exit 0 ;;
+                wrong) head -c 16384 /dev/zero;exit 0 ;;
+            esac
+        fi
+        ;;
+    *" -vf select="*)
+        echo sparse >> "$CALL_LOG"
+        if [[ -n "$CHANGE_FILE" ]];then
+            "$FF_REAL" "$@"
+            printf '+' >> "$CHANGE_FILE"
+            exit
+        fi ;;
+    *" -f rawvideo "*) echo all >> "$CALL_LOG" ;;
+esac
+exec "$FF_REAL" "$@"
+SH
+chmod 700 bin/ffmpeg
+for src in film.mp4 step.mkv;do
+    for mode in frames tiles;do
+        : >"$CALL_LOG"
+        "$rea" "$mode" "$src-clean" --source "$src" --at 23,7,0,7 -o "$mode-$src" >out
+        grep -qx sparse "$CALL_LOG"
+        jq -e '[.cells[].frame]==[0,7,23]' "$mode-$src/frames.json" >/dev/null
+        : >"$CALL_LOG"
+        INJECT=tick "$rea" "$mode" "$src-clean" --source "$src" --at 0,7,23 -o "$mode-fallback-$src" >out
+        grep -qx decoded "$CALL_LOG"
+        grep -qx all "$CALL_LOG"
+        diff -qr "$mode-$src" "$mode-fallback-$src"
+    done
+done
+ff -vf 'drawbox=w=iw:h=ih:color=red:t=fill:enable=eq(n\,19),setpts=PTS+gte(N\,9)*2' \
+    -fps_mode passthrough -c:v ffv1 -threads 1 -pix_fmt bgr0 changed.mkv
+if "$rea" frames step.mkv-clean --source changed.mkv --at 0 -o wrong >out 2>err;then exit 1;fi
+grep -Fq 'input differs at frame 19' err || { cat err >&2;exit 1; }
+test ! -e wrong
+cp film.mp4 unstable.mp4
+if CHANGE_FILE=unstable.mp4 "$rea" frames film.mp4-clean --source unstable.mp4 --at 0 -o unstable >out 2>err;then exit 1;fi
+grep -Fq 'source changed during picture selection' err
+test ! -e unstable
+jq '.decoder="other"' film.mp4-clean/breakdown.json >older
+mv older film.mp4-clean/breakdown.json
+: >"$CALL_LOG"
+"$rea" frames film.mp4-clean --source film.mp4 --at 0,7,23 -o older >out
+grep -qx all "$CALL_LOG"
+diff -qr frames-film.mp4 older
+echo 'PASS  sparse pictures and sheets, full fallback, unselected change and source mutation'
+
+# Check a partially populated contact sheet, including a final exposure
+# beyond a VFR gap. A failed or wrong second seek must not lose the first.
+ffmpeg -nostdin -v error -xerror -n -filter_threads 1 -f lavfi \
+    -i 'testsrc2=size=64x64:rate=30' -frames:v 570 -vf 'setpts=PTS+gte(N\,300)*3' \
+    -fps_mode passthrough -threads 1 -g 60 -bf 3 -c:v libx264 -video_track_timescale 30000 long.mp4
+"$rea" decompose long.mp4 --measure-only -o extended >out
+for mode in frames tiles;do
+    for kind in clean error empty wrong;do
+        : >"$CALL_LOG"
+        out="$mode-seek-$kind"
+        SEEK_FAULT="$kind" "$rea" "$mode" extended --source long.mp4 --at 17,299,569 -o "$out" >out
+        if [[ $kind == clean ]];then
+            test "$(grep -cx seek "$CALL_LOG")" = 3
+            if grep -qx sparse "$CALL_LOG";then exit 1;fi
+        else
+            test "$(grep -cx seek "$CALL_LOG")" = 2
+            grep -qx sparse "$CALL_LOG"
+            diff -qr "$mode-seek-clean" "$out"
+        fi
+    done
+done
+echo 'PASS  seeks match sequential pictures and partial contact sheets on error, missing and wrong samples'
+
+# A second output of the grid pass carries presentation stamps before
+# ordinal remapping. Changing interior PTS must trigger a fresh decode.
+ffmpeg -nostdin -v error -xerror -n -filter_threads 1 -f lavfi \
+    -i 'testsrc2=size=320x180:rate=24:duration=1' -vf 'setpts=PTS+gte(N\,8)*2' \
+    -fps_mode passthrough -threads 1 -g 12 -bf 3 -c:v libx264 -video_track_timescale 24000 -movie_timescale 24000 grid.mp4
+for kind in clean tick lost extra skip broken;do
+    : >"$CALL_LOG"
+    INJECT="$kind" "$rea" survey grid.mp4 --marks-only -o "grid-$kind" >"grid-$kind.json"
+    grep -qx packet "$CALL_LOG"
+    if [[ $kind == clean ]];then
+        if grep -qx decoded "$CALL_LOG";then echo 'survey did not verify the index while decoding' >&2;exit 1;fi
+    else
+        grep -qx decoded "$CALL_LOG"
+        cmp "grid-$kind.json" grid-clean.json
+        diff -qr "grid-$kind" grid-clean
+    fi
+done
+echo 'PASS  grid sample timing, variable exposures and independent fallback on packet disagreement'
+# A millisecond movie header rounds 26/24 seconds down by eight stream
+# ticks. Preserve the full decoder's result rather than selecting that index.
+ffmpeg -nostdin -v error -xerror -n -i grid.mp4 -map 0:v:0 -c:v copy -movie_timescale 1000 rounded.mp4
+: >"$CALL_LOG"
+"$rea" survey rounded.mp4 --marks-only -o rounded >out
+grep -qx decoded "$CALL_LOG"
+jq -c '[.shots[].start]' out | cmp - <(jq -c '[.shots[].start]' grid-clean.json)
+echo 'PASS  rounded container duration forces the full presentation clock'

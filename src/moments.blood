@@ -153,7 +153,7 @@ priv fn moment_package(root:str,out:str,b:Breakdown,c:Clock,book:Production,r:Re
         let area=window_of("",c)?
         let index=ContactIndex {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
             time_base:[c.num,c.den],raster:[b.width,b.height],crop:[0,0,b.width,b.height],grid_tenths:false}
-        let _=collect_pictures(c,b,opt,picks,src,area,mut index)?
+        let _=collect_pictures(c,b,opt,picks,src,area,false,mut index)?
     }
     bloodshot.write_text_file("$out/moments.json",std.json.encode_pretty(data))?
     bloodshot.write_text_file("$out/moments.md",text)?

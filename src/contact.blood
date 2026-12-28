@@ -243,45 +243,111 @@ priv fn add_contact(mut sheet:bloodshot.measure.RgbImage,tile:[u8],s:SheetSize,
     }
 }
 
-priv fn collect_pictures(c:Clock,b:Breakdown,o:Picks,picks:Vec<u64>,input:str,crop:Window,mut index:ContactIndex)
+// Import already verified the complete presentation clock against a
+// separate decode. Reuse that fact only for the same bytes, clock and
+// decoder. A different file may still be a valid master: check every
+// exposure and pixel hash on that path, even for a single crop.
+priv fn selected_input(path:str,original:bool,c:Clock,b:Breakdown,count:u64) -> bool
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    if original && count>0 && count<=768 && count<=c.pts.len()/4 &&
+        !b.decoder.is_empty() && b.decoder!="unrecorded" && b.decoder==decoder_version()? &&
+        file_digest(path)?==b.source_sha256 {
+        let (index,proposal)=import_clock(path)?
+        if time_digest(index)==b.clock_sha256 {return true}
+        if !proposal {
+            require_alignment(c,index,"source")?
+            return false
+        }
+    }
+    require_alignment(c,probe(path)?,"source")?
+    false
+}
+
+// Seek only when decoding most of a long film would be wasteful. Some
+// demuxers cannot seek accurately. Accept the result only at the exact
+// input PTS with the original full-frame hash, otherwise switch to the
+// sequential selector. Keep the canvas and partial sheet across fallback.
+priv fn seek_picture(input:str,c:Clock,i:u64,hash:str) -> Option<Vec<u8>> needs {std.sys.Process} {
+    let pts=c.pts[i]
+    if pts<0 || pts>9007199254740991 {return .None}
+    let us=c.ns(i)/1000
+    let start=if us>1000 {us-1000} else {0u64}
+    let n=c.width*c.height*4
+    let cmd:Vec<str>=["-nostdin","-v","error","-xerror","-filter_threads","1","-protocol_whitelist","file",
+        "-copyts","-ss","${start}us","-t","2","-i",input.clone(),"-map","0:v:0","-an","-sn","-dn",
+        "-vf","select='eq(pts,$pts)',format=bgra","-frames:v","1","-fps_mode","passthrough",
+        "-threads:v","1","-pix_fmt","bgra","-f","rawvideo","pipe:1"]
+    if (try tool("ffmpeg",move cmd,n+65536)) is .Ok(bytes) && bytes.len()==n && digest(bytes)==hash {
+        return .Some(move bytes)
+    }
+    .None
+}
+
+priv struct ContactWriter {
+    layout:SheetSize
+    count:u64
+    sheet:bloodshot.measure.RgbImage
+    sheets:u64=0
+}
+
+priv fn store_picture(mut writer:ContactWriter,c:Clock,o:Picks,crop:Window,i:u64,move raw:Vec<u8>,
+    mut index:ContactIndex) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let j=index.cells.len()
+    let layout=writer.layout
+    let local=j%layout.capacity
+    let item=Contact {frame:i,time_ns:c.ns(i),end_ns:c.ns(i+1),pts:c.pts[i],file:"f$i.png",
+        row:local/layout.columns,column:local%layout.columns}
+    let picture=if crop.w==c.width && crop.h==c.height {move raw}
+        else {cut_pixels(raw,crop.w,crop.h,crop.x,crop.y,c.width)}
+    if o.tiles {
+        if local==0 {
+            let count=std.num.min(layout.capacity,writer.count-j)
+            let rows=(count+layout.columns-1)/layout.columns
+            writer.sheet=bloodshot.measure.RgbImage.filled(((layout.width+16)*layout.columns+16).to_u32(),
+                ((layout.height+46)*rows+16).to_u32(),16,25,38)
+            writer.sheets+=1
+        }
+        item.sheet=sheet_name(writer.sheets)
+        if crop.w!=layout.width || crop.h!=layout.height {
+            picture=filtered_tile(picture,crop.w,crop.h,layout.width,layout.height)
+        }
+        add_contact(mut writer.sheet,picture,layout,c,crop,o.grid,mut item)
+        if local+1==layout.capacity || j+1==writer.count {
+            bloodshot.save_rgb_png("${o.output}/${item.sheet}",writer.sheet)?
+        }
+    }
+    write_new("${o.output}/${item.file}",png(picture,layout.width,layout.height))?
+    index.cells.push(move item)
+}
+
+priv fn collect_pictures(c:Clock,b:Breakdown,o:Picks,picks:Vec<u64>,input:str,crop:Window,
+    subset:bool,mut index:ContactIndex)
     -> u64 needs {std.sys.Process,std.sys.Fs} fails {bloodshot.Error} {
     let layout=if o.tiles {sheet_layout(crop,picks.len(),o)?}
         else {SheetSize {width:crop.w,height:crop.h,columns:o.columns,capacity:picks.len()}}
-    let sheet=bloodshot.measure.RgbImage.filled(0,0,0,0,0)
-    let sheets=0u64
     let n=c.width*c.height*4
+    let writer=ContactWriter {layout,count:picks.len(),sheet:bloodshot.measure.RgbImage.filled(0,0,0,0,0)}
+    if subset && n<=33554432 && picks.len()<=64 && c.pts.len()>=picks.len()*180 && c.pts[0]==0 {
+        for i in picks {
+            let .Some(raw)=seek_picture(input,c,i,b.frames[i].source_sha256) else {break}
+            store_picture(mut writer,c,o,crop,i,move raw,mut index)?
+        }
+        if index.cells.len()==picks.len() {return writer.sheets}
+    }
     let pending=std.bytes.Bytes.with_capacity(n)
-    let pipe=plane_reader(input,"bgra",false)?
+    let pipe=survey_reader(input,picks,subset)?
+    let length=if subset {picks.len()} else {c.pts.len()}
     try {
-        for i in 0..c.pts.len() {
-            let raw=read_planes(mut pipe,mut pending,n)?
-            if digest(raw)!=b.frames[i].source_sha256 {fail bloodshot.err(.Verify,"input differs at frame $i")}
-            let j=index.cells.len()
-            if j==picks.len() || picks[j]!=i {continue}
-            let local=j%layout.capacity
-            let item=Contact {frame:i,time_ns:c.ns(i),end_ns:c.ns(i+1),pts:c.pts[i],file:"f$i.png",
-                row:local/layout.columns,column:local%layout.columns}
-            let picture=if crop.w==c.width && crop.h==c.height {move raw}
-                else {cut_pixels(raw,crop.w,crop.h,crop.x,crop.y,c.width)}
-            if o.tiles {
-                if local==0 {
-                    let count=std.num.min(layout.capacity,picks.len()-j)
-                    let rows=(count+layout.columns-1)/layout.columns
-                    sheet=bloodshot.measure.RgbImage.filled(((layout.width+16)*layout.columns+16).to_u32(),
-                        ((layout.height+46)*rows+16).to_u32(),16,25,38)
-                    sheets+=1
-                }
-                item.sheet=sheet_name(sheets)
-                if crop.w!=layout.width || crop.h!=layout.height {
-                    picture=filtered_tile(picture,crop.w,crop.h,layout.width,layout.height)
-                }
-                add_contact(mut sheet,picture,layout,c,crop,o.grid,mut item)
-                if local+1==layout.capacity || j+1==picks.len() {
-                    bloodshot.save_rgb_png("${o.output}/${item.sheet}",sheet)?
-                }
+        for k in 0..length {
+            let i=if subset {picks[k]} else {k}
+            wait_for_plane(mut pipe,mut pending,n)?
+            if digest(pending.view_of()[0..n])!=b.frames[i].source_sha256 {
+                fail bloodshot.err(.Verify,"input differs at frame $i")
             }
-            write_new("${o.output}/${item.file}",png(picture,layout.width,layout.height))?
-            index.cells.push(move item)
+            let j=index.cells.len()
+            if j==picks.len() || picks[j]!=i {pending.consume(n);continue}
+            let raw=read_planes(mut pipe,mut pending,n)?
+            store_picture(mut writer,c,o,crop,i,move raw,mut index)?
         }
         check_reader(mut pipe,mut pending)?
     } catch {
@@ -289,7 +355,7 @@ priv fn collect_pictures(c:Clock,b:Breakdown,o:Picks,picks:Vec<u64>,input:str,cr
     }
     finish_reader(move pipe)?
     if index.cells.len()!=picks.len() {fail bloodshot.err(.Verify,"missing sampled frames")}
-    sheets
+    writer.sheets
 }
 
 priv fn sample_pictures(args:Vec<str>)
@@ -303,14 +369,17 @@ priv fn sample_pictures(args:Vec<str>)
     let crop=window_of(o.crop,p.clock)?
     let picks=picture_selection(p.clock,b,o)?
     let input=local_file(if o.source.is_empty() {"$root/master.mov"} else {o.source})?
-    require_alignment(p.clock,probe(input)?,"source")?
+    let subset=selected_input(input,!o.source.is_empty(),p.clock,b,picks.len())?
     let out=o.output
     let _=output_parent(out)?
     std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new output '$out'")}
     errdefer {std.sys.Fs.remove_tree(out) ?? ()}
     let index=ContactIndex {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
         time_base:[p.clock.num,p.clock.den],raster:[b.width,b.height],crop:[crop.x,crop.y,crop.w,crop.h],grid_tenths:o.grid}
-    let sheets=collect_pictures(p.clock,b,o,picks,input,crop,mut index)?
+    let sheets=collect_pictures(p.clock,b,o,picks,input,crop,subset,mut index)?
+    if subset && file_digest(input)?!=b.source_sha256 {
+        fail bloodshot.err(.Verify,"source changed during picture selection")
+    }
     bloodshot.write_text_file("$out/frames.json",std.json.encode_pretty(index))?
     bloodshot.measure_stdout("{\"pictures\":${index.cells.len()},\"sheets\":$sheets}\n")?
 }

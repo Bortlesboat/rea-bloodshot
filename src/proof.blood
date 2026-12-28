@@ -82,6 +82,7 @@ priv struct Pair {
     height:u64
     base:Vec<u8>
     source:Vec<u8>
+    still:bool=false
     preview:Option<u64>=.None
     base_from:Option<u64>=.None
 }
@@ -91,6 +92,7 @@ priv struct Metric {
     digest:str
     ssim:f64
     preview:Option<Preview>
+    still:Vec<u8>
 }
 
 priv fn measure_pair(pair:Pair,w:u64,h:u64) -> Metric fails {DetailError} {
@@ -100,13 +102,18 @@ priv fn measure_pair(pair:Pair,w:u64,h:u64) -> Metric fails {DetailError} {
     let same=diff.changed_pixels==0
     let hash=if same {""} else {digest(base)}
     let ssim=if same {1.0} else {similarity(base,raw,pair.width,pair.height)}
+    // Keep full-size PNG compression off the serial canvas path. A single
+    // exposure can supply more than one storyboard role and the preview.
+    let bytes=if pair.still {png(raw,pair.width,pair.height)} else {[]}
     let preview:Option<Preview>=if pair.preview is .Some(index) {
-        let reference=preview_png(raw,pair.width,pair.height,w,h)
+        let reference=if pair.still && w==pair.width && h==pair.height {
+            std.enc.base64_str(bytes.view_of(),.Standard)
+        } else {preview_png(raw,pair.width,pair.height,w,h)}
         let prior:Option<u64>=if same {.None} else {pair.base_from}
         let prediction=if same || prior.is_some() {""} else {preview_png(base,pair.width,pair.height,w,h)}
         .Some(Preview {index,reference,base:prediction,base_from:prior})
     } else {.None}
-    Metric {diff:move diff,digest:hash,ssim,preview:move preview}
+    Metric {diff:move diff,digest:hash,ssim,preview:move preview,still:move bytes}
 }
 
 priv fn record_pair(dir:str,index:u64,clock:Clock,metric:Metric,hash:str,obs:Observation) -> Frame
@@ -260,24 +267,36 @@ priv struct ShotRange {
 
 // Both buffers together hold at most 64 MiB of source and base data,
 // except where a single image pair already exceeds that budget.
+// Group several small pictures per worker so a slow draw overlaps
+// measurements of nearby holds. Limit both the queue and its byte size.
 priv fn proof_buffers(bytes:u64,workers:u64) -> (u64,bool) {
     let available=33554432/bytes
     if workers<2 || available<2 {return (1,false)}
-    (std.num.min(std.num.min(6u64,workers-1),available/2),true)
+    (std.num.min(4*std.num.min(3u64,workers-1),available/2),true)
 }
 
 test "proof buffers leave room for the reader and preserve a single large frame" {
     assert proof_buffers(4,1)==(1u64,false)
-    assert proof_buffers(4,16)==(6u64,true)
+    assert proof_buffers(4,16)==(12u64,true)
+    assert proof_buffers(4,2)==(4u64,true)
+    assert proof_buffers(270*480*4,4)==(12u64,true)
     assert proof_buffers(1080*1920*4,8)==(2u64,true)
     assert proof_buffers(3840*2160*4,8)==(1u64,false)
     assert proof_buffers(7680*4320*4,8)==(1u64,false)
 }
 
-priv fn fill_pairs(dir:str,mut film:bloodshot.Scene<Rig>,mut src:bloodshot.VideoSource,
+priv fn save_stills(dir:str,r:ShotRange,i:u64,image:[u8]) needs {std.sys.Fs} fails {bloodshot.Error} {
+    if i!=r.start && i!=r.key && i+1!=r.end {return}
+    if image.is_empty() {fail bloodshot.err(.Verify,"missing storyboard picture at frame $i")}
+    if i==r.start {write_new("$dir/frames/${r.number}-first.png",image)?}
+    if i==r.key {write_new("$dir/frames/${r.number}-key.png",image)?}
+    if i+1==r.end {write_new("$dir/frames/${r.number}-last.png",image)?}
+}
+
+priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:bloodshot.VideoSource,
     mut reader:bloodshot.SceneReader,mut work:std.bytes.Bytes,mut cache:PlateCache,mut held:Vec<u8>,
     mut report:Breakdown,mut pairs:Vec<Pair>,shot:ShotRange,first:u64,count:u64)
-    needs {std.sys.Fs,bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
     let w=report.width
     let h=report.height
     let frame_bytes=w*h*4
@@ -288,12 +307,8 @@ priv fn fill_pairs(dir:str,mut film:bloodshot.Scene<Rig>,mut src:bloodshot.Video
         pairs[offset].preview=if schedule_preview(film.rig.project.poses.len(),i,boundary) {.Some(i)} else {.None}
         let raw=pairs[offset].source.items.slice_mut(0,frame_bytes)
         read_frame(mut src,i,mut raw)?
-        if i==shot.start {
-            report.looks.push(appearance(raw,w,h))
-            still(dir,shot.number,"first",w,h,raw)?
-        }
-        if i==shot.key {still(dir,shot.number,"key",w,h,raw)?}
-        if i+1==shot.end {still(dir,shot.number,"last",w,h,raw)?}
+        pairs[offset].still=boundary
+        if i==shot.start {report.looks.push(appearance(raw,w,h))}
         let candidate=film.rig.project.poses[i]
         if candidate.plate is .Some(k) && !candidate.separated && candidate.drawing.is_none() &&
             candidate.motion.inliers>0 && film.rig.project.origin(k).is_none() && film.rig.project.plates[k]!=i &&
@@ -348,7 +363,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodsho
         let range=ShotRange {number,start,end,key}
         let first=start
         let count=std.num.min(end-start,slots)
-        fill_pairs(dir,mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,
+        fill_pairs(mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,
             mut pairs,range,first,count)?
         while first<end {
             let next=first+count
@@ -358,9 +373,9 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodsho
             let stats=if pipeline && size>0 {
                 let (measured,read)=scope {
                     let pending=fork {
-                        std.tasks.par_map(pairs.view_of()[0..count]) {pair=>try measure_pair(pair,pw,ph)}
+                        std.tasks.par_map_dynamic(pairs.view_of()[0..count],1) {pair=>try measure_pair(pair,pw,ph)}
                     }
-                    let read=try fill_pairs(dir,mut film,mut src,mut reader,mut work,mut cache,
+                    let read=try fill_pairs(mut film,mut src,mut reader,mut work,mut cache,
                         mut held,mut report,mut spare,range,next,size)
                     (std.tasks.Task.join_ok(move pending),move read)
                 }
@@ -370,7 +385,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodsho
                 spare=move old
                 move measured
             } else {
-                std.tasks.par_map(pairs.view_of()[0..count]) {pair=>try measure_pair(pair,pw,ph)}
+                std.tasks.par_map_dynamic(pairs.view_of()[0..count],1) {pair=>try measure_pair(pair,pw,ph)}
             }
             // Consume in order. Avoid a deep clone of the compressed data.
             if stats.len()!=count {
@@ -382,6 +397,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodsho
                     .Ok(value)=>move value
                     .Err(e)=>fail bloodshot.err(.Verify,"frame $i: ${e.detail}")
                 }
+                save_stills(dir,range,i,metric.still.view_of())?
                 report.frames.push(record_pair(archive,i,film.rig.project.clock,metric,hashes[i],samples[i])?)
                 if metric.preview is .Some(item) {
                     check_hold(item,report.frames)?
@@ -389,7 +405,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodsho
                 }
             }
             if !pipeline && size>0 {
-                fill_pairs(dir,mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,
+                fill_pairs(mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,
                     mut pairs,range,next,size)?
             }
             count=size
