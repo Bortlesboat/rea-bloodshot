@@ -5,6 +5,14 @@ pub struct Preview {
     pub index: u64
     pub reference: str
     pub base: str
+    @std.Json(omit_empty:true) pub base_from:Option<u64>=.None
+}
+
+priv fn check_hold(f:Preview,frames:Vec<Frame>) fails {bloodshot.Error} {
+    if f.base_from is .Some(first) && (first>=f.index || f.index>=frames.len() ||
+        !f.base.is_empty() || frames[first].base_sha256!=frames[f.index].base_sha256) {
+        fail bloodshot.err(.Verify,"inconsistent base picture at frame ${f.index}")
+    }
 }
 
 @derive(std.Json)

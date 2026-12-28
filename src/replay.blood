@@ -59,10 +59,13 @@ priv fn replay_frames(dir:str,mut film:bloodshot.Scene<Rig>,b:Breakdown,extra:Op
             let y=if hero {kh} else {th}
             cache.read(mut reader,mut film,i,mut work,mut pixels)?
             let frame=b.frames[i]
-            let base=if frame.changed_pixels==0 {""} else {preview_png(pixels.view_of(),w,h,x,y)}
+            let prior=preview_base(mut cache,film.rig.project.poses[i],i,x,y)
+            let base=if frame.changed_pixels==0 || prior.is_some() {""} else {preview_png(pixels.view_of(),w,h,x,y)}
             finish_pixels(dir,i,frame,.Exact,mut pixels)?
             let reference=preview_png(pixels.view_of(),w,h,x,y)
-            previews.push(Preview {index:i,reference,base})
+            let preview=Preview {index:i,reference,base,base_from:if frame.changed_pixels==0 {.None} else {prior}}
+            check_hold(preview,b.frames)?
+            previews.push(move preview)
         }
     }
     move previews

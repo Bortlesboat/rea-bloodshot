@@ -83,6 +83,7 @@ priv struct Pair {
     base:Vec<u8>
     source:Vec<u8>
     preview:Option<u64>=.None
+    base_from:Option<u64>=.None
 }
 
 priv struct Metric {
@@ -101,8 +102,9 @@ priv fn measure_pair(pair:Pair,w:u64,h:u64) -> Metric fails {DetailError} {
     let ssim=if same {1.0} else {similarity(base,raw,pair.width,pair.height)}
     let preview:Option<Preview>=if pair.preview is .Some(index) {
         let reference=preview_png(raw,pair.width,pair.height,w,h)
-        let prediction=if same {""} else {preview_png(base,pair.width,pair.height,w,h)}
-        .Some(Preview {index,reference,base:prediction})
+        let prior:Option<u64>=if same {.None} else {pair.base_from}
+        let prediction=if same || prior.is_some() {""} else {preview_png(base,pair.width,pair.height,w,h)}
+        .Some(Preview {index,reference,base:prediction,base_from:prior})
     } else {.None}
     Metric {diff:move diff,digest:hash,ssim,preview:move preview}
 }
@@ -279,6 +281,7 @@ priv fn fill_pairs(dir:str,mut film:bloodshot.Scene<Rig>,mut src:bloodshot.Video
     let w=report.width
     let h=report.height
     let frame_bytes=w*h*4
+    let (pw,ph)=preview_size(film.rig.project.clock,film.rig.project.cuts.len())
     for offset in 0..count {
         let i=first+offset
         let boundary=i==shot.start || i==shot.key || i+1==shot.end
@@ -309,6 +312,9 @@ priv fn fill_pairs(dir:str,mut film:bloodshot.Scene<Rig>,mut src:bloodshot.Video
                 report.rejected_motion+=1
             }
         }
+        pairs[offset].base_from=if pairs[offset].preview.is_some() {
+            preview_base(mut cache,film.rig.project.poses[i],i,pw,ph)
+        } else {.None}
     }
 }
 
@@ -377,7 +383,10 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodsho
                     .Err(e)=>fail bloodshot.err(.Verify,"frame $i: ${e.detail}")
                 }
                 report.frames.push(record_pair(archive,i,film.rig.project.clock,metric,hashes[i],samples[i])?)
-                if metric.preview is .Some(item) {previews.push(move item)}
+                if metric.preview is .Some(item) {
+                    check_hold(item,report.frames)?
+                    previews.push(move item)
+                }
             }
             if !pipeline && size>0 {
                 fill_pairs(dir,mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,

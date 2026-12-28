@@ -25,6 +25,25 @@ ffmpeg -nostdin -v error -xerror -f lavfi -i "testsrc2=s=96x64:r=25" \
 "$root/rea" decompose source.mkv --cuts 0,52 --measure-only -o light >log
 reject 'recoverable take' light
 "$root/rea" remake source.mkv --cuts 0,52 -o full >>log
+check_holds() {
+    # A comparison can borrow an earlier base, including an unchanged
+    # reference at index zero. Never borrow a source or chain two links.
+    sed -n 's@^<script type="application/json" id="evidence">\(.*\)</script>$@\1@p' "$1" >evidence.json
+    jq -e '
+        .evidence.frames as $frames | .previews as $p |
+        [$p[]|select(.base_from!=null)] as $links |
+        any($links[];.base_from==0) and any($links[];.base_from>=52) and
+        all($links[];
+            . as $row |
+            ($p|map(select(.index==$row.base_from))) as $found |
+            (.reference|startswith("iVBOR")) and .base=="" and
+            .base_from<.index and ($found|length)==1 and
+            $found[0].base_from==null and
+            $frames[.index].base_sha256==$frames[.base_from].base_sha256)
+    ' evidence.json >/dev/null
+}
+check_holds light/report.html
+check_holds full/report.html
 rm source.mkv full/master.mov
 test -s full/verification.json
 jq '.shots[0].label="Map < gate" | .shots[0].note="</script><script>throw 7</script>" |
@@ -32,6 +51,7 @@ jq '.shots[0].label="Map < gate" | .shots[0].note="</script><script>throw 7</scr
 sha256sum full/{review,breakdown,scene}.json >before.sha
 "$root/rea" report full --review edited.json --frame 69 -o 'compare 1.html'
 sha256sum -c before.sha >/dev/null
+check_holds 'compare 1.html'
 if grep -qF '</script><script>throw 7' 'compare 1.html'; then exit 1; fi
 sed -n 's@^<script type="application/json" id="evidence">\(.*\)</script>$@\1@p' 'compare 1.html' >replayed.json
 jq -e --slurpfile saved full/breakdown.json --slurpfile edited edited.json '
@@ -58,4 +78,4 @@ reject 'different source' full --review wrong.json
 jq '.frames[69].source_sha256="wrong"' full/breakdown.json >tampered.json
 mv tampered.json full/breakdown.json
 reject 'restored pixels differ' full --frame 69
-echo 'PASS  archived report with fresh preview proofs, exact keys and peak, independent readback and corruption rejection'
+echo 'PASS  shared preview PNGs, fresh archive proofs, exact keys and peak, independent readback and corruption rejection'

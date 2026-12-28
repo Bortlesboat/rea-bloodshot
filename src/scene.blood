@@ -373,6 +373,9 @@ test "the Vulkan grid covers a tall frame including its short final edge" {
 pub struct PlateCache {
     priv key:Option<u64>=.None
     priv image:Vec<u8>=[]
+    priv preview:Option<u64>=.None
+    priv preview_width:u64=0
+    priv preview_height:u64=0
 }
 
 priv fn reusable_key(pose:Pose) -> Option<u64> {
@@ -394,8 +397,37 @@ pub fn PlateCache.read(mut cache:PlateCache,mut reader:bloodshot.SceneReader,mut
     render_pose(mut reader,mut film,i,mut work,mut base)?
     if key.is_some() {
         cache.key=key
+        cache.preview=.None
         cache.image=base.clone()
     }
+}
+
+
+// A report may hold one rendered picture for many consecutive comparisons.
+// Encode that PNG once. All coordinates and checksums still refer to the
+// original exposure. A replay can ask for a sharper key and a smaller row.
+priv fn preview_base(mut cache:PlateCache,pose:Pose,i:u64,w:u64,h:u64) -> Option<u64> {
+    if cache.key.is_none() || cache.key!=reusable_key(pose) {return .None}
+    if cache.preview is .Some(previous) && cache.preview_width==w && cache.preview_height==h && previous<i {
+        return .Some(previous)
+    }
+    cache.preview=.Some(i)
+    cache.preview_width=w
+    cache.preview_height=h
+    .None
+}
+
+test "preview holds never inherit another size, transform, foreground or plate" {
+    let pose=Pose {plate:.Some(2)}
+    let cache=PlateCache {key:.Some(2)}
+    assert preview_base(mut cache,pose,1,180,320).is_none()
+    assert preview_base(mut cache,pose,2,180,320)==.Some(1u64)
+    assert preview_base(mut cache,pose,3,360,640).is_none()
+    assert preview_base(mut cache,pose,4,360,640)==.Some(3u64)
+    assert preview_base(mut cache,Pose {plate:.Some(3)},5,360,640).is_none()
+    assert preview_base(mut cache,Pose {plate:.Some(2),separated:true},6,360,640).is_none()
+    pose.motion=Motion {angle:0.1}
+    assert preview_base(mut cache,pose,7,360,640).is_none()
 }
 
 test "only unmodified static plates qualify for a reused render" {

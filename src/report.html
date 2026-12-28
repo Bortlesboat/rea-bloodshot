@@ -208,6 +208,13 @@ const time=ns=>{const ms=Math.round(ns/1e6);return pad(Math.floor(ms/60000))+':'
 const size=n=>n>=1048576?(n/1048576).toFixed(2)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B';
 const url=x=>'data:image/png;base64,'+x;
 const byIndex=new Map(p.map((item,i)=>[item.index,i]));
+for(const item of p){
+    if(item.base_from==null)continue;
+    const held=p[byIndex.get(item.base_from)];
+    if(!held||held.index>=item.index||held.base_from!=null||b.frames[held.index].base_sha256!==b.frames[item.index].base_sha256)
+        throw new Error('Inconsistent held picture at frame '+item.index);
+    item.base=held.base||held.reference;
+}
 const picture=$('picture'),slider=$('scrub'),chart=$('chart');
 let index=0,shot=-1,view=s.width*aspect<s.height&&(replayed||innerWidth>=920)?'pair':'ref',serial=0,inspected=0;
 document.title=b.source+' · Rea';
