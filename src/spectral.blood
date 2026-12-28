@@ -1,0 +1,206 @@
+namespace rea
+
+// A 40 ms window at the input sample rate, rounded to a power of two.
+// The highest supported rate (192 kHz) requires 8192 points.
+priv fn voice_window(rate:u64) -> u64 {
+    let n=256u64
+    while n<8192 && n*n*1250<rate*rate {n*=2}
+    n
+}
+
+// Bloodshot exposes its normalized inverse FFT for up to 4096 points.
+// At the two highest rates, resolve the last radix-2 butterfly here.
+priv fn sound_ifft(mut wave:Vec<bloodshot.Complex>) fails {bloodshot.Error} {
+    let n=wave.len()
+    if n<=4096 {bloodshot.ifft_1d(mut wave)?;return}
+    if n!=8192 {fail bloodshot.err(.Audio,"unsupported spectral window")}
+    let half=n/2
+    let even=Vec.with_capacity<bloodshot.Complex>(half)
+    let odd=Vec.with_capacity<bloodshot.Complex>(half)
+    for i in 0..half {
+        even.push(wave[2*i])
+        odd.push(wave[2*i+1])
+    }
+    bloodshot.ifft_1d(mut even)?
+    bloodshot.ifft_1d(mut odd)?
+    for i in 0..half {
+        let (s,c)=std.f64.sin_cos(6.283185307179586*i.to_f64()/n.to_f64())
+        let u=c*odd[i].re-s*odd[i].im
+        let v=c*odd[i].im+s*odd[i].re
+        wave[i]=bloodshot.Complex {re:0.5*(even[i].re+u),im:0.5*(even[i].im+v)}
+        wave[i+half]=bloodshot.Complex {re:0.5*(even[i].re-u),im:0.5*(even[i].im-v)}
+    }
+}
+
+// Pack real mid and side signals into one complex transform. A positive-sign
+// normalized transform of real samples is the conjugate spectrum divided by n.
+// Pair opposite bins before modifying either one, including DC and Nyquist.
+priv fn center_bins(data:Vec<bloodshot.Complex>,k:u64) -> (bloodshot.Complex,f64) {
+    let n=data.len()
+    let a=data[k]
+    let b=data[(n-k)%n]
+    let scale=n.to_f64()*0.5
+    let dx=(a.re-b.re)*scale
+    let dy=(a.im+b.im)*scale
+    (bloodshot.Complex {re:(a.re+b.re)*scale,im:(b.im-a.im)*scale},dx*dx+dy*dy)
+}
+
+priv fn voice_gain(energy:f64,background:f64,side:f64,hz:f64,stereo:bool) -> f64 {
+    let band=std.f64.clamp(std.f64.min((hz-65.0)/60.0,(8500.0-hz)/2200.0),0.0,1.0)
+    let mid=energy/(energy+3.0*background+1e-10)*band
+    if stereo {mid*energy/(energy+1.5*side+1e-10)} else {mid}
+}
+
+priv fn frame_audio(fd:std.os.Fd,offset:u64,n:u64,mut buf:std.bytes.Bytes)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    buf.clear()
+    if n==0 {return}
+    let got=std.sys.Fs.read_at(fd,offset,n,mut buf) catch {e=>fail bloodshot.err(.Audio,"cannot read PCM")}
+    if got!=n {fail bloodshot.err(.Audio,"short PCM read")}
+}
+
+priv fn pcm_number(bytes:[u8],i:u64) -> f64 fails {bloodshot.Error} {
+    let x=std.f64.from_bits(std.bytes.load_u64_le(bytes,i*8))
+    if !std.f64.is_finite(x) {fail bloodshot.err(.Audio,"nonfinite PCM sample")}
+    x
+}
+
+@derive(Copy)
+priv struct MixLayout {samples:u64,rate:u64,channels:u64}
+
+priv fn spectrum(fd:std.os.Fd,m:MixLayout,win:Vec<f64>,start:u64,mut raw:std.bytes.Bytes,
+    mut wave:Vec<bloodshot.Complex>) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let n=win.len()
+    let first=std.num.max(n,start)-n
+    let last=std.num.min(start,m.samples)
+    let stride=8*m.channels
+    frame_audio(fd,first*stride,(last-first)*stride,mut raw)?
+    let input=raw.view_of()
+    for i in 0..n {
+        let t=start+i
+        if t<n || t-n>=m.samples {
+            wave[i]=bloodshot.Complex {}
+        } else {
+            let j=(t-n-first)*m.channels
+            let l=pcm_number(input,j)?
+            if m.channels==1 {wave[i]=bloodshot.Complex {re:l*win[i]}}
+            else {
+                let r=pcm_number(input,j+1)?
+                wave[i]=bloodshot.Complex {re:(l+r)*0.5*win[i],im:(l-r)*0.5*win[i]}
+            }
+        }
+    }
+    sound_ifft(mut wave)?
+}
+
+priv fn noise_floor(fd:std.os.Fd,m:MixLayout,win:Vec<f64>,frames:u64,mut raw:std.bytes.Bytes,
+    mut wave:Vec<bloodshot.Complex>) -> Vec<f64> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let n=win.len()
+    let bins=n/2+1
+    let stride=std.num.max(1u64,frames/500)
+    let k=(frames-1)/stride+1
+    // Sample at most 999 exposures regardless of the recording length.
+    // Positive IEEE-754 bit patterns have the same order as their values.
+    let powers:Vec<Vec<u64>>=[]
+    for _ in 0..bins {powers.push(Vec.with_capacity<u64>(k))}
+    for row in 0..k {
+        spectrum(fd,m,win,row*stride*(n/4),mut raw,mut wave)?
+        for i in 0..bins {
+            let (a,_)=center_bins(wave,i)
+            powers[i].push(std.f64.to_bits(a.re*a.re+a.im*a.im))
+        }
+    }
+    let lo=(k-1)*18/100
+    let hi=std.num.min(k-1,lo+1)
+    let blend=((k-1)*18%100).to_f64()/100.0
+    let floors=Vec.with_capacity<f64>(bins)
+    for i in 0..bins {
+        powers[i].sort()
+        let a=std.f64.from_bits(powers[i][lo])
+        let b=std.f64.from_bits(powers[i][hi])
+        floors.push(a+(b-a)*blend)
+    }
+    move floors
+}
+
+// For each hop, only the first quarter of the overlap is final. Preserve
+// the other three in a ring. No intermediate scales with the input length.
+priv fn write_center(mix:str,dest:str,m:MixLayout) needs {std.sys.Fs} fails {bloodshot.Error} {
+    if m.channels>2 {fail usage("supply a voice track for multichannel audio")}
+    let fd=std.sys.Fs.open(mix,.Read) catch {e=>fail bloodshot.err(.Audio,"cannot read mix")}
+    defer std.sys.Fs.close_quiet(move fd)
+    let output=std.sys.Fs.open(dest,.CreateNew) catch {e=>fail bloodshot.err(.Audio,"cannot create voice track")}
+    defer std.sys.Fs.close_quiet(move output)
+    let n=voice_window(m.rate)
+    let hop=n/4
+    let frames=(m.samples+n)/hop+1
+    let window=Vec.with_capacity<f64>(n)
+    for i in 0..n {
+        window.push(std.f64.sin(3.141592653589793*i.to_f64()/(n-1).to_f64()))
+    }
+    let raw=std.bytes.Bytes.with_capacity(n*m.channels*8)
+    let wave=Vec.filled(n,bloodshot.Complex {})
+    let floors=noise_floor(fd,m,window,frames,mut raw,mut wave)?
+    let sum=Vec.filled(n,0.0f64)
+    let wt=Vec.filled(n,0.0f64)
+    for row in 0..frames {
+        let start=row*hop
+        spectrum(fd,m,window,start,mut raw,mut wave)?
+        for k in 0..(n/2+1) {
+            let (a,side)=center_bins(wave,k)
+            let hz=(k*m.rate).to_f64()/n.to_f64()
+            let gain=voice_gain(a.re*a.re+a.im*a.im,floors[k],side,hz,m.channels==2)
+            wave[k]=bloodshot.Complex {re:a.re*gain,im:a.im*gain}
+            if k!=0 && k!=n/2 {wave[n-k]=bloodshot.Complex {re:a.re*gain,im:-a.im*gain}}
+        }
+        sound_ifft(mut wave)?
+        for i in 0..n {
+            let at=(start+i)%n
+            sum[at]+=wave[i].re*window[i]
+            wt[at]+=window[i]*window[i]
+        }
+        raw.clear()
+        for i in 0..hop {
+            let t=start+i
+            let at=t%n
+            if t>=n && t-n<m.samples {
+                let bits=std.f64.to_bits(sum[at]/wt[at])
+                raw.push_u64_le(bits)
+                if m.channels==2 {raw.push_u64_le(bits)}
+            }
+            sum[at]=0.0
+            wt[at]=0.0
+        }
+        if raw.len()>0 {
+            std.sys.Fs.write_all(output,raw.view_of()) catch {e=>fail bloodshot.err(.Audio,"cannot save center PCM")}
+        }
+    }
+}
+
+test "the window follows the sample rate and retains the 192 kHz case" {
+    assert voice_window(8000)==256
+    assert voice_window(44100)==2048
+    assert voice_window(48000)==2048
+    assert voice_window(96000)==4096
+    assert voice_window(192000)==8192
+    assert voice_gain(1.0,0.0,0.0,8500.0,false)==0.0
+    assert voice_gain(1.0,0.0,0.0,440.0,true)>0.999
+    assert voice_gain(1.0,0.0,1.0,440.0,true)<0.41
+}
+
+test "packed FFT keeps the two channels distinct across both transform sizes" {
+    for n in [256u64,8192u64] {
+        let wave=Vec.filled(n,bloodshot.Complex {})
+        for i in 0..n {
+            let t=6.283185307179586*i.to_f64()/n.to_f64()
+            wave[i]=bloodshot.Complex {re:std.f64.sin(t*9.0),im:std.f64.cos(t*13.0)}
+        }
+        sound_ifft(mut wave)?
+        let (c,leak)=center_bins(wave,9)
+        let (leak2,d)=center_bins(wave,13)
+        let scale=n.to_f64()*0.5
+        assert c.re.abs()<0.000001 && (c.im+scale).abs()<0.000001
+        assert (d/(scale*scale)-1.0).abs()<0.000001
+        assert leak<0.000001 && leak2.re.abs()+leak2.im.abs()<0.000001
+    }
+}

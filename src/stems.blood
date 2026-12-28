@@ -1,0 +1,194 @@
+namespace rea
+
+@derive(std.Json)
+priv struct StemReport {
+    version:u64=1
+    source_sha256:str=""
+    clock_sha256:Option<str>=.None
+    audio_sha256:Option<str>=.None
+    duration_ns:Option<u64>=.None
+    audio_start_ns:i64=0
+    method:str="supplied vocal and difference"
+    caveat:Option<str>=.None
+    voice_input_sha256:Option<str>=.None
+    samples:u64=0
+    sample_rate:u64=0
+    channels:u64=0
+    peak_sum_error:f64=0.0
+    voice_sha256:str=""
+    residual_sha256:str=""
+    residual_attack_ns:Vec<i64>=[]
+}
+
+priv fn stem_layout(path:str) -> (u64,u64,i64) needs {std.sys.Process} fails {bloodshot.Error} {
+    let tracks=streams(path)?
+    let video:Option<i64>=.None
+    let audio:Option<i64>=.None
+    let rate=0u64
+    let channels=0u64
+    for s in tracks.streams {
+        if s.codec_type=="video" && video.is_none() {video=.Some(start_us(s))}
+        if s.codec_type=="audio" && audio.is_none() {
+            rate=std.num.parse_u64(s.sample_rate) ?? 0
+            channels=s.channels
+            audio=.Some(start_us(s))
+        }
+    }
+    if audio.is_none() {fail usage("no audio stream")}
+    if rate<8000 || rate>192000 || channels<1 || channels>8 {fail usage("check sample rate or channel count")}
+    (rate,channels,((audio ?? 0)-(video ?? 0))*1000)
+}
+
+priv fn stem_input(input:str,mut report:StemReport) -> str
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let file=std.sys.Fs.resolve(input) catch {e=>fail usage("cannot locate '$input'")}
+    let stat=std.sys.Fs.stat(file) catch {e=>fail usage("cannot locate '$input'")}
+    if stat.kind is .Dir {
+        let root=batch_dir(input)?
+        let _=member(root,"breakdown.json")?
+        let _=member(root,"scene.json")?
+        let p=load_project(root)?
+        let b=load_breakdown(root)?
+        check_pair(p,b)?
+        if !b.audio_included {fail usage("audio was not included. Import with --sound")}
+        let path=member(root,"audio.wav")?
+        if audio_bytes(path)?!=b.audio_sha256 {fail bloodshot.err(.Audio,"stored audio differs from the take")}
+        report.source_sha256=b.source_sha256.clone()
+        report.clock_sha256=.Some(b.clock_sha256.clone())
+        report.duration_ns=.Some(b.duration_ns)
+        report.audio_sha256=.Some(b.audio_sha256.clone())
+        report.audio_start_ns=b.audio_start_us.checked_mul(1000) ?? fail usage("invalid audio start")
+        return move path
+    }
+    let path=local_file(input)?
+    report.source_sha256=file_digest(path)?
+    move path
+}
+
+// The on-disk mix is seekable, including the first pass for noise estimation.
+priv fn stem_pcm(path:str,dest:str,channels:u64) -> u64 needs {std.sys.Process,std.sys.Fs} fails {bloodshot.Error} {
+    let _=tool("ffmpeg",["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file",
+        "-i",path.clone(),"-map","0:a:0","-af",SYNC,"-c:a","pcm_f64le","-f","f64le",dest.clone()],65536)?
+    let st=std.sys.Fs.stat(dest) catch {e=>fail usage("no PCM stream")}
+    if st.len==0 || st.len%(8*channels)!=0 {fail usage("invalid or empty PCM stream")}
+    st.len/(8*channels)
+}
+
+// Verify every byte of the decoded float64 WAV against the samples used
+// in the sum check. This also checks truncated writes and stream layout.
+priv fn stem_wav(pcm:str,wav:str,m:MixLayout) -> str needs {std.sys.Process,std.sys.Fs} fails {bloodshot.Error} {
+    let _=tool("ffmpeg",["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file",
+        "-f","f64le","-ar","${m.rate}","-ac","${m.channels}","-i",pcm.clone(),
+        "-c:a","pcm_f64le","-rf64","auto",wav.clone()],65536)?
+    let (rate,channels,_)=stem_layout(wav)?
+    let check=tool("ffmpeg",["-nostdin","-v","error","-xerror","-protocol_whitelist","file",
+        "-i",wav.clone(),"-map","0:a:0","-af",SYNC,"-c:a","pcm_f64le","-f","hash","-hash","sha256","-"],65536)?
+    let line=std.text.from_utf8(check) catch {e=>fail usage("cannot check PCM readback")}
+    let hash=file_digest(pcm)?
+    if rate!=m.rate || channels!=m.channels || line.trim()!="SHA256=$hash" {
+        fail bloodshot.err(.Verify,"saved stem changed PCM layout or samples")
+    }
+    file_digest(wav)?
+}
+
+priv fn subtract_voice(path:str,vocal:str,rest:str,m:MixLayout,mut report:StemReport)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let mix=std.sys.Fs.open(path,.Read) catch {e=>fail usage("cannot open mix")}
+    defer std.sys.Fs.close_quiet(move mix)
+    let voice=std.sys.Fs.open(vocal,.Read) catch {e=>fail usage("cannot open voice")}
+    defer std.sys.Fs.close_quiet(move voice)
+    let dest=std.sys.Fs.open(rest,.CreateNew) catch {e=>fail usage("cannot create residual")}
+    defer std.sys.Fs.close_quiet(move dest)
+    let block=m.rate/100
+    let stride=m.channels*8
+    let x=std.bytes.Bytes.with_capacity(block*stride)
+    let y=std.bytes.Bytes.with_capacity(block*stride)
+    let z=std.bytes.Bytes.with_capacity(block*stride)
+    let level=0.0f64
+    let ready=1u64
+    let i=0u64
+    while i<m.samples {
+        let take=std.num.min(block,m.samples-i)
+        frame_audio(mix,i*stride,take*stride,mut x)?
+        frame_audio(voice,i*stride,take*stride,mut y)?
+        z.clear()
+        let power=0.0f64
+        for j in 0..(take*m.channels) {
+            let a=pcm_number(x.view_of(),j)?
+            let b=pcm_number(y.view_of(),j)?
+            let r=a-b
+            let error=(a-(r+b)).abs()
+            if !(error<=1e-12) {fail bloodshot.err(.Audio,"stem sum differs from the mix")}
+            report.peak_sum_error=std.f64.max(report.peak_sum_error,error)
+            power+=r*r
+            z.push_u64_le(std.f64.to_bits(r))
+        }
+        std.sys.Fs.write_all(dest,z.view_of()) catch {e=>fail bloodshot.err(.Io,"writing residual")}
+        if take==block {
+            let rms=(power/(take*m.channels).to_f64()).sqrt()
+            let bin=i/block
+            if bin>=ready && rms>0.018 && rms>2.5*level {
+                let relative=std.f64.round_ties_even(i.to_f64()*1e9/m.rate.to_f64())
+                if relative>8e18 {fail usage("residual timestamp outside supported range")}
+                let when=relative.to_i64().checked_add(report.audio_start_ns) ?? fail usage("attack time overflow")
+                report.residual_attack_ns.push(when)
+                ready=bin+7
+            }
+            level=std.f64.max(rms,0.81*level)
+        }
+        i+=take
+    }
+}
+
+priv fn split_stems(args:Vec<str>) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {bloodshot.Error} {
+    let input=""
+    let out=""
+    let supplied=""
+    let i=1u64
+    while i<args.len() {
+        let f=args[i]
+        if !f.starts_with("-") && input.is_empty() {input=f.clone();i+=1;continue}
+        let v=flag_value(args,i)?
+        if (f=="-o" || f=="--output") && out.is_empty() {out=move v}
+        else if f=="--voice" && supplied.is_empty() {supplied=local_file(v)?}
+        else {fail usage("unexpected or duplicate $f")}
+        i+=2
+    }
+    if input.is_empty() || out.is_empty() {fail usage("rea stems TAKE_OR_MEDIA [--voice MATCHING_AUDIO] -o DIRECTORY")}
+    let result=StemReport {}
+    let path=stem_input(input,mut result)?
+    let (rate,channels,offset)=stem_layout(path)?
+    if result.clock_sha256.is_none() {result.audio_start_ns=offset}
+    let tmp=scratch(output_parent(out)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let ready=scratch(tmp)?
+    let mix="$tmp/source"
+    let voice="$tmp/center"
+    let rest="$tmp/other"
+    let samples=stem_pcm(path,mix,channels)?
+    let format=MixLayout {samples,rate,channels}
+    result.samples=samples
+    result.channels=channels
+    result.sample_rate=rate
+    if supplied.is_empty() {
+        write_center(mix,voice,format)?
+        result.method="estimated centre and spectral mask"
+        result.caveat=.Some("The estimate can contain effects and miss off-centre voices. Reassembly measures signal retention only.")
+    } else {
+        let (rs,cs,_)=stem_layout(supplied)?
+        if rs!=rate || cs!=channels {fail usage("voice layout differs from mix")}
+        let hash=file_digest(supplied)?
+        if stem_pcm(supplied,voice,channels)?!=samples {fail usage("supply an aligned recording with the same sample count")}
+        if hash!=file_digest(supplied)? {fail usage("voice recording changed during analysis")}
+        result.voice_input_sha256=.Some(move hash)
+    }
+    subtract_voice(mix,voice,rest,format,mut result)?
+    if result.audio_sha256 is .Some(hash) {
+        if audio_bytes(path)?!=hash {fail usage("audio changed during analysis")}
+    } else if file_digest(path)?!=result.source_sha256 {fail usage("input changed during analysis")}
+    result.voice_sha256=stem_wav(voice,"$ready/voice.wav",format)?
+    result.residual_sha256=stem_wav(rest,"$ready/residual.wav",format)?
+    bloodshot.write_text_file("$ready/stems.json",std.json.encode_pretty(result))?
+    commit_folder(ready,out)?
+    bloodshot.measure_stdout("${std.json.encode(result)}\n")?
+}

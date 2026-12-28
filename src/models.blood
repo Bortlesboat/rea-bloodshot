@@ -1,0 +1,86 @@
+namespace rea
+
+@derive(std.Json)
+priv struct Versions {
+    @std.Json(rename: "Blood") compiler:str
+    @std.Json(rename: "Bloodshot") engine:str
+    @std.Json(rename: "Baku") sdk:str
+    verified:bool
+}
+
+@derive(std.Json)
+priv struct LocalModules {
+    faster_whisper:bool
+    numpy:bool
+    cv2:bool
+    videomd:bool
+    fpdf:bool
+    yaml:bool
+    ocr:bool
+    speech_cache:Vec<str>=[]
+}
+
+@derive(std.Json)
+priv struct Available {native:Versions,optional:LocalModules,automatic_uploads:bool=false}
+
+priv fn model_location() -> str needs {std.sys.Env} {
+    if std.sys.Env.var_non_empty("HF_HUB_CACHE") is .Some(s) {return s.clone()}
+    if std.sys.Env.var_non_empty("HUGGINGFACE_HUB_CACHE") is .Some(s) {return s.clone()}
+    if std.sys.Env.var_non_empty("HF_HOME") is .Some(s) {return std.path.join(s,"hub")}
+    let base=std.sys.Env.var_non_empty("XDG_CACHE_HOME") ??
+        std.path.join(std.sys.Env.var("HOME") ?? "",".cache")
+    std.path.join(base,"huggingface/hub")
+}
+
+priv fn installed(path:str) -> bool needs {std.sys.Fs} {
+    // A normal model snapshot links each file into the hub's blob store.
+    // Resolve regular, nonempty files without accepting dangling links.
+    (try local_file(path)).is_ok()
+}
+
+priv fn has_speech(base:str,id:str) -> bool needs {std.sys.Fs} {
+    // Match the pinned faster-whisper registry. Read the revision under
+    // refs/main instead of treating a partial or stale snapshot as installed.
+    let path=std.path.join(base,"models--Systran--faster-whisper-$id")
+    let file="$path/refs/main"
+    let meta=std.sys.Fs.stat(file) catch {std.sys.IoError {..}=>return false}
+    if !(meta.kind is .File) || meta.len>42 {return false}
+    let raw=bloodshot.read_text_file(file) catch {bloodshot.Error {..}=>return false}
+    let rev=raw.trim()
+    if rev.len()!=40 {return false}
+    for i in 0..40 {
+        let v=rev.byte(i)
+        if !(v>=48 && v<=57 || v>=97 && v<=102) {return false}
+    }
+    for name in ["model.bin","config.json","tokenizer.json"] {
+        if !installed("$path/snapshots/$rev/$name") {return false}
+    }
+    true
+}
+
+priv fn list_models() needs {std.sys.Fs,std.sys.Env,std.sys.Stdio,std.sys.Process} fails {bloodshot.Error} {
+    let root=install_root()?
+    let versions=Versions {
+        compiler:bloodshot.read_text_file("$root/scripts/BLOOD_VERSION")?.trim()
+        engine:bloodshot.read_text_file("$root/scripts/BLOODSHOT_REV")?.trim()
+        sdk:bloodshot.read_text_file("$root/baku/revision")?.trim()
+        verified:(try tool("$root/scripts/verify-stack",[],65536)).is_ok()
+    }
+    let lib="$root/target/studio/lib/python3.11/site-packages"
+    let ocr=std.sys.Env.var_non_empty("REA_TESSERACT") ?? "tesseract"
+    let modules=LocalModules {
+        faster_whisper:installed("$lib/faster_whisper/__init__.py")
+        numpy:installed("$lib/numpy/__init__.py")
+        cv2:installed("$lib/cv2/__init__.py")
+        videomd:installed("$lib/videomd/__init__.py")
+        fpdf:installed("$lib/fpdf/__init__.py")
+        yaml:installed("$lib/yaml/__init__.py")
+        ocr:(try tool(ocr,["--version"],65536)).is_ok()
+    }
+    let cache=model_location()
+    for name in ["tiny.en","base.en","small.en","base","small","medium"] {
+        if has_speech(cache,name) {modules.speech_cache.push(name.clone())}
+    }
+    let available=Available {native:move versions,optional:move modules}
+    bloodshot.measure_stdout("${std.json.encode(available)}\n")?
+}

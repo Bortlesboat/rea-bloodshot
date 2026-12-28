@@ -22,7 +22,7 @@ MODULES = {
         "pdf",
         "videomd",
     ],
-    "sound": ["asr", "stems"],
+    "sound": ["asr"],
     "models": ["models"],
     "quality": ["diagnose"],
 }

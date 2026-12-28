@@ -24,6 +24,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
 ./tests/jobs
 ./tests/editor
 ./tests/evaluate
+./tests/stems
 ./rea setup-tools
 ./tests/help
 REA_VALIDATE_VIDEOMD=1 ./tests/notebook

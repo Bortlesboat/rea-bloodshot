@@ -43,12 +43,14 @@ priv const HELP: str = """
       rea setup-tools
 
     Native review and scoring (run a command with --help)
+      rea models [--fetch-speech WEIGHTS]
+      rea stems TAKE_OR_MEDIA -o OUT [--voice MATCHING_AUDIO]
       rea sight | review | apply-review | correct | prefs | memory | moments
       rea videomd | capsule-draft | capsule | eval | benchmark
 
     Optional local adapters (rea setup-tools)
       rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound] [--srt FILE] [--asr] [--ocr eng]
-      rea face-clip | asr | stems | pdf | models | diagnose
+      rea face-clip | asr | pdf | diagnose
       rea videomd PACKAGE --check
 
     Native film tools
@@ -243,6 +245,8 @@ priv fn command_help(cmd:str) -> Option<str> {
         "cues"=>"Read UTF-8 SubRip captions and report their measured intervals."
         "bind"=>"Bind replacement artwork to a measured region and export a timed RGBA patch."
         "reframe"=>"Conform a roll to the take's presentation intervals with a supplied crop or by ordinal."
+        "models"=>"Inspect the verified stack, installed local tools and cached speech models. Only --fetch-speech downloads weights. Use ./rea setup-tools before fetching a model."
+        "stems"=>"Split an aligned voice or estimate a center signal with Bloodshot. Check the sum and independently decode both saved WAV files. A correct sum cannot prove isolation."
         "lettering"=>"Generate a separate editable English text draft. Run rea setup-ocr first."
         _=>return .None
     }
@@ -276,9 +280,11 @@ pub fn run(args: Vec<str>) -> u8
         bloodshot.measure_stdout("Baku and Bloodshot verified three evaluated poses, including a reverse seek.\n")?
         return 0
     }
+    if args.len()==1 && args[0]=="models" {list_models()?;return 0}
     if args.len() < 2 { fail usage("missing input. Use rea --help") }
     match args[0] {
         "eval" | "benchmark" => evaluate(args)?
+        "stems" => split_stems(args)?
         "sight" => sight(args)?
         "prefs" => workspace_cli(args)?
         "review" | "memory" | "correct" | "apply-review" | "videomd" | "moments" | "capsule" | "capsule-draft" => book_cli(args)?

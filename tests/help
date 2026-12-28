@@ -8,10 +8,10 @@ cd "$root"
 . scripts/environment
 native=(
     survey decompose probe summary tiles frames sight review moments apply-review
-    correct prefs memory videomd clean-paths capsule capsule-draft code-remake
+    correct prefs memory models stems videomd clean-paths capsule capsule-draft code-remake
     compare drive plan remake-plan remake-run assemble remake eval
 )
-studio=(face-clip asr stems pdf models)
+studio=(face-clip asr pdf)
 diff -u <(printf '%s\n' "${native[@]}" "${studio[@]}" | sort) \
     <(awk -F'`' '/^\| `/{print $2}' docs/coverage.md | sort)
 ./rea --help >/dev/null

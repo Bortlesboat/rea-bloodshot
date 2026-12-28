@@ -47,16 +47,10 @@ priv fn label_path(root:str,file:str) -> str {
     if std.path.is_abs(file) {file.clone()} else {std.path.join(root,file)}
 }
 
-priv fn grade_root() -> str needs {std.sys.Fs} fails {bloodshot.Error} {
-    let target=std.path.parent(local_file("/proc/self/exe")?) ?? ""
-    let root=std.path.parent(target) ?? ""
-    root.clone()
-}
-
 // Optional codecs for label files and Unicode transcripts live at the same
 // boundary as ASR. Send file names as separate arguments without a shell.
 priv fn label_adapter<T:std.Json>(extra:Vec<str>) -> T needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
-    let root=grade_root()?
+    let root=install_root()?
     if !(try std.sys.Fs.stat("$root/target/studio/bin/python")).is_ok() {
         fail usage("run ./rea setup-tools to read YAML or speech labels")
     }
@@ -76,7 +70,7 @@ priv fn grade_speech(c:LabelCase,take:str,base:str,tmp:str,asr:bool) -> Option<W
     needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     let speech=if asr {
         if !c.speech.is_empty() {fail usage("choose either supplied speech or --asr")}
-        let _=tool(local_file("${grade_root()?}/rea")?,["asr",take.clone(),"-o","$tmp/transcript"],1048576)?
+        let _=tool(local_file("${install_root()?}/rea")?,["asr",take.clone(),"-o","$tmp/transcript"],1048576)?
         "$tmp/transcript/speech.json"
     } else if !c.speech.is_empty() {label_path(base,c.speech)} else {""}
     let .Some(text)=c.truth.speech else {return .None}

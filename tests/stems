@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Exercise the DSP and re-decode the saved tracks before installing Studio.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/rea"
+tmp="$(mktemp -d "$root/target/stems.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+media() { ffmpeg -v error -n -xerror -nostdin -threads 1 -filter_threads 1 "$@"; }
+reject() {
+    if "$rea" stems "$@" -o invalid >log 2>why; then
+        echo 'accepted invalid stem input' >&2
+        exit 1
+    fi
+    test ! -e invalid
+}
+"$rea" models >inventory
+jq -e '.native.verified and .automatic_uploads==false and
+        (.native.Bloodshot|length==40) and (.native.Baku|length==40)' inventory >/dev/null
+HF_HUB_CACHE="$PWD/empty-cache" "$rea" models | jq -e '.optional.speech_cache==[]' >/dev/null
+test ! -e empty-cache
+# A valid local snapshot uses symlinks and can outlive the inference runtime.
+rev=0123456789abcdef0123456789abcdef01234567
+store=local-cache/models--Systran--faster-whisper-tiny.en
+mkdir -p "$store"/{blobs,refs} "$store/snapshots/$rev"
+printf %s "$rev" >"$store/refs/main"
+for file in config.json tokenizer.json model.bin;do
+    ln -s "../../blobs/$file" "$store/snapshots/$rev/$file"
+    echo 'inventory only' >"$store/blobs/$file"
+done
+HF_HUB_CACHE="$PWD/local-cache" "$rea" models | jq -e '.optional.speech_cache==["tiny.en"]' >/dev/null
+rm "$store/blobs/model.bin"
+HF_HUB_CACHE="$PWD/local-cache" "$rea" models | jq -e '.optional.speech_cache==[]' >/dev/null
+
+# Off-center transients. The right channel is the negative of the left.
+media -f lavfi -i 'aevalsrc=if(between(t\,0.1\,0.129)+between(t\,0.3\,0.339)\,0.25\,0)|if(between(t\,0.1\,0.129)+between(t\,0.3\,0.339)\,-0.25\,0):s=48000:d=0.411' \
+    -c:a pcm_s24le side.wav
+media -f lavfi -i 'testsrc2=s=64x48:r=12:d=1' -itsoffset 0.125 -i side.wav \
+    -map 0:v -map 1:a -c:v png -threads:v 1 -c:a copy pulses.mov
+"$rea" stems pulses.mov -o estimated >estimate.json
+jq -e '.audio_start_ns==125000000 and .channels==2 and .sample_rate==48000 and .samples==19728 and
+    .peak_sum_error<=1e-12 and (.caveat|length>0) and .residual_attack_ns==[225000000,425000000]' \
+    estimated/stems.json >/dev/null
+test "$(find estimated -type f|wc -l)" == 3
+for name in voice residual;do
+    test "$(sha256sum <estimated/$name.wav | cut -d' ' -f1)" == "$(jq -r ".${name}_sha256" estimated/stems.json)"
+done
+media -i estimated/voice.wav -i estimated/residual.wav \
+    -filter_complex '[0:a][1:a]amix=inputs=2:normalize=0,aformat=sample_fmts=dbl' -f s24le joined
+media -i side.wav -f s24le expected
+cmp expected joined
+media -i estimated/voice.wav -f s24le isolated
+cmp -n "$(stat -c%s isolated)" /dev/zero isolated
+
+# A supplied matching track must yield a silent residual, including the last
+# partial hop. Estimation with more than two channels must fail.
+media -i side.wav -ac 6 -c:a pcm_s24le six.wav
+"$rea" stems six.wav --voice six.wav -o supplied >proof
+jq -e '.channels==6 and .peak_sum_error==0 and .residual_attack_ns==[] and
+    .voice_input_sha256==.source_sha256' supplied/stems.json >/dev/null
+reject six.wav
+reject six.wav --voice side.wav
+media -i side.wav -t 0.1 -c:a pcm_s24le clipped.wav
+reject clipped.wav --voice side.wav
+if "$rea" stems side.wav -o supplied 2>why;then exit 1;fi
+# A short, off-grid mono exposure must survive the padding and large FFT.
+media -f lavfi -i 'anoisesrc=d=0.001:r=192000:seed=2026:a=0.01' -ac 1 -c:a pcm_s24le short.wav
+"$rea" stems short.wav -o short >proof
+jq -e '.samples==192 and .channels==1 and .peak_sum_error<=1e-12' proof >/dev/null
+echo 'PASS  native model inventory, offset pulses, spectral and supplied stems, independent PCM readback'

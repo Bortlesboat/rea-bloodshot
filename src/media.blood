@@ -147,3 +147,9 @@ pub fn checked_clock(clock: Clock) fails { bloodshot.Error } {
         fail bloodshot.err(.Timeline, "presentation span exceeds the clock")
     }
 }
+
+priv fn install_root() -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    let target=std.path.parent(local_file("/proc/self/exe")?) ?? ""
+    let root=std.path.parent(target) ?? ""
+    root.clone()
+}

@@ -1,4 +1,4 @@
-"""Local speech evidence and loss-checked audio stems. No generation services."""
+"""Local speech recognition, alignment and word evidence."""
 
 import bisect
 from collections import deque
@@ -6,7 +6,6 @@ import difflib
 import math
 import os
 import re
-import subprocess
 import unicodedata
 from pathlib import Path
 
@@ -32,11 +31,6 @@ SYNC = "aresample=async=1:min_hard_comp=0.0015"
 def configure(parser, command):
     arguments(parser, take=False)
     parser.add_argument("input", type=Path, metavar="PROJECT_OR_MEDIA")
-    if command == "stems":
-        parser.add_argument(
-            "--voice", type=Path, help="supplied, aligned vocal stem with identical layout and length"
-        )
-        return
     parser.add_argument(
         "--model", default="base.en", help="cached faster-whisper name or local model directory"
     )
@@ -454,135 +448,4 @@ def transcribe(path, doc, args, out):
 def execute(command, args):
     path, doc = audio_input(args.input)
     with directory(args.output) as out:
-        if command == "asr":
-            return transcribe(path, doc, args, out)
-        return stems(path, doc, args, out)
-
-
-def samples(path, channels):
-    import numpy as np
-
-    raw = decode("-i", path, "-map", "0:a:0", "-af", SYNC, "-c:a", "pcm_f64le", "-f", "f64le", "-")
-    pcm = np.frombuffer(raw, dtype="<f8").reshape(-1, channels)
-    check(len(pcm) > 0 and np.isfinite(pcm).all(), "Invalid or empty audio stream")
-    return pcm
-
-
-def write_pcm(path, data, rate):
-    args = [
-        "ffmpeg",
-        "-nostdin",
-        "-v",
-        "error",
-        "-n",
-        "-f",
-        "f64le",
-        "-ar",
-        str(rate),
-        "-ac",
-        str(data.shape[1]),
-        "-i",
-        "-",
-        "-c:a",
-        "pcm_f64le",
-        str(path),
-    ]
-    completed = subprocess.run(args, input=data.astype("<f8", copy=False).tobytes(), stderr=subprocess.PIPE)
-    check(not completed.returncode, completed.stderr.decode(errors="replace")[-500:])
-
-
-def estimate_voice(x, rate):
-    """Offline DSP baseline. Stationary noise and off-centre energy go to the residual."""
-    import numpy as np
-
-    size = 2 ** round(math.log2(rate * 0.04))
-    hop = size // 4
-    win = np.sqrt(np.hanning(size))
-    mono = x.mean(axis=1)
-    padded = np.pad(mono, (size, size))
-    frames = np.lib.stride_tricks.sliding_window_view(padded, size)[::hop]
-    # Estimate a per-bin noise floor from a bounded sample of the whole mix.
-    references = frames[:: max(1, len(frames) // 500)]
-    power = abs(np.fft.rfft(references * win)) ** 2
-    floor = np.quantile(power, 0.18, axis=0)
-    hz = np.fft.rfftfreq(size, 1 / rate)
-    band = np.minimum(np.clip((hz - 65) / 60, 0, 1), np.clip((8500 - hz) / 2200, 0, 1))
-    restored = np.zeros_like(padded)
-    norm = np.zeros_like(padded)
-    for j in range(0, len(frames), 128):
-        spectra = np.fft.rfft(frames[j : j + 128] * win)
-        p = abs(spectra) ** 2
-        weight = (p / (p + floor * 3 + 1e-10)) * band
-        if x.shape[1] == 2:
-            a, b = j * hop, min(len(x) + size * 2, (j + len(p) - 1) * hop + size)
-            stereo = np.zeros(b - a)
-            first, last = max(0, a - size), min(len(x), b - size)
-            stereo[first + size - a : last + size - a] = (x[first:last, 0] - x[first:last, 1]) / 2
-            side = np.lib.stride_tricks.sliding_window_view(stereo, size)[::hop]
-            side_power = abs(np.fft.rfft(side * win)) ** 2
-            weight *= p / (p + 1.5 * side_power + 1e-10)
-        selected = np.fft.irfft(spectra * weight, n=size) * win
-        for k, block in enumerate(selected):
-            start = (j + k) * hop
-            restored[start : start + size] += block
-            norm[start : start + size] += win**2
-    y = restored[size : size + len(mono)] / norm[size : size + len(mono)]
-    return np.repeat(y[:, None], x.shape[1], axis=1)
-
-
-def attacks(data, rate):
-    import numpy as np
-
-    block = max(1, rate // 100)
-    count = len(data) // block
-    if count < 2:
-        return []
-    frames = data[: count * block].reshape(count, block, -1)
-    rms = np.sqrt(np.mean(frames**2, axis=(1, 2)))
-    events, level = [], float(rms[0])
-    for j in range(1, count):
-        value = float(rms[j])
-        if value > 0.018 and value > level * 2.5 and (not events or j - events[-1] >= 7):
-            events.append(j)
-        level = max(value, level * 0.81)
-    return [round(j * block * 1e9 / rate) for j in events]
-
-
-def stems(path, doc, args, out):
-    import numpy as np
-
-    rate, channels, _ = stream(path)
-    check(8000 <= rate <= 192000 and 1 <= channels <= 8, "Check sample rate or channel count")
-    mix = samples(path, channels)
-    if args.voice:
-        voice_file = local(args.voice)
-        check(stream(voice_file)[:2] == (rate, channels), "Voice layout differs from mix")
-        voice = samples(voice_file, channels)
-        check(voice.shape == mix.shape, "Use an aligned recording with the same sample count")
-        doc.update(method="supplied vocal and difference", voice_input_sha256=sha(voice_file))
-    else:
-        check(channels <= 2, "Supply a voice track for multichannel audio")
-        voice = estimate_voice(mix, rate)
-        doc.update(
-            method="estimated centre and spectral mask",
-            caveat="The estimate can contain effects and miss off-centre voices. Reassembly measures signal retention only.",
-        )
-    other = mix - voice
-    write_pcm(out / "voice.wav", voice, rate)
-    write_pcm(out / "residual.wav", other, rate)
-    readback = samples(out / "voice.wav", channels) + samples(out / "residual.wav", channels)
-    check(readback.shape == mix.shape, "Reassembly changed duration")
-    error = float(np.max(abs(mix - readback)))
-    check(error <= 1e-12, "Stem sum differs from the mix")
-    result = dict(
-        samples=len(mix),
-        sample_rate=rate,
-        channels=channels,
-        peak_sum_error=error,
-        voice_sha256=sha(out / "voice.wav"),
-        residual_sha256=sha(out / "residual.wav"),
-    )
-    doc.update(**result)
-    doc["residual_attack_ns"] = [ns + doc["audio_start_ns"] for ns in attacks(other, rate)]
-    save(out / "stems.json", doc)
-    return result
+        return transcribe(path, doc, args, out)
