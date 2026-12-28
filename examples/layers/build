@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Build a two-shot study from the lossless signals produced by tests/corpus.
+set -Eeuo pipefail
+umask 077
+if [[ $# != 2 || ! -f $1/actor.mkv || ! -f $1/layers.mkv || -e $2 ]]; then
+    echo 'Usage: examples/layers/build CORPUS_DIR NEW_DIRECTORY' >&2
+    exit 2
+fi
+root="$(cd -P -- "$(dirname -- "$0")/../.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/rea"
+signals="$(realpath -- "$1")"
+mkdir -- "$2"
+cd -- "$2"
+mkdir study
+cp "$root/examples/layers/main.blood" study/
+for id in solid glaze; do
+    if [[ $id == solid ]]; then
+        file=actor.mkv
+        from=0x0a64ffu32
+        to=0xd44126u32
+    else
+        file=layers.mkv
+        from=0xfff978u32
+        to=0xaf2c82u32
+    fi
+    "$rea" remake "$signals/$file" -o "$id"
+    jq -e 'all(.frames[]; .changed_pixels==0 and .detail_bytes==0)' "$id/breakdown.json" >/dev/null
+    "$rea" timeline "$id" -o "$id-editor"
+    cp "$id/master.mov" "study/$id-source.mov"
+    # Edit only the just-generated film. Keep a copy of its initial color.
+    grep -Fq -- "$from" "$id/film.blood"
+    cp "$id/film.blood" "$id/original.txt"
+    sed "s/$from/$to/g" "$id/original.txt" >"$id/film.blood"
+    "$rea" film "$id" --edit -o "study/$id-color.mov"
+done
+jq -c '{frames:[.poses[].drawing.shapes[0]|{x,y,width,height,diameter}],
+    posts:[.poses[0].drawing.shapes[1]|{x,y,w:.width,h:.height}]}' \
+    solid/scene.json >study/solid.json
+jq -c '{frames:[.pieces[]|select(.stencil!=null) as $p|$p.stencil.path[]|
+    {x,y,width:$p.width,height:$p.height,bands:$p.stencil.bands}],
+    posts:[.pieces[]|select(.start==0 and .hold)|{x,y,w:.width,h:.height}]}' \
+    glaze/scene.json >study/glaze.json
+"$rea" direct study --build-to "$PWD/inspect"
+(
+    cd study
+    ../inspect --lint --json >../scene-check.json
+    jq -e '.clean and .frames==432' ../scene-check.json >/dev/null
+    ../inspect --render ../layers.mp4 --backend ffmpeg --crf 14
+)
+"$rea" audit layers.mp4 --strict >movie-check.json
+jq -e '.passed and .picture.frames==432 and .picture.warning_count==0' movie-check.json >/dev/null
+printf 'Ready to watch %s/layers.mp4\n' "$PWD"

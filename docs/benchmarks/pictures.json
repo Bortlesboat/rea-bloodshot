@@ -1,0 +1,370 @@
+[
+  {
+    "id": "actor",
+    "sha256": "548aa757cebda424d73133be67e2c6953290b7a0fea9f8bb7a8dac7195787637",
+    "rate": "24/1",
+    "base": {
+      "compared": 96,
+      "exact_frames": 96,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "layers": {
+      "compared": 96,
+      "exact_frames": 96,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "preview": {
+      "compared": 96,
+      "exact_frames": 0,
+      "timing_errors": 64,
+      "duration_matches": false,
+      "mean_bgra_error": 0.14067550094039358,
+      "mean_sampled_ssim": 0.9998562225199135,
+      "peak_error_frame": 3
+    },
+    "reference": {
+      "compared": 96,
+      "exact_frames": 0,
+      "timing_errors": 64,
+      "duration_matches": false,
+      "mean_bgra_error": 20.05430514865451,
+      "mean_sampled_ssim": 0.7650628456739685,
+      "peak_error_frame": 31
+    },
+    "recovered": 96
+  },
+  {
+    "id": "cards",
+    "sha256": "75ea5cca74572492810a70eb75da880d24b445d110ad668e1d35e14f149e9cfa",
+    "rate": "24/1",
+    "base": {
+      "compared": 120,
+      "exact_frames": 120,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "layers": {
+      "compared": 120,
+      "exact_frames": 120,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "preview": {
+      "compared": 120,
+      "exact_frames": 0,
+      "timing_errors": 80,
+      "duration_matches": false,
+      "mean_bgra_error": 1.1732896251286005,
+      "mean_sampled_ssim": 0.999543483128621,
+      "peak_error_frame": 0
+    },
+    "reference": {
+      "compared": 120,
+      "exact_frames": 0,
+      "timing_errors": 80,
+      "duration_matches": false,
+      "mean_bgra_error": 5.267339297196503,
+      "mean_sampled_ssim": 0.9000184111233375,
+      "peak_error_frame": 90
+    },
+    "recovered": 120
+  },
+  {
+    "id": "fish",
+    "sha256": "eb53bab4affbacf5a874a4eb4da56035919e874a933cb86c959b17bbd7b44f92",
+    "rate": "24000/1001",
+    "base": {
+      "compared": 240,
+      "exact_frames": 5,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 7.9705452353395065,
+      "mean_sampled_ssim": 0.5615864118797328,
+      "peak_error_frame": 95
+    },
+    "layers": {
+      "compared": 240,
+      "exact_frames": 5,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 7.970548739711936,
+      "mean_sampled_ssim": 0.5615863828396567,
+      "peak_error_frame": 95
+    },
+    "preview": {
+      "compared": 240,
+      "exact_frames": 0,
+      "timing_errors": 230,
+      "duration_matches": false,
+      "mean_bgra_error": 7.9712114117155375,
+      "mean_sampled_ssim": 0.5605735654272278,
+      "peak_error_frame": 95
+    },
+    "reference": {
+      "failed": "code-remake",
+      "exit": 1
+    },
+    "recovered": 240
+  },
+  {
+    "id": "insert",
+    "sha256": "9a13a4d9e5a971eb32b4079516c1b1f4c93b0d6ce63862ebfb981aa46b9930e0",
+    "rate": "24000/1001",
+    "base": {
+      "compared": 240,
+      "exact_frames": 100,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 3.9330282519933126,
+      "mean_sampled_ssim": 0.7654626999338408,
+      "peak_error_frame": 71
+    },
+    "layers": {
+      "compared": 240,
+      "exact_frames": 100,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 3.9330284448945467,
+      "mean_sampled_ssim": 0.7654626877886487,
+      "peak_error_frame": 71
+    },
+    "preview": {
+      "compared": 240,
+      "exact_frames": 0,
+      "timing_errors": 230,
+      "duration_matches": false,
+      "mean_bgra_error": 4.5058448511445555,
+      "mean_sampled_ssim": 0.7641668370208362,
+      "peak_error_frame": 215
+    },
+    "reference": {
+      "compared": 240,
+      "exact_frames": 0,
+      "timing_errors": 239,
+      "duration_matches": false,
+      "mean_bgra_error": 68.33667768614994,
+      "mean_sampled_ssim": 0.3961599930171194,
+      "peak_error_frame": 5
+    },
+    "recovered": 240
+  },
+  {
+    "id": "layers",
+    "sha256": "235ce2c08b8df8ba0d12249d27032d6eb0aa407291741d179cfbfb51e61060e1",
+    "rate": "24/1",
+    "base": {
+      "compared": 120,
+      "exact_frames": 120,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "layers": {
+      "compared": 120,
+      "exact_frames": 0,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0.09703878922325099,
+      "mean_sampled_ssim": 0.9990201433042768,
+      "peak_error_frame": 44
+    },
+    "preview": {
+      "compared": 120,
+      "exact_frames": 0,
+      "timing_errors": 80,
+      "duration_matches": false,
+      "mean_bgra_error": 3.678205938143003,
+      "mean_sampled_ssim": 0.9949994741011051,
+      "peak_error_frame": 9
+    },
+    "reference": {
+      "compared": 120,
+      "exact_frames": 0,
+      "timing_errors": 80,
+      "duration_matches": false,
+      "mean_bgra_error": 58.4425830279064,
+      "mean_sampled_ssim": 0.191093730494487,
+      "peak_error_frame": 79
+    },
+    "recovered": 120
+  },
+  {
+    "id": "motion",
+    "sha256": "5cf3a04e4029780f6aa423ae91265fdf492a2d34633e0e449d9619090baafdd4",
+    "rate": "24/1",
+    "base": {
+      "compared": 96,
+      "exact_frames": 2,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 16.321530580873844,
+      "mean_sampled_ssim": 0.7139413189680256,
+      "peak_error_frame": 84
+    },
+    "layers": {
+      "compared": 96,
+      "exact_frames": 2,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 16.321530580873844,
+      "mean_sampled_ssim": 0.7139413189680256,
+      "peak_error_frame": 84
+    },
+    "preview": {
+      "compared": 96,
+      "exact_frames": 0,
+      "timing_errors": 64,
+      "duration_matches": false,
+      "mean_bgra_error": 16.75697206850405,
+      "mean_sampled_ssim": 0.7145959413209795,
+      "peak_error_frame": 84
+    },
+    "reference": {
+      "compared": 96,
+      "exact_frames": 0,
+      "timing_errors": 64,
+      "duration_matches": false,
+      "mean_bgra_error": 20.890755976924186,
+      "mean_sampled_ssim": 0.6551440508786158,
+      "peak_error_frame": 51
+    },
+    "recovered": 96
+  },
+  {
+    "id": "pan",
+    "sha256": "3d4f1127cc034ee22326ef10863d6f39973204b2dd58a80a5d9ba77e6d230ebf",
+    "rate": "24/1",
+    "base": {
+      "compared": 120,
+      "exact_frames": 120,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "layers": {
+      "compared": 120,
+      "exact_frames": 120,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "preview": {
+      "compared": 120,
+      "exact_frames": 0,
+      "timing_errors": 80,
+      "duration_matches": false,
+      "mean_bgra_error": 4.045315522119341,
+      "mean_sampled_ssim": 0.9958580593659455,
+      "peak_error_frame": 33
+    },
+    "reference": {
+      "failed": "decompose",
+      "exit": 1
+    },
+    "recovered": 120
+  },
+  {
+    "id": "ref",
+    "sha256": "19ed08ef7d6e8f19942bb86d0eefd223bb900eca71a327775e8ee85fd5266ebb",
+    "rate": "24/1",
+    "base": {
+      "compared": 96,
+      "exact_frames": 96,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "layers": {
+      "compared": 96,
+      "exact_frames": 96,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "preview": {
+      "compared": 96,
+      "exact_frames": 24,
+      "timing_errors": 64,
+      "duration_matches": false,
+      "mean_bgra_error": 0.11045753761574077,
+      "mean_sampled_ssim": 0.9999685212920895,
+      "peak_error_frame": 72
+    },
+    "reference": {
+      "compared": 96,
+      "exact_frames": 24,
+      "timing_errors": 64,
+      "duration_matches": false,
+      "mean_bgra_error": 14.475476209852431,
+      "mean_sampled_ssim": 0.9197361454204822,
+      "peak_error_frame": 47
+    },
+    "recovered": 96
+  },
+  {
+    "id": "scroll",
+    "sha256": "6b2074048dea01ebf75dc79212a4c72f693799cc14ed23c8fac9340f211d18af",
+    "rate": "24/1",
+    "base": {
+      "compared": 120,
+      "exact_frames": 120,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "layers": {
+      "compared": 120,
+      "exact_frames": 120,
+      "timing_errors": 0,
+      "duration_matches": true,
+      "mean_bgra_error": 0,
+      "mean_sampled_ssim": 1,
+      "peak_error_frame": 0
+    },
+    "preview": {
+      "compared": 120,
+      "exact_frames": 0,
+      "timing_errors": 80,
+      "duration_matches": false,
+      "mean_bgra_error": 1.0336209490740742,
+      "mean_sampled_ssim": 0.9984689531053107,
+      "peak_error_frame": 0
+    },
+    "reference": {
+      "compared": 120,
+      "exact_frames": 0,
+      "timing_errors": 80,
+      "duration_matches": false,
+      "mean_bgra_error": 37.03193706597222,
+      "mean_sampled_ssim": 0.151974306664077,
+      "peak_error_frame": 21
+    },
+    "recovered": 120
+  }
+]

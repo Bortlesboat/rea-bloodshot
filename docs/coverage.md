@@ -4,7 +4,7 @@ This comparison uses the [Rea Video command list](https://github.com/JuneYaooo/r
 
 **Where the work happens.** Blood owns the scene, frame clock, motion estimates, tracking, geometry, raster recovery, color and actor edits, timeline compilation and pixel proofs. Baku evaluates authored 3D through its Blood SDK. Bloodshot renders the result. The native tools call FFmpeg and FFprobe for local media transport and independent decoding. The optional studio tools use a pinned Python environment for editorial exchange, provider bindings, reporting, evaluation and job management. They never substitute a second animation renderer.
 
-The reference also offers a [Gemini audio reader](https://github.com/JuneYaooo/rea-video/blob/f0de8e6273ab102b415348ef4f769ad586683484/rea_video/gemini.py). Rea keeps listening local. Use the word timings, pause spans, optional review excerpts and supplied script to check the soundtrack. No adapter sends a film to a model provider. Both sides of the [timing comparison](verification.md#timing) omit remote model calls.
+The reference also offers a [Gemini audio reader](https://github.com/JuneYaooo/rea-video/blob/f0de8e6273ab102b415348ef4f769ad586683484/rea_video/gemini.py). Rea keeps listening local. Use the word timings, pause spans, optional review excerpts and supplied script to check the soundtrack. No adapter sends a film to a model provider. Both sides of the [timing comparison](verification.md) omit remote model calls.
 
 ## Inspect and document a source
 
@@ -46,7 +46,7 @@ The reference also offers a [Gemini audio reader](https://github.com/JuneYaooo/r
 
 | Upstream operation | Rea for Bloodshot | Boundary |
 | --- | --- | --- |
-| `code-remake` | Produce a Bloodshot editor, uncorrected movie and quality evidence directly from a take. | No DOM, Remotion or external generation runtime is required. |
+| `code-remake` | Produce a Bloodshot editor, uncorrected movie and quality evidence. [Sampled discs and translucent silhouettes](production.md#edit-a-subject-behind-a-post) retain editable fills in Blood. | An exact replay may still need corrections. A fitted outline can only predict the part hidden behind a post. |
 | `compare` | Compare decoded geometry, timing, source pixels, sampled SSIM and optional ink bounds. Studio `diagnose` ranks faults with track, caption or audio evidence. | A cause inferred from a shift or overlap needs a rerender to confirm. |
 | `drive` | Select a fitted track, a reviewed actor or a Bloodshot motion path. Place timed artwork, transfer hue, relight a fill or pin a prop. Require a verified mask for textured replacements. | No automatic depth recovery or generative inpainting. Supply hidden surfaces explicitly. A patch proof cannot establish artistic intent. |
 | `models` | Inspect local pins, adapters and cached speech models. Fetching speech weights is explicit. | No paid generation catalog. |

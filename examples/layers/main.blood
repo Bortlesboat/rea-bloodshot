@@ -1,0 +1,302 @@
+namespace film
+
+// Read the two lossless clips. A different pixel outside the visible
+// support of the fitted disc is a failed proof, never a decorative cue.
+priv const PAPER:u32=0xf6f5ef
+priv const INK:u32=0x0d1d32
+priv const LOWER:u32=0x4a5970
+priv const ACTIVE:u32=0x254de0
+priv const FAINT:u32=0xc3c8ce
+priv const FPS:u32=24u32
+
+@derive(Copy,std.Json)
+priv struct Band {x:u64,y:u64,w:u64,h:u64}
+
+@derive(std.Json)
+priv struct Exposure {
+    x:u64
+    y:u64
+    width:u64
+    height:u64
+    diameter:u64=0
+    bands:Vec<Band>=[]
+}
+
+@derive(std.Json)
+priv struct Path {frames:Vec<Exposure>,posts:Vec<Band>}
+
+@derive(Copy)
+priv struct Span {x:u64,y:u64,w:u64,hidden:bool}
+
+priv struct View {
+    frame:u64
+    total:u64=0
+    changed:u64=0
+    spans:Vec<Span>=[]
+}
+
+priv struct Strip {
+    art:bloodshot.VideoPlate
+    starts:Vec<u64>
+}
+
+priv struct Cell { x:u64, y:u64, h:u64, states:Vec<u8> }
+
+priv struct Chapter {
+    cells:Vec<Cell>=[]
+    from:Strip
+    to:Strip
+    samples:Vec<View>=[]
+    total:u64=0
+    peak:u64=0
+}
+
+priv struct Study {
+    first:Chapter
+    second:Chapter
+}
+
+priv fn stamp(i:u64) -> u64 {bloodshot.frame_to_ns(i,bloodshot.Fps(FPS))}
+
+priv fn open_plate(name:str,info:bloodshot.VideoMetadata,plate:bloodshot.VideoPlate,n:u64) -> Strip
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    if info.frame_count!=n || info.width*9!=info.height*16 {
+        fail bloodshot.err(.Verify,"expected $n landscape frames in $name")
+    }
+    let dates=std.buf.filled<u64>(n+1,0)
+    let pts=std.buf.slice_mut<u64>(mut dates,0,n+1)
+    if bloodshot.Host.video_probe(name,mut pts)!=n || dates.get(0)!=info.duration_ns {
+        fail bloodshot.err(.Io,"missing timestamps in $name")
+    }
+    let starts:Vec<u64>=[]
+    for i in 0..n {starts.push(dates.get(i+1))}
+    Strip {art:plate,starts:move starts}
+}
+
+priv fn audit(i:u64,e:Exposure,posts:Vec<Band>,a:[u8],b:[u8],w:u64,h:u64) -> View fails {bloodshot.Error} {
+    if e.x>=w || e.y>=h || e.width==0 || e.width>64 || e.height==0 || e.height>64 ||
+        e.x+e.width>w || e.y+e.height>h || e.diameter>64 {fail bloodshot.err(.Verify,"invalid bounds")}
+    let out=View {frame:i}
+    let touched=0u64
+    for j in 0..w*h {
+        if a.load_u32_le(4*j)!=b.load_u32_le(4*j) {touched+=1}
+    }
+    for y in 0..e.height {
+        for x in 0..e.width {
+            let dx=2*x.to_i64()+1-e.width.to_i64()
+            let dy=2*y.to_i64()+1-e.height.to_i64()
+            let mark=if e.diameter>0 {(dx*dx+dy*dy).to_u64()<=e.diameter*e.diameter} else {
+                for m in e.bands {
+                    if x>=m.x && x-m.x<m.w && y>=m.y && y-m.y<m.h {break true}
+                } else {false}
+            }
+            if !mark {continue}
+            let xx=e.x+x
+            let yy=e.y+y
+            let hidden=for p in posts {
+                if xx>=p.x && xx-p.x<p.w && yy>=p.y && yy-p.y<p.h {break true}
+            } else {false}
+            let at=4*(yy*w+xx)
+            let changed=a.load_u32_le(at)!=b.load_u32_le(at)
+            if hidden==changed {fail bloodshot.err(.Verify,"incorrect foreground at frame $i")}
+            if changed {out.changed+=1}
+            out.total+=1
+            let k=out.spans.len()
+            if k>0 {
+                let prior=out.spans[k-1]
+                if prior.y==y && prior.x+prior.w==x && prior.hidden==hidden {
+                    out.spans[k-1].w+=1
+                    continue
+                }
+            }
+            out.spans.push(Span {x,y,w:1,hidden})
+        }
+    }
+    if out.changed!=touched || out.total==0 {fail bloodshot.err(.Verify,"outside edit at frame $i")}
+    move out
+}
+
+priv fn load(id:str,n:u64,mut sources:Vec<bloodshot.VideoSource>) -> Chapter
+    needs {bloodshot.Host,std.sys.Fs} fails {bloodshot.Error} {
+    let raw=bloodshot.read_text_file("$id.json")?
+    let path=std.json.decode<Path>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    if path.frames.len()!=n {fail bloodshot.err(.Verify,"incomplete trajectory")}
+    let first=sources.len()
+    for file in ["$id-source.mov","$id-color.mov"] {
+        let src=bloodshot.VideoSource.open(file)?
+        sources.push_linear(move src)
+    }
+    let a=open_plate("$id-source.mov",sources[first].info,sources[first].plate(),n)?
+    let b=open_plate("$id-color.mov",sources[first+1].info,sources[first+1].plate(),n)?
+    let w=sources[first].info.width.to_u64()
+    let h=sources[first].info.height.to_u64()
+    if a.starts!=b.starts || sources[first+1].info.width.to_u64()!=w || sources[first+1].info.height.to_u64()!=h {
+        fail bloodshot.err(.Verify,"picture clocks or dimensions disagree")
+    }
+    let result=Chapter {from:move a,to:move b}
+    let before=std.bytes.Bytes.zeroed(w*h*4)
+    let after=std.bytes.Bytes.zeroed(w*h*4)
+    for i in 0..n {
+        let left=before.slice_mut(0,before.len())
+        let right=after.slice_mut(0,after.len())
+        if sources[first].frame_bgra(result.from.starts[i],mut left)?!=i ||
+            sources[first+1].frame_bgra(result.to.starts[i],mut right)?!=i {
+            fail bloodshot.err(.Verify,"seek failed at frame $i")
+        }
+        let view=audit(i,path.frames[i],path.posts,left,right,w,h)?
+        result.total+=view.changed
+        result.peak=std.num.max(result.peak,view.total-view.changed)
+        result.samples.push(move view)
+    }
+    // Partition the measured mask into stationary strips that share one
+    // color history. Empty, visible and covered samples keep the same
+    // screen coordinates even when a moving edge splits a row.
+    let circle=path.frames[0].diameter>0
+    let width=if circle {128u64} else {64u64}
+    let plane=width*64
+    let states=Vec.filled(n*plane,0u8)
+    for s in result.samples {
+        for span in s.spans {
+            for x in span.x..span.x+span.w {
+                let e=path.frames[s.frame]
+                // Center alternating sampling phases on a common physical
+                // center. Half-width columns keep the measured edge exact.
+                let left=if circle {2*x+64-e.width} else {x}
+                let top=if circle {span.y+(64-e.height)/2} else {span.y}
+                let offset=(64*s.frame+top)*width+left
+                states[offset]=if span.hidden {2u8} else {1u8}
+                if circle {states[offset+1]=states[offset]}
+            }
+        }
+    }
+    for x in 0..width {
+        let y=0u64
+        while y<64 {
+            let row=y*width+x
+            let past:Vec<u8>=[]
+            let blank=true
+            for t in 0..n {
+                let index=states[t*plane+row]
+                if index!=0 {blank=false}
+                past.push(index)
+            }
+            let end=y+1
+            while end<64 {
+                let same=for t in 0..n {
+                    if states[plane*t+end*width+x]!=past[t] {break false}
+                } else {true}
+                if !same {break}
+                end+=1
+            }
+            if !blank {result.cells.push(Cell {x,y,h:end-y,states:move past})}
+            y=end
+        }
+    }
+    move result
+}
+
+priv fn bar(mut v:ui.View<bloodshot.PreviewMsg>,id:str,x:f32,y:f32,w:f32,h:f32,ink:u32) {
+    let _=bloodshot.draw_panel(mut v,id,ui.Rect.new(x,y,w,h),
+        bloodshot.PanelSpec {radius:0.0,fill:ui.Color.from_rgb(ink,1.0)})
+}
+
+priv fn label(mut v:ui.View<bloodshot.PreviewMsg>,mut stage:bloodshot.Stage,
+        key:str,text:str,x:f32,y:f32,pt:f32,ink:u32) {
+    bloodshot.draw_text(mut v,mut stage,key,text,bloodshot.TextSpec {
+        x,y,size_pt:pt,face:ui.FACE_BOLD,ink:ui.Color.from_rgb(ink,1.0)})
+}
+
+
+priv fn digits(i:u64) -> str {
+    if i<10 {"00$i"} else if i<100 {"0$i"} else {"$i"}
+}
+
+priv fn grid(mut v:ui.View<bloodshot.PreviewMsg>,ch:Chapter,frame:u64,fine:bool) {
+    let scale=if fine {4.0f32} else {3.0f32}
+    let step=if fine {2.0f32} else {scale}
+    let x0=if fine {56.0f32} else {96.0f32}
+    let y0=if fine {790.0f32} else {828.0f32}
+    for i in 0..ch.cells.len() {
+        let c=ch.cells[i]
+        let fill=if c.states[frame]==0 {PAPER} else if c.states[frame]==2 {0xc9d3eeu32} else {ACTIVE}
+        bar(mut v,"cell$i",x0+c.x.to_f32()*step,y0+c.y.to_f32()*scale,step,c.h.to_f32()*scale,fill)
+    }
+}
+
+priv fn tracking(mut v:ui.View<bloodshot.PreviewMsg>, chapter:Chapter,local:u64,sub:u64) {
+    let step=960.0f32/chapter.samples.len().to_f32()
+    for j in 0..chapter.samples.len() {
+        let s=chapter.samples[j]
+        let value=(s.total-s.changed).to_f32()
+        let height=std.num.max(3.0f32,105.0f32*value/std.num.max(chapter.peak,1u64).to_f32())
+        let color=if j<=local {ACTIVE} else {0xb6c4e6u32}
+        bar(mut v,"tick$j",882.0+j.to_f32()*step,994.0-height,step-1.5,height,color)
+    }
+    let pos=882.0+(local.to_f32()+0.25+0.5*sub.to_f32())*step
+    bar(mut v,"needle",pos-2.0,879.0,4.0,127.0,INK)
+    bar(mut v,"handle",pos-8.0,872.0,16.0,10.0,INK)
+}
+
+impl bloodshot.Painter for Study {
+    fn draw(r:Study,s:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let fine=s.frame<192
+        let ch=if fine {r.first} else {r.second}
+        let i=std.num.min(ch.samples.len()-1,if fine {s.frame/2} else {(s.frame-192)/2})
+        let current=ch.samples[i]
+        let style=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(PAPER,1.0))})
+        v.stack("sheet",ui.Box {style,w:.Fill,h:.Fill}) {mut v =>
+            bar(mut v,"icon1",80.0,48.0,8.0,24.0,ACTIVE)
+            bar(mut v,"icon2",94.0,40.0,8.0,32.0,ACTIVE)
+            bar(mut v,"icon3",108.0,32.0,8.0,40.0,ACTIVE)
+            label(mut v,mut stage,"brand","Rea for Bloodshot",138.0,31.0,33.0,INK)
+            label(mut v,mut stage,"mode","LAYER STUDY     /     HALF SPEED",546.0,39.0,23.0,LOWER)
+            label(mut v,mut stage,"part",if fine {"01    /    02"} else {"02    /    02"},1694.0,33.0,30.0,INK)
+            label(mut v,mut stage,"headline",if fine {"Change the disc. Keep the post."} else {"Now move the camera."},
+                76.0,91.0,74.0,INK)
+            label(mut v,mut stage,"left","ORIGINAL",80.0,223.0,25.0,LOWER)
+            label(mut v,mut stage,"right",if fine {"EDITED     /     SOLID FILL"} else {"EDITED     /     80% OPACITY"},992.0,223.0,25.0,ACTIVE)
+            let num=digits(i+1)
+            label(mut v,mut stage,"index","${num}   /   ${digits(ch.samples.len())}",1656.0,220.0,27.0,INK)
+            for j in 0..2u64 {
+                let x=if j==0 {80.0f32} else {992.0f32}
+                bar(mut v,"edge$j",x-2.0,272.0,852.0,481.0,FAINT)
+                let strip=if j==0 {ch.from} else {ch.to}
+                stage.video(strip.art,strip.starts[i],ui.Rect.new(x,274.0,848.0,477.0),1.0)
+            }
+            bar(mut v,"rule",80.0,790.0,1760.0,2.0,FAINT)
+            grid(mut v,ch,i,fine)
+            label(mut v,mut stage,"key","RECOVERED SHAPE",329.0,825.0,23.0,LOWER)
+            label(mut v,mut stage,"visible","${current.changed} visible",326.0,861.0,48.0,INK)
+            let behind=current.total-current.changed
+            label(mut v,mut stage,"hidden","$behind hidden",327.0,932.0,37.0,ACTIVE)
+            label(mut v,mut stage,"chart",if fine {"HIDDEN BY THE POST"} else {"HIDDEN BY THE POSTS"},881.0,825.0,23.0,LOWER)
+            label(mut v,mut stage,"result","0 stray pixels",1616.0,819.0,30.0,ACTIVE)
+            tracking(mut v,ch,i,s.frame%2)
+        }
+    }
+}
+
+priv fn play() -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+    std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    let sources=Vec.new_linear<bloodshot.VideoSource>()
+    defer {for video in move sources {video.close()}}
+    let a=load("solid",96,mut sources)?
+    let b=load("glaze",120,mut sources)?
+    let seq=bloodshot.Seq.new()
+    seq.seek(stamp(432))
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
+        scale:.OneX,fps:bloodshot.Fps(FPS),shutter_samples:bloodshot.SubSamples(1u8),shutter_deg:bloodshot.ShutterDeg(0u16)}
+    let scene=bloodshot.Scene<Study> {title:"Change the disc. Keep the post.",spec,duration_ns:stamp(432),
+        tl:seq.compile_timeline()?,rig:Study {first:move a,second:move b},cuts:[stamp(192)],audio:[],auto_glide:false}
+    bloodshot.run_cli(scene)
+}
+
+pub fn main() -> u8 {
+    provide {bloodshot.FilmHost} {
+        try {play()?} catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}
+
+test "each picture holds for two exposures" {
+    assert stamp(432)==18000000000 && digits(3)=="003" && digits(120)=="120"
+}

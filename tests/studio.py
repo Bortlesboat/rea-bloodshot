@@ -851,7 +851,20 @@ def study():
     assert rea("verify", "stills.mkv", "expanded/take/master.mov")["exact"]
     assert read("compact/review_answers.json") == read("expanded/review_answers.json")
     check = rea("decompose", "actor.mkv", "--measure-only", "-o", "only")
-    assert check["measure_only"] and check["detail_bytes"] > 0 and not list(Path("only/detail").iterdir())
+    assert check["measure_only"] and check["detail_bytes"] == 0 and check["exact_before_detail"] == N
+    assert not list(Path("only/detail").iterdir())
+    # A sampled disc no longer needs corrections. Also exercise a changing
+    # texture so this checks real compression in the measurement path.
+    speckle = actor_signal()[:12]
+    speckle[:, 20:59, 18:107] = np.random.default_rng(17).integers(0, 256, (12, 39, 89, 3), dtype=np.uint8)
+    encode("texture.mkv", speckle)
+    estimate = rea("decompose", "texture.mkv", "--measure-only", "-o", "estimate")
+    saved = rea("decompose", "texture.mkv", "-o", "saved")
+    assert estimate["measure_only"] and not saved["measure_only"]
+    assert estimate["detail_bytes"] == saved["detail_bytes"] > 0
+    assert estimate["detail_bytes"] == sum(p.stat().st_size for p in Path("saved/detail").glob("*.zst"))
+    assert not list(Path("estimate/detail").iterdir())
+    assert read("estimate/production.json") == read("saved/production.json")
     assert read("only/production.json")["shots"] == read("actor/production.json")["shots"]
     rea("render", "only", "-o", "bad.mov", reject="no recovery")
     rea("timeline", "only", "-o", "bad-editor", reject="no recovery")

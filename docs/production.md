@@ -177,6 +177,70 @@ Change shot boundaries by editing the import review and reimporting. Start at ze
 - Without a band, OCR samples first, key and last pictures with a default confidence of 75. A user-defined `x,y,width,height` band follows a single line of bright outlined type on every picture. The example coordinates belong to a 1080 × 1920 portrait. Select a band for your own shot. `--tessdata` accepts a directory of local traineddata files. Use `estimated.srt` to inspect observations. `aligned.srt` exists only when all normalized characters agree with the supplied script at whole-word boundaries. Its times still come from the pictures. Keep both for review.
 - To examine capture and encoder tags, use `./rea provenance input.mp4`. Metadata is a clue only. To calibrate a local reader create a private challenge with `./rea sight -o challenge`. Score the reported order and number of pulses using `./rea sight --test challenge --order circle,square,line --beeps 2 -o answer`. The challenge is randomized.
 
+## Edit a subject behind a post
+
+Rea looks for two kinds of evidence in simple animation. It can recover an analytic circle with a sharp sampled edge. On a moving, textured background it can also find a repeated silhouette, estimate its fill and opacity, and place it behind fixed graphics. Both paths produce Blood you can edit. See [the recorded results](verification.md) for the limits of each test.
+
+To try these edits with the bundled fixtures, start in a fresh checkout. `setup-tools` is for the test signal generator. A real local input goes directly to `remake`.
+
+```sh
+./rea setup-tools
+./tests/corpus -o signals
+./rea remake signals/actor.mkv -o disc
+./rea remake signals/layers.mkv -o posts
+./rea summary disc
+./rea summary posts
+```
+
+To see the two original clips next to the edited ones, run `./examples/layers/build signals crossing`. The [layer study](../examples/layers/) checks both paths against the changed pixels before it plays the edit at half speed.
+
+### A solid crossing
+
+Open `disc/film.blood`. Rea reduced all 96 positions to this expression.
+
+```blood
+sampled_disk(81 + 5 * i, 181, 46, 0x0a64ffu32)
+```
+
+The first two arguments are twice the center coordinates, so the horizontal position starts at 40.5 pixels and advances by 2.5 each frame. The third argument is the diameter in pixels. The last argument is the fill. Change it to `0xd44126u32`, then compile the trusted file.
+
+```sh
+./rea film disc --edit -o coral.mov
+./rea compare signals/actor.mkv coral.mov -o changes
+```
+
+For a portable edit, run `./rea timeline disc -o layers`. In `layers/layers.json` change `media.layer_0_1.color` to `#d44126` and save it. Run `./rea render layers --edit -o timeline.mov`, then `./rea verify coral.mov timeline.mov --bgra`. These two edits should match each other on this case. The matte is created from the center and diameter in Blood. The solid layer owns the color and the matte clip owns the position keys. Masks may reuse the same mathematical circle at different phases of the sample grid.
+
+Rea tries nearby centers on a half-pixel grid and integer diameters up to 256 pixels. It accepts a unique candidate only when all visible runs agree, including the unpainted space. The portable editor uses at most 32 such matte clips, then falls back to native shape generators. Other soft or uncertain contours use the ordinary shape fit. Always inspect the measured result.
+
+### A translucent crossing
+
+Open `posts/film.blood` and change the three generated paint calls to the following. Each shot owns a separate path. A fourth line can move only the middle one.
+
+```blood
+p.recolor(0, 0xaf2c82u32)
+p.recolor(4, 0xaf2c82u32)
+p.recolor(8, 0xaf2c82u32)
+// Optional movement in the second shot
+// p.adjust(4, -12.0, 6.0, 1.0)
+```
+
+```sh
+./rea film posts --edit -o berry.mov
+./rea compare signals/layers.mkv berry.mov -o visible
+./rea film posts --stage --still pose.png --at f30
+```
+
+For a data-only edit, change the number in `pieces[j].stencil.paint.rgb` within `scene.json` and use `./rea render posts --edit -o paint.mov`. A compiled `film.blood` can override entries in `scene.json`. The portable editor uses transparent source art with transform keys. To change its color, replace the corresponding art while preserving alpha. Exporting a source timeline and compiling a modified film are separate operations.
+
+**How to inspect the evidence**
+
+- `stencil.bands` defines the silhouette as rectangles. `stencil.path` stores its full top-left position at each exposure, including frames when part of the object is behind a post. `stencil.hidden` counts predicted hidden samples over the path.
+- `stencil.paint.witnesses` counts registered background positions observed in both states. `alpha` uses a scale from 0 to 255. An `inferred` value above zero means that many background positions have compatible estimates from the inverse blend. Their original values are unknown. Review those areas before removing or moving a subject. A surface hidden behind a fixed panel may never have been visible.
+- `production.json` carries the evidence and review suggestions. The straight-alpha images under `frames` are useful for checking the object in isolation. The independent stage and editor blend layers in linear light. For integer-aligned motion with opaque panels, the native film renderer can reproduce the measured blend in encoded color values. Inspect `proof.json` for the independent editor's correction count.
+
+The moving-background fit is intentionally constrained. It checks 5–240 frames of opaque material up to 2,097,152 pixels per view. It searches for unique integer translations, identifies stationary rectangles, solves one uniform paint and checks the remaining samples against a single silhouette. It needs at least two complete views and one unambiguous placement on every frame. Noise, a changing shape, a fully hidden subject or multiple compatible placements can force a fallback. Preserve hand-drawn masks when the inferred outline is insufficient.
+
 ## Follow a character
 
 These commands use the compiled Blood program. Use a single shot for each path. The numbers and colors here illustrate one selection on a portrait frame. Choose them from your actual footage.
@@ -232,7 +296,15 @@ Use `--source input.mp4` with a take that has no master for sampling or tracking
 
 `plan` and `remake-plan` create the same local job format. The three modes are `exact` for source checks, `edit` for intentional changes and `base` for examining the underlying reconstruction. Supply the same `--patch` during planning and execution if painting a timed layer. After a change generate a fresh plan and use the same cache. The cache includes inputs to each shot. A change to a caption invalidates shots using that cue. Cross-shot dependencies may require more work. Use `--shots s0,s24` to select missing renders, `--resume first-pass` to reuse a completed build or `--results approved` to supply approved silent `sFRAME.mov` parts on their original exposure clocks in edit mode. Inspect the resulting `assembly.json` and verification before release. Keep all private cache, work, review and output folders secure. `assemble` writes one new MOV.
 
+When you join sections with `stitch`, Rea checks each file and its clock, decodes the frames and compares them with the finished movie. A section in Rea’s own layout can reuse its compressed PNG frames. The entire index must match the expected layout, and each frame needs the original three PNG chunks with valid sizes and checksums. A foreign index or additional PNG chunks trigger re-encoding of the affected pictures. This keeps ancillary text and profiles out of the new track. The output still needs to pass the pixel and timing checks.
+
 To inspect a source-bound code remake, `./rea code-remake take -o comparison` writes an editable Bloodshot timeline, `base.mov` and `quality.json`. An exact result can require large residuals. Always inspect the uncorrected base and the number of editable shapes before quoting redraw accuracy.
+
+### Storage and migration
+
+Rea measures correction area against the rendered scene. A clean frame needs no display correction file. Local changes can use spans. Large dense display differences can use a reversible color transform and horizontal differences before Zstandard compression. The transform preserves every channel, including hidden colors. Native sample-plane differences retain their existing layout.
+
+This version reads the previous sparse and dense files. Keep the matching executable or source revision with a take. An older reader may reject the new display format. Before reclaiming disk space, render into a fresh location and verify picture, clock and any included audio. A smaller correction payload has no effect on the number of editable shapes.
 
 ## Exchange and evaluate
 
