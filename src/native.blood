@@ -84,7 +84,7 @@ pub fn plane_reader(file: str, format: str, predict: bool) -> std.sys.IoChild
     if predict {
         // The internal MOV and the PNG master are interchangeable predictors.
         cmd.args.push("-vf")
-        cmd.args.push("format=bgra,setparams=range=pc:colorspace=gbr,format=$format")
+        cmd.args.push(plane_filter(format))
     }
     cmd.args.push("-f")
     cmd.args.push("rawvideo")
@@ -238,6 +238,70 @@ priv fn repack(source: str, destination: str, clock: Clock)
     }
 }
 
+// The same BGRA-to-native conversion serves the conform on import, the
+// assembled PNG sections on replay and the live stream on exact export.
+priv fn plane_filter(format:str) -> str {
+    "format=bgra,setparams=range=pc:colorspace=gbr,format=$format"
+}
+
+priv fn check_native_track(c:Clock,track:Native) fails {bloodshot.Error} {
+    if !supported(track.format) || track.format != c.format || track.bytes < 1 || track.bytes > c.width * c.height * 12 ||
+        track.hashes.len() != c.pts.len() || track.detail_bytes.len() != c.pts.len() {
+        fail bloodshot.err(.Verify, "invalid native track")
+    }
+}
+
+priv fn convert_planes(c:Clock) -> std.sys.IoChild needs {std.sys.Process} fails {bloodshot.Error} {
+    let cmd=std.sys.command("ffmpeg")
+    cmd.args=["-nostdin","-v","error","-xerror","-filter_threads","1","-protocol_whitelist","pipe",
+        "-f","rawvideo","-pixel_format","bgra","-video_size","${c.width}x${c.height}",
+        "-framerate","30","-threads:v","1","-i","pipe:0","-map","0:v:0","-fps_mode","passthrough",
+        "-threads:v","1","-pix_fmt",c.format.clone(),"-vf",plane_filter(c.format),
+        "-flush_packets","1","-f","rawvideo","pipe:1"]
+    std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {
+        e=>fail bloodshot.err(.Encode,"cannot launch native plane converter")
+    }
+}
+
+// IoChild.write_all drains output while feeding the child. Poll only for
+// complete frames between writes. A pipe or filter may buffer several
+// small frames before producing the first bytes. Blocking before closing
+// stdin can deadlock even on a single still. Retain a partial plane for
+// the next read, then require every byte and a clean EOF after the last.
+priv fn output_planes(dir:str,track:Native,mut pipe:std.sys.IoChild,mut pending:std.bytes.Bytes,
+    mut writer:std.sys.PipeChild,mut next:u64,sent:u64,final:bool)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    while next<sent {
+        while !final && pending.len()<track.bytes {
+            let got=pipe.read_stdout_within(mut pending,0) catch {
+                e=>{
+                    if e.kind is .TimedOut {return}
+                    fail bloodshot.err(.Io,"native conversion read failed at frame $next")
+                }
+            }
+            if got==0 {fail bloodshot.err(.Verify,"short native video frame")}
+        }
+        let px=read_planes(mut pipe,mut pending,track.bytes)?
+        recover_planes(dir,next,track,mut px)?
+        writer.write_all(px.view_of()[0..track.bytes]) catch {e=>fail bloodshot.err(.Encode,"FFV1 write failed")}
+        next+=1
+    }
+    if final {check_reader(mut pipe,mut pending)?}
+}
+
+priv fn finish_planes(move guess:std.sys.IoChild,move writer:std.sys.PipeChild) needs {std.sys.Process} fails {bloodshot.Error} {
+    finish_reader(move guess) catch { e => { writer.abort(); fail e } }
+    let result = writer.close() catch { e => fail bloodshot.err(.Encode, "FFV1 close failed") }
+    if !(result.status is .Code { code: 0u8 }) {
+        fail bloodshot.err(.Encode, "FFV1 encode failed: ${result.stderr}")
+    }
+}
+
+priv fn retime_planes(encoded:str,dest:str,c:Clock) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    repack(encoded,dest,c)?
+    std.sys.Fs.remove(encoded) catch { e => fail bloodshot.err(.Io, "cannot release temporary FFV1 packets") }
+}
+
 // Consume only image.mov made in this operation's private scratch directory.
 // The source, reusable parts and delivery are never removal targets.
 pub fn finish_native(dir: str, temp: str, c: Clock, track: Native) -> str
@@ -245,30 +309,18 @@ pub fn finish_native(dir: str, temp: str, c: Clock, track: Native) -> str
     let movie = "$temp/image.mov"
     let encoded = "$temp/encoded.mov"
     let dest = "$temp/native.mov"
-    if !supported(track.format) || track.format != c.format || track.bytes < 1 || track.bytes > c.width * c.height * 12 ||
-        track.hashes.len() != c.pts.len() || track.detail_bytes.len() != c.pts.len() {
-        fail bloodshot.err(.Verify, "invalid native track")
-    }
+    check_native_track(c,track)?
     let guess = plane_reader(movie, c.format, true)?
     let writer = native_encoder(encoded, c) catch { e => { guess.abort(); fail e } }
     try {
-        let pending = std.bytes.Bytes.with_capacity(track.bytes)
-        for i in 0..track.hashes.len() {
-            let px = read_planes(mut guess, mut pending, track.bytes)?
-            recover_planes(dir, i, track, mut px)?
-            writer.write_all(px.view_of()[0..track.bytes]) catch { e => fail bloodshot.err(.Encode, "FFV1 write failed") }
-        }
-        check_reader(mut guess, mut pending)?
-    } catch { e => { guess.abort(); writer.abort(); fail e } }
-    finish_reader(move guess) catch { e => { writer.abort(); fail e } }
-    let result = writer.close() catch { e => fail bloodshot.err(.Encode, "FFV1 close failed") }
-    if !(result.status is .Code { code: 0u8 }) {
-        fail bloodshot.err(.Encode, "FFV1 encode failed: ${result.stderr}")
-    }
+        let pending=std.bytes.Bytes.with_capacity(track.bytes)
+        let next=0u64
+        output_planes(dir,track,mut guess,mut pending,mut writer,mut next,track.hashes.len(),true)?
+    } catch {e=>{guess.abort();writer.abort();fail e}}
+    finish_planes(move guess,move writer)?
     // Release each full-length intermediate before the next copy. The caller
     // still removes the entire scratch folder on failure.
     std.sys.Fs.remove(movie) catch { e => fail bloodshot.err(.Io, "cannot release temporary display track") }
-    repack(encoded, dest, c)?
-    std.sys.Fs.remove(encoded) catch { e => fail bloodshot.err(.Io, "cannot release temporary FFV1 packets") }
+    retime_planes(encoded,dest,c)?
     dest
 }

@@ -76,28 +76,30 @@ priv fn compose(job: Render, mut cache:PlateCache, mut reader: bloodshot.SceneRe
     }
 }
 
-// Native recovery needs only a lossless, ordinal BGRA predictor. A PNG
-// sequence would be decoded immediately and discarded. Send each verified
-// Bloodshot render through the same QTRLE path used on import. The original
-// exposure table is applied exactly once, by repack in native_master.
-priv fn write_predictor(job:Render,mut film:bloodshot.Scene<Rig>,b:Breakdown,path:str,
+// Stream verified Bloodshot pictures through the same color conversion
+// used by import. Only the compressed native packets need a scratch file.
+// The final MOV table restores each original presentation duration.
+priv fn write_native(job:Render,mut film:bloodshot.Scene<Rig>,b:Breakdown,path:str,track:Native,
     mut patches:Vec<bloodshot.VideoSource>,mut patch:std.bytes.Bytes,mut cache:PlateCache,
     mut reader:bloodshot.SceneReader,mut work:std.bytes.Bytes,mut pixels:Vec<u8>)
     needs {std.sys.Fs,std.sys.Process,bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
-    let cmd=std.sys.command("ffmpeg")
-    cmd.args=["-nostdin","-n","-v","error","-xerror","-filter_threads","1",
-        "-f","rawvideo","-pixel_format","bgra","-video_size","${b.width}x${b.height}",
-        "-framerate","30","-i","-","-an","-fps_mode","passthrough",
-        "-c:v","qtrle","-pix_fmt","argb","-video_track_timescale","30000","-f","mov",path.clone()]
-    let writer=std.sys.spawn_stdin(cmd) catch { e=>fail bloodshot.err(.Encode,"cannot launch native predictor") }
+    check_native_track(film.rig.project.clock,track)?
+    let encoded="$path.encoded.mov"
+    let guess=convert_planes(film.rig.project.clock)?
+    let writer=native_encoder(encoded,film.rig.project.clock) catch {e=>{guess.abort();fail e}}
     try {
+        let pending=std.bytes.Bytes.with_capacity(track.bytes)
+        let next=0u64
         for i in 0..b.frames.len() {
             compose(job,mut cache,mut reader,mut film,mut patches,mut patch,i,b.frames[i],mut work,mut pixels)?
-            writer.write_all(pixels.view_of()) catch {e=>fail bloodshot.err(.Encode,"cannot write native predictor at frame $i")}
+            guess.write_all(pixels.view_of()) catch {e=>fail bloodshot.err(.Encode,"cannot convert frame $i")}
+            output_planes(job.dir,track,mut guess,mut pending,mut writer,mut next,i+1,false)?
         }
-    } catch {e=>{writer.abort();fail e}}
-    let result=writer.close() catch {e=>fail bloodshot.err(.Encode,"could not finish native predictor")}
-    if !(result.status is .Code {code:0u8}) {fail bloodshot.err(.Encode,"native predictor failed: ${result.stderr}")}
+        guess.close_stdin()
+        output_planes(job.dir,track,mut guess,mut pending,mut writer,mut next,b.frames.len(),true)?
+    } catch {e=>{guess.abort();writer.abort();fail e}}
+    finish_planes(move guess,move writer)?
+    retime_planes(encoded,path,film.rig.project.clock)?
 }
 
 priv struct ImageSlot {
@@ -122,8 +124,8 @@ priv fn write_movie(job: Render, mut film: bloodshot.Scene<Rig>, b: Breakdown, p
         write_new(path, png(pixels.view_of(), b.width, b.height))?
         return
     }
-    if job.stop.is_none() && job.mode is .Exact && b.native.is_some() {
-        write_predictor(job,mut film,b,path,mut patches,mut patch,mut cache,mut reader,mut work,mut pixels)?
+    if job.stop.is_none() && job.mode is .Exact && b.native is .Some(t) {
+        write_native(job,mut film,b,path,t,mut patches,mut patch,mut cache,mut reader,mut work,mut pixels)?
         return
     }
     try {
@@ -239,12 +241,9 @@ pub fn render(job: Render) -> Option<Verdict>
     if job.patch is .Some(file) { patches.push_linear(open_patch(file, tmp, clock)?) }
     let proof: Vec<str> = []
     write_movie(job, mut film, b, track, mut patches, mut proof)?
-    let image = if job.still.is_none() && job.stop.is_none() && job.mode is .Exact && b.native is .Some(t) {
-        finish_native(job.dir, tmp, clock, t)?
-    } else { track }
     let ready = if job.still.is_none() && job.stop.is_none() && b.audio_included && !job.silent {
-        mux(job.dir, image, tmp, take_sound(job.dir,b)?, clock.den)?
-    } else { image }
+        mux(job.dir, track, tmp, take_sound(job.dir,b)?, clock.den)?
+    } else { track }
     let verdict: Option<Verdict> = .None
     if job.still.is_none() {
         let check_native=job.stop.is_none() && job.mode is .Exact && b.native.is_some()

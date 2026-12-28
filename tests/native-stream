@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Exact native export must stream its BGRA predictor, check the entire
+# converted plane stream and leave the output directory clean on failure.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/target/rea"
+tmp="$(mktemp -d "$root/target/native-stream.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+export REAL_ENCODER="$(command -v ffmpeg)"
+export CALLS="$tmp/calls"
+mkdir bin
+cat > bin/ffmpeg <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+case " $* " in
+    *' -c:v qtrle '*) echo disk >>"$CALLS";exit 41 ;;
+    *' -protocol_whitelist pipe '*' -flush_packets 1 '*)
+        echo stream >>"$CALLS"
+        case "$ACTION" in
+            short) "$REAL_ENCODER" "$@" | head -c 1 ;;
+            extra) "$REAL_ENCODER" "$@";printf 'x' ;;
+            failed) "$REAL_ENCODER" "$@";exit 43 ;;
+            *) exec "$REAL_ENCODER" "$@" ;;
+        esac
+        exit ;;
+esac
+exec "$REAL_ENCODER" "$@"
+SH
+chmod 700 bin/ffmpeg
+
+sample() {
+    local id="$1"
+    shift
+    ffmpeg -nostdin -v error -xerror -n -filter_threads 1 -f lavfi "$@" \
+        -threads:v 1 -fps_mode passthrough -c:v ffv1 "$id.mkv"
+    "$rea" decompose "$id.mkv" --native -o "$id" >log
+    : >"$CALLS"
+    ACTION=pass PATH="$tmp/bin:$PATH" timeout 120 "$rea" render "$id" -o "$id.mov" >log
+    test "$(cat "$CALLS")" = stream
+    "$rea" verify "$id.mkv" "$id.mov" --native >verdict
+    jq -e '.exact and .timing_errors==0 and .duration_matches and
+        .matched_native_frames==.frame_count and .matched_frames==.frame_count' verdict >/dev/null
+}
+
+# One short unaligned plane, frames larger than a pipe and several variable
+# durations. The source is never needed when rerendering the saved take.
+sample one -i 'nullsrc=s=13x7,format=gray,geq=lum=X+Y' -frames:v 1
+sample wide -i 'testsrc2=s=1280x720:r=24' -frames:v 5 -pix_fmt yuv444p10le
+sample vfr -i 'testsrc2=s=144x90:r=24' -vf 'setpts=PTS+gte(N\,9)*2' -frames:v 24 -pix_fmt yuv420p10le
+jq -e '.variable' vfr/breakdown.json >/dev/null
+unlink one.mkv
+for action in short extra failed;do
+    : >"$CALLS"
+    status=0
+    ACTION="$action" PATH="$tmp/bin:$PATH" timeout 45 "$rea" render one -o refused.mov >log 2>err || status=$?
+    test "$status" = 1 && grep -Eq 'native|FFV1' err || { cat err >&2;exit 1; }
+    test "$(cat "$CALLS")" = stream
+    test ! -e refused.mov
+    test -z "$(find . -maxdepth 1 -name '.rea-*' -print -quit)"
+done
+echo 'PASS  native stream, odd sample count, large writes, VFR, short and surplus output and converter failure'
