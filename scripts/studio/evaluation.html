@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>Rea · Reconstruction checks</title>
+<style>
+:root{--paper:#f4f6f9;--ink:#152532;--sub:#506271;--rule:#d4dce4;--blue:#2245c2;--green:#166649;--issue:#ad3c27;
+font:15px/1.4 "Avenir Next",Inter,system-ui,sans-serif;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1540px;padding:0 clamp(20px,4vw,64px) 40px}
+h1,h2,p,dl,dd,figure{margin:0}
+header,.bar,.heading,.line{display:flex;align-items:center;gap:14px;justify-content:space-between}
+header{border-bottom:1px solid var(--rule);padding:21px 0}
+.logo{font-size:26px;font-weight:800;letter-spacing:-1.3px;display:flex;align-items:center;gap:11px}
+.logo:before{content:"";width:26px;height:23px;background:repeating-linear-gradient(90deg,var(--blue) 0 7px,transparent 7px 9px);transform:skew(-21deg);margin-left:4px}
+.label,dt,footer,output{font:12px/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace;color:var(--sub)}
+.label,dt{letter-spacing:.06em;text-transform:uppercase}
+h1{font-size:clamp(30px,3.5vw,54px);font-weight:680;letter-spacing:-.052em;line-height:1.05}
+h2{font-size:23px;letter-spacing:-.035em;line-height:1.18;overflow-wrap:anywhere}
+.bar{margin:31px 0}
+button,select{background:white;border:1px solid var(--rule);border-radius:5px;cursor:pointer;font:inherit;font-size:14px;padding:9px 12px;color:var(--ink)}
+button:hover,select:hover{border-color:var(--blue)}
+:focus-visible{outline:3px solid #608bf1;outline-offset:3px}
+.totals{display:grid;grid-template-columns:repeat(4,1fr);gap:22px 12px;border-block:1px solid var(--rule);padding:20px 0;margin-bottom:36px}
+.totals dd{font-size:clamp(27px,2.5vw,40px);font-weight:570;letter-spacing:-.045em}
+.totals small{font-size:.56em;color:var(--sub);letter-spacing:-.02em;font-weight:460}
+main{display:grid;grid-template-columns:1.2fr 1fr;gap:clamp(20px,3vw,58px);align-items:start}
+section,aside{min-width:0}
+.heading{padding-bottom:14px}
+.list{border-top:1px solid var(--rule)}
+.clip{width:100%;display:grid;grid-template-columns:minmax(78px,1fr) minmax(84px,1.6fr) 73px 92px;gap:10px;align-items:center;padding:12px 10px;text-align:left;
+background:transparent;border:none;border-bottom:1px solid var(--rule);border-radius:0}
+.clip[aria-pressed=true]{background:#e3eafb;box-shadow:inset 3px 0 var(--blue)}
+.clip:hover{background:#edf1fc}
+.clip strong{overflow-wrap:anywhere;letter-spacing:-.02em}
+.track{height:9px;border-radius:1px;background:#d7e0eb;overflow:hidden}
+.track i{display:block;height:100%;background:var(--blue)}
+.clip span:nth-last-child(-n+2){text-align:right}
+.ok{color:var(--green)}.warn{color:var(--issue);font-weight:650}.muted{color:var(--sub)}
+p{color:var(--sub);font-size:14px;line-height:1.5}
+.hint{margin-top:14px}
+aside{background:white;border:1px solid var(--rule);border-radius:9px;padding:clamp(17px,2.1vw,32px);position:sticky;top:18px}
+aside h2{font-size:32px;margin:4px 0 10px}
+aside .line{flex-wrap:wrap}
+figure{margin:22px 0;border-block:1px solid var(--rule);padding:16px 0}
+figcaption{font-weight:620;letter-spacing:-.02em}
+#peak{font-size:12px;padding:6px 9px}
+svg{display:block;width:100%;height:126px;margin-top:10px;overflow:visible;cursor:crosshair;background:linear-gradient(0deg,var(--rule) 1px,transparent 1px) 0 0/100% 25%}
+input{display:block;width:100%;margin:4px 0 7px;accent-color:var(--blue);cursor:ew-resize}
+output{display:block;font-weight:600;color:var(--blue);min-height:20px}
+#sampling{font-size:12px;margin-top:5px}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:16px 12px}
+.facts dd{margin-top:2px;font-size:17px;font-weight:570}
+#notes p{overflow-wrap:anywhere;margin-top:10px}
+#notes:not(:empty){border-top:1px solid var(--rule);padding-top:5px;margin-top:19px}
+footer{border-top:1px solid var(--rule);margin-top:34px;padding:17px 0;overflow-wrap:anywhere}
+@media(max-width:940px){main{grid-template-columns:1fr}aside{position:static}.clip{grid-template-columns:minmax(80px,1fr) minmax(50px,3fr) 70px 90px}}
+@media(max-width:610px){
+body{padding:0 15px 22px}.bar{flex-wrap:wrap;margin-block:23px}.totals{grid-template-columns:1fr 1fr;margin-bottom:24px}
+.label,dt{font-size:11px}.heading{flex-wrap:wrap}.clip{padding:11px 7px;gap:6px;grid-template-columns:minmax(58px,1fr) minmax(38px,1fr) 55px 77px;font-size:12px}
+h2{font-size:20px}aside h2{font-size:28px}select{font-size:13px;padding:8px 5px}.facts dd{font-size:16px}.logo{font-size:23px}header .label{text-align:right}}
+@media print{body{background:white}aside{position:static;break-inside:avoid}.track,svg{print-color-adjust:exact}button#peak,select,input{display:none}}
+</style>
+</head>
+<body>
+<header><span class="logo">Rea</span><span class="label">Bloodshot &nbsp; / &nbsp; Evaluation</span></header>
+<div class="bar">
+<h1>Reconstruction checks</h1>
+<select id="split" aria-label="Evaluation set"><option value="">All clips</option></select>
+</div>
+<noscript>Open evaluation.md for the text report.</noscript>
+<dl class="totals" id="totals"></dl>
+<main>
+<section aria-labelledby="list-title">
+<div class="heading"><h2 id="list-title">Corrections by clip</h2>
+<select id="sort" aria-label="Sort clips"><option value="area">Most corrections</option><option value="issue">Issues first</option><option value="time">Longest render</option><option value="alpha">Clip name</option></select></div>
+<div class="list" id="list" aria-label="Select a clip to inspect its frames"></div>
+<p class="hint">Blue shows the share of pixels that needed correction across the clip. The last column reports delivery verification. A dash means the movie was unavailable.</p>
+<p class="hint" id="selection"></p>
+</section>
+<aside id="detail" aria-labelledby="title">
+<div class="label" id="family"></div>
+<h2 id="title" tabindex="-1"></h2>
+<p id="verdict" aria-live="polite"></p>
+<figure>
+<div class="line"><figcaption>Pixels corrected by frame</figcaption><button type="button" id="peak">Go to peak</button></div>
+<svg id="plot" role="img" aria-label="Correction peaks along the clip" viewBox="0 0 1000 100" preserveAspectRatio="none"></svg>
+<input id="cursor" type="range" min="0" value="0" aria-label="Inspect correction peak">
+<output for="cursor" id="frame"></output>
+<p id="sampling"></p>
+</figure>
+<dl class="facts" id="facts"></dl>
+<div id="notes"></div>
+</aside>
+</main>
+<footer id="footer"></footer>
+<script type="application/json" id="evidence">@@EVALUATION@@</script>
+<script>
+'use strict'
+const data=JSON.parse(document.getElementById('evidence').textContent)
+const by=id=>document.getElementById(id)
+const n=v=>v.toLocaleString('en-US')
+const pct=v=>v===0?'0%':v>0&&v<.0001?'<0.01%':(v*100).toFixed(v<.01?2:1)+'%'
+const ratio=(a,b)=>n(a)+' / '+n(b)
+const rows=data.cases, svg=by('plot'), cursor=by('cursor')
+let active, clipList, peakIndex
+function tag(parent,name,text,style){
+  const node=document.createElement(name)
+  if(text!==null)node.textContent=text
+  if(style)node.className=style
+  parent.append(node)
+  return node
+}
+function fact(parent,label,value,total){
+  const cell=tag(parent,'div',null)
+  tag(cell,'dt',label)
+  const dd=tag(cell,'dd',value)
+  if(total!=null)tag(dd,'small',' / '+n(total))
+}
+function render(){
+  const split=by('split').value, sort=by('sort').value
+  clipList=rows.filter(c=>!split||c.split===split)
+  clipList.sort((a,b)=>{
+    if(sort==='alpha')return a.id.localeCompare(b.id)
+    if(sort==='time')return (b.import_and_render_seconds??-1)-(a.import_and_render_seconds??-1)
+    if(sort==='issue'&&!!b.failures.length!==!!a.failures.length)return b.failures.length?1:-1
+    return b.corrected_fraction-a.corrected_fraction
+  })
+  const sum=key=>clipList.reduce((count,row)=>count+row[key],0)
+  const scored=clipList.filter(row=>row.delivery)
+  const matched=scored.filter(row=>row.delivery.exact)
+  const good=clipList.filter(row=>!row.failures.length)
+  const totals=by('totals')
+  totals.replaceChildren()
+  fact(totals,'Cases passed',n(good.length),clipList.length)
+  fact(totals,'Exact deliveries',scored.length?n(matched.length):'—',scored.length||null)
+  fact(totals,'Exact before recovery',n(sum('base_exact')),sum('frames'))
+  fact(totals,'Pixels corrected',pct(sum('changed_pixels')/sum('pixels')))
+  by('selection').textContent=n(sum('frames'))+' frames in this set. Cut tolerance is '+data.tolerance_frames+' frames. Frame numbers start at zero.'
+  const group=by('list')
+  group.replaceChildren()
+  for(const row of clipList){
+    const button=tag(group,'button',null,'clip')
+    button.type='button'
+    const name=tag(button,'strong',row.id)
+    if(row.failures.length){name.textContent+=' !';name.classList.add('warn')}
+    const bar=tag(button,'span',null,'track')
+    tag(bar,'i',null).style.width=row.corrected_fraction*100+'%'
+    tag(button,'span',pct(row.corrected_fraction))
+    const exact=row.delivery?.exact
+    tag(button,'span',exact==null?'—':exact?'Verified':'Mismatch',exact==null?'muted':exact?'ok':'warn')
+    button.onclick=()=>{
+      choose(row)
+      if(matchMedia('(max-width:940px)').matches)by('title').focus()
+    }
+  }
+  choose(clipList.includes(active)?active:clipList[0])
+}
+function inspect(i){
+  const peaks=active.corrections.peaks
+  const [frame,count]=peaks[i]
+  cursor.value=i
+  const text='F'+n(frame)+'   ·   '+n(count)+' pixels   ·   '+pct(count*active.frames/active.pixels)
+  by('frame').textContent=text
+  cursor.setAttribute('aria-valuetext',text)
+  const point=svg.lastElementChild
+  const x=(i+.5)*1000/peaks.length
+  point.setAttribute('x1',x)
+  point.setAttribute('x2',x)
+}
+function choose(clip){
+  active=clip
+  Array.from(by('list').children).forEach((item,i)=>item.setAttribute('aria-pressed',clipList[i]===clip?'true':'false'))
+  by('family').textContent=clip.split+' / '+clip.family
+  by('title').textContent=clip.id
+  by('verdict').textContent=clip.failures.length?'Check '+clip.failures.join(', ')+'.':
+    clip.delivery?'Passed all supplied checks.':'Passed the supplied labels. Delivery was not checked.'
+  by('verdict').className=clip.failures.length?'warn':''
+  const {step,peaks}=clip.corrections
+  peakIndex=peaks.reduce((best,p,i)=>p[1]>peaks[best][1]?i:best,0)
+  const scale=clip.pixels/clip.frames
+  const width=1000/peaks.length
+  const points=peaks.map((p,i)=>'M'+(i*width)+' 100v-'+(100*p[1]/scale)+'h'+width+'V100Z')
+  const path=document.createElementNS(svg.namespaceURI,'path')
+  path.setAttribute('d',points.join(' '))
+  path.setAttribute('fill','#5073dd')
+  const point=document.createElementNS(svg.namespaceURI,'line')
+  point.setAttribute('y1',0)
+  point.setAttribute('y2',100)
+  point.setAttribute('stroke','#142332')
+  point.setAttribute('stroke-width',5)
+  svg.replaceChildren(path,point)
+  cursor.max=peaks.length-1
+  cursor.disabled=peaks.length<2
+  by('sampling').textContent='Scale 0–100%. '+(step===1?'Every frame is shown.':'Highest change in each group of '+step+' frames. The last group may be shorter.')
+  inspect(peakIndex)
+  const facts=by('facts'), notes=by('notes')
+  facts.replaceChildren()
+  notes.replaceChildren()
+  const item=(k,v)=>fact(facts,k,v)
+  item('Before recovery',ratio(clip.base_exact,clip.frames))
+  item('Frames matched',clip.delivery?ratio(clip.delivery.matched_frames,clip.frames):'—')
+  item('Shape paths',n(clip.track_count))
+  item('Shots without paths',ratio(clip.untracked_shots,clip.shots))
+  item('Package size',(clip.package_bytes/1e6).toFixed(2)+' MB')
+  if(clip.disk_amplification!=null)item('Size vs. input',clip.disk_amplification.toFixed(2)+'×')
+  if(clip.import_and_render_seconds!=null)item('Import and render',clip.import_and_render_seconds.toFixed(2)+' s')
+  if(clip.manual_seconds!=null)item('Manual work',clip.manual_seconds.toFixed(2)+' s')
+  if(clip.speech?.wer!=null)item('Word error',pct(clip.speech.wer))
+  const note=(s,bad)=>tag(notes,'p',s,bad?'warn':'')
+  const cuts=clip.cuts
+  if(cuts){
+    note(cuts.expected?n(cuts.matched)+' of '+n(cuts.expected)+' reference cuts matched.':'No cuts expected.')
+    if(cuts.missing.length)note('Missing frames '+cuts.missing.join(', '),true)
+    if(cuts.extra.length)note('Extra cuts at '+cuts.extra.join(', '),true)
+  }
+  for(const t of clip.tracks||[])note(t.id+' · '+ratio(t.matched,t.observations)+' positions within tolerance.',t.missed_frames.length)
+  if(clip.captions)note(n(clip.captions.errors.length)+' caption cues differed.',clip.captions.errors.length)
+  const d=clip.delivery
+  if(d&&!d.exact){
+    if(d.first_pixel_mismatch!=null)note('First pixel mismatch at F'+d.first_pixel_mismatch,true)
+    if(d.timing_errors)note(n(d.timing_errors)+' timing errors.',true)
+    if(d.audio_matches===false)note('Audio differs.',true)
+  }
+}
+for(const name of Object.keys(data.summary))by('split').add(new Option(name==='heldout'?'Held out':'Development',name))
+by('split').onchange=by('sort').onchange=render
+cursor.oninput=()=>inspect(+cursor.value)
+by('peak').onclick=()=>inspect(peakIndex)
+svg.onclick=e=>{
+  const box=svg.getBoundingClientRect()
+  inspect(Math.max(0,Math.min(+cursor.max,Math.floor((e.clientX-box.left)/box.width*(+cursor.max+1)))))
+}
+by('footer').textContent='Label file SHA-256   '+data.labels_sha256
+render()
+</script>
+</body>
+</html>

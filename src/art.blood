@@ -67,15 +67,15 @@ priv fn roll_encoder(dir: str, k: u64, r: Roll) -> std.sys.PipeChild
     std.sys.spawn_stdin(cmd) catch { e => fail bloodshot.err(.Encode,"cannot start the artwork encoder") }
 }
 
-priv fn cut_piece(a: Piece, r: Roll, frame: [u8], width: u64, bg: u32) -> Vec<u8> {
+priv fn cut_piece(a: Piece, r: Roll, frame: [u8], width: u64, bg: Option<u32>) -> Vec<u8> {
     let image=Vec.filled(r.width*r.height*4,0u8)
-    let paper=bg | 0xff000000u32
+    let paper=(bg ?? 0u32) | 0xff000000u32
     for y in 0..a.height {
         let row=((a.y+y)*width+a.x)*4
         let dst=y*r.width*4
         for x in 0..a.width {
             let pos=row+4*x
-            if frame.load_u32_le(pos)==paper { continue }
+            if bg.is_some() && frame.load_u32_le(pos)==paper { continue }
             for c in 0..4 { image[dst+4*x+c]=frame[pos+c] }
         }
     }
@@ -99,7 +99,9 @@ pub fn bake_art(p: Project, mut video: bloodshot.VideoSource, dir: str)
         for i in 0..p.poses.len() {
             let pose=p.poses[i]
             if !pose.separated { continue }
-            let .Some(d)=pose.drawing else { fail bloodshot.err(.Timeline,"missing artwork background") }
+            // A stationary graphic over a scrolling plate is opaque,
+            // including its original paper and any pure black pixels.
+            let bg:Option<u32>=if pose.drawing is .Some(d) { .Some(d.background) } else { .None }
             let raw=pixels.slice_mut(0,pixels.len())
             let ready=false
             for j in 0..p.pieces.len() {
@@ -110,7 +112,7 @@ pub fn bake_art(p: Project, mut video: bloodshot.VideoSource, dir: str)
                     ready=true
                 }
                 let r=p.rolls[a.roll]
-                let dst=cut_piece(a,r,raw,p.clock.width,d.background)
+                let dst=cut_piece(a,r,raw,p.clock.width,bg)
                 let at=a.index + if a.hold { 0 } else { i-a.start }
                 if counts[a.roll]!=at { fail bloodshot.err(.Timeline,"out-of-order artwork") }
                 counts[a.roll]+=1

@@ -1,0 +1,38 @@
+namespace shotmap
+
+// This adapter compiles alongside a trusted direct film only for --shot-map.
+// Ask the scene for its real timeline. No parsing source code or guessing
+// edit points from subtitles, beats, scene names or media fingerprints.
+@derive(std.Json)
+priv struct ReaBeat {
+    name:str
+    at_ns:u64
+}
+
+@derive(std.Json)
+priv struct ReaShotMap {
+    version:u64=1
+    title:str
+    fps:u64
+    frames:u64
+    duration_ns:u64
+    cuts:Vec<u64>
+    beats:Vec<ReaBeat>=[]
+}
+
+pub fn main() -> u8 {
+    provide {bloodshot.FilmHost} {
+        try {
+            let scene=film.build_scene()?
+            let map=ReaShotMap {
+                title:scene.title.clone(),fps:scene.spec.fps.to_u64(),duration_ns:scene.duration_ns,
+                frames:bloodshot.total_frames_for(scene.duration_ns,scene.spec.fps),cuts:scene.cuts.clone()
+            }
+            for beat in scene.tl.beats {
+                map.beats.push(ReaBeat {name:beat.name.clone(),at_ns:beat.at_ns})
+            }
+            bloodshot.measure_stdout("${std.json.encode_pretty(map)}\n")?
+            0u8
+        } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}

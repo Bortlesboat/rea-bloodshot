@@ -1,0 +1,167 @@
+namespace rea
+
+// A script-free contact book. No external fonts, fetches, runtime or file
+// access permissions are needed. All data supplied by a reviewer stays text.
+priv fn page_text(s:str) -> str {
+    s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;")
+}
+
+priv fn stamp(ns:u64) -> str {
+    let ms=ns/1000000
+    let out=""
+    out.push_u64_pad_start(ms/60000,2,std.text.Char('0'))
+    out.push(":")
+    out.push_u64_pad_start(ms/1000%60,2,std.text.Char('0'))
+    out.push(".")
+    out.push_u64_pad_start(ms%1000,3,std.text.Char('0'))
+    out
+}
+
+priv fn shot_number(n:u64) -> str {if n<10 {"0$n"} else {"$n"}}
+
+priv fn note_title(s:str) -> str {
+    let parts=s.split(".")
+    let end=if parts.len()>1 && !parts[0].is_empty() {parts.len()-1} else {parts.len()}
+    let out=""
+    for k in 0..end {
+        if k>0 {out.push(".")}
+        out.push(parts[k])
+    }
+    let clean=out.replace("_"," ").replace("-"," ").trim()
+    if clean.is_empty() {page_text(s)} else {page_text(clean)}
+}
+
+// Each column spans a fraction of *presentation time*. Preserve local
+// maxima so a one-frame change cannot disappear into a long hold.
+priv fn time_column(ns:u64,n:SurveyNote) -> u64 {
+    let elapsed=(ns-n.start_ns).to_f64()
+    let span=std.num.max(1.0,(n.end_ns-n.start_ns).to_f64())
+    std.num.min(599u64,(600.0*elapsed/span).to_u64())
+}
+
+priv fn strip(c:Clock,n:SurveyNote,obs:Vec<Observation>) -> str {
+    let bins:Vec<f64>=Vec.filled(120,0.0)
+    for i in (n.start+1)..n.end {
+        let k=time_column(c.ns(i),n)/5
+        bins[k]=std.num.max(bins[k],obs[i].change)
+    }
+    let bars=""
+    let high=std.num.max(0.001,n.peak_change)
+    for i in 0..bins.len() {
+        let level=(bins[i]*27.0/high).to_u64()+1
+        bars.push("M${i*5} 30v-$level")
+    }
+    let marks=""
+    for t in n.onset_ns {marks.push("M${time_column(t,n)} 34v5")}
+    let peak=if n.peak_ns is .Some(t) {
+        "<path d='M${time_column(t,n)} 1v30' stroke='#de5929' stroke-width='2'/>"
+    } else {""}
+    "<svg class='signal' viewBox='0 0 600 40' preserveAspectRatio='none' aria-hidden='true'><path stroke='#9ba5ad' stroke-width='3' d='$bars'/><path stroke='#2856ea' stroke-width='2' d='$marks'/>$peak</svg>"
+}
+
+priv fn note_pictures(j:u64,n:SurveyNote,images:Vec<str>,aspect:f64) -> str {
+    let positions=[n.start,n.key,n.end-1]
+    let roles=["first","key","last"]
+    let labels=["In","Key","Out"]
+    let html="<div class='frames'>"
+    for col in 0..3u64 {
+        let index=3*j+col
+        let path=if index<images.len() {"data:image/png;base64,${images[index]}"}
+            else {"frames/${j+1}-${roles[col]}.png"}
+        let f=positions[col]
+        let label=labels[col]
+        html.push("<figure><img src='$path' alt='Shot ${j+1}, $label frame $f' loading='lazy' style='aspect-ratio:$aspect'><figcaption><b>$label</b> F$f</figcaption></figure>")
+    }
+    html.push("</div>")
+    html
+}
+
+priv fn note_panel(book:Notebook,j:u64,c:Clock,obs:Vec<Observation>,images:Vec<str>) -> str {
+    let n=book.shots[j]
+    let count=book.shots.len()
+    let id=shot_number(j+1)
+    let dur=bloodshot.measure.fmt_f((n.end_ns-n.start_ns).to_f64()/1000000000.0,2)
+    let title=if n.label.is_empty() {n.role_hint.clone()} else {page_text(n.label)}
+    let palette=""
+    for color in n.look.palette {
+        palette.push("<span title='$color' style='background:$color'></span>")
+    }
+    let captions=""
+    for k in n.captions {captions.push("<q>${page_text(book.cues[k].text)}</q>")}
+    let memo=if n.note.is_empty() {""} else {"<p class='memo'>${page_text(n.note)}</p>"}
+    let prev=if j==0 {""} else {"<a href='#${book.shots[j-1].id}' aria-label='Previous shot'>↑</a>"}
+    let next=if j+1==count {""} else {"<a href='#${book.shots[j+1].id}' aria-label='Next shot'>↓</a>"}
+    let light=""
+    for fact in n.look.lighting.split(", ") {
+        if !light.is_empty() {light.push(" · ")}
+        light.push(page_text(fact.split(" (")[0]))
+    }
+    let change=if n.peak is .Some(frame) {"Peak at F$frame"}
+        else if n.end==n.start+1 {"One frame"} else {"No sampled change"}
+    let sound=if book.audio=="included" {"<em>${n.onset_ns.len()} sound attacks</em>"} else {""}
+    let aspect=(book.width.to_f64()*book.aspect_x.to_f64())/(book.height.to_f64()*book.aspect_y.to_f64())
+    let pictures=note_pictures(j,n,images,aspect)
+    let wave=strip(c,n,obs)
+    """
+    <article id="${n.id}">
+      <div class="notes">
+        <div class="row"><strong>$id</strong><div class="arrows">$prev$next</div></div>
+        <h2>$title</h2>
+        <div class="time">${stamp(n.start_ns)} – ${stamp(n.end_ns)}</div>
+        <p class="facts">$dur s · ${n.end-n.start} frames · ${n.boundary_hint}</p>
+        <div class="palette" aria-label="Key picture colors">$palette</div>
+        <p class="light" title="${page_text(n.look.lighting)}">$light</p>
+        $memo$captions
+      </div>
+      <div class="pictures">$pictures$wave<div class="row"><span class="peak">$change</span>$sound</div></div>
+    </article>
+    """
+}
+
+pub fn write_notebook(dir:str,book:Notebook,c:Clock,obs:Vec<Observation>,images:Vec<str>)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let title=if book.title.is_empty() {note_title(book.source)} else {page_text(book.title)}
+    let count=book.shots.len()
+    let audio=if book.audio=="included" {" · audio"} else if book.audio=="absent" {" · silent"} else {""}
+    let linked=if images.len()<3*count {"<p>Keep this file beside the frames folder to see all stills.</p>"} else {""}
+    let rail=""
+    for i in 0..count {
+        let n=book.shots[i]
+        let fill=n.look.palette.get_cloned(0) ?? "#87919a"
+        let weight=std.num.max(1u64,n.end_ns-n.start_ns)
+        let text="Shot ${shot_number(i+1)} · ${stamp(n.start_ns)}"
+        rail.push("<a href='#${n.id}' style='flex-grow:$weight;background:$fill' title='$text' aria-label='$text'></a>")
+    }
+    let header="""
+    <!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: 'self' file:; style-src 'unsafe-inline'">
+    <title>$title · Rea</title><style>$NOTEBOOK_STYLE</style></head><body id="top"><main>
+    <header>
+      <div class="row"><b class="word">Rea</b><span class="folio">Shot book &nbsp; / &nbsp; ${shot_number(count)} shots</span></div>
+      <h1>$title</h1>
+      <div class="row summary"><span>${book.width} × ${book.height} · ${book.frames} frames$audio</span><b>${stamp(book.duration_ns)}</b></div>
+      <nav aria-label="Jump to shot">$rail</nav>
+      <p class="help">Select a color to jump to a shot. Each strip shows picture change relative to that shot’s peak. Roles are suggestions.</p>
+      $linked
+    </header>
+    """
+    try {
+        let out=std.sys.Fs.open("$dir/notebook.html",.CreateNew)?
+        defer std.sys.Fs.close_quiet(move out)
+        std.sys.Fs.write_all(out,std.bytes.of_str(header))?
+        for j in 0..count {
+            let card=note_panel(book,j,c,obs,images)
+            std.sys.Fs.write_all(out,std.bytes.of_str(card))?
+        }
+        let end="<footer class='row'><span>${page_text(book.source)} · SHA256 ${book.source_sha256[0..12]}</span><a href='#top'>Back to top ↑</a></footer></main></body></html>\n"
+        std.sys.Fs.write_all(out,std.bytes.of_str(end))?
+    } catch {std.sys.IoError {..}=>fail bloodshot.err(.Io,"cannot write visual shot book")}
+}
+
+test "notebook escapes labels, keeps literal stops and never rounds across an exposure" {
+    assert page_text("</style> & '\"")=="&lt;/style&gt; &amp; &#39;&quot;"
+    assert note_title("The-Last.Light_02.mp4")=="The Last.Light 02"
+    assert stamp(59999999999)=="00:59.999"
+    assert stamp(3600000000000)=="60:00.000"
+}

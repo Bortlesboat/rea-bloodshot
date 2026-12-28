@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Full local gate, using synthesized media. Speech weights stay optional.
+set -Eeuo pipefail
+umask 077
+cd -P -- "$(dirname -- "$0")/.."
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
+./rea setup
+./rea stack
+./tests/compiler
+./rea check
+./rea lint
+./rea test
+./rea test --release
+# Exercise mixed-script layout through the actual Linux text atlas.
+./rea engine test --only project_generator
+./tests/baku
+./tests/direct-private
+./tests/timed-patch --film
+./tests/inspect
+./tests/scrub
+./tests/report
+./tests/shot-map
+./tests/aac
+./rea setup-tools
+REA_VALIDATE_VIDEOMD=1 ./tests/notebook
+./rea setup-ocr
+REA_TEST_OCR=1 ./tests/studio
+(
+    tmp="$(mktemp -d "$PWD/target/corpus.XXXXXXXX")"
+    trap 'rm -rf -- "$tmp"' EXIT
+    ./tests/corpus -o "$tmp/signals"
+    ./rea benchmark "$tmp/signals/cases.json" --strict -o "$tmp/measured"
+    jq -e '.summary.development | .passed==7 and .verified_frames==768 and
+        .matched_cuts==8 and .matched_positions==192 and .category_matches==5' \
+        "$tmp/measured/evaluation.json" >/dev/null
+)
+REA_TEST_OCR=1 REA_TEST_CODECS=1 REA_TEST_LARGE=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --film

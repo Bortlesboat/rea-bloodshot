@@ -8,6 +8,8 @@ pub struct Render {
     pub silent: bool = false
     pub captions: bool = false
     pub patch: Option<str> = .None
+    pub first: u64 = 0
+    pub stop: Option<u64> = .None
 }
 
 pub fn exposure(c: Clock, index: u64) -> u64 fails { bloodshot.Error } {
@@ -43,11 +45,11 @@ pub fn over(mut pixels: Vec<u8>, black: [u8], white: [u8]) {
     }
 }
 
-priv fn compose(job: Render, mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>,
+priv fn compose(job: Render, mut cache:PlateCache, mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>,
     mut patches: Vec<bloodshot.VideoSource>, mut patch: std.bytes.Bytes,
     i: u64, frame: Frame, mut work: std.bytes.Bytes, mut pixels: Vec<u8>)
     needs { std.sys.Fs, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
-    render_pose(mut reader, mut film, i, mut work, mut pixels)?
+    cache.read(mut reader, mut film, i, mut work, mut pixels)?
     if !patches.is_empty() {
         // A patch was painted against the restored picture. Fail on a
         // stale base instead of silently skipping its correction data.
@@ -73,20 +75,54 @@ priv fn compose(job: Render, mut reader: bloodshot.SceneReader, mut film: bloods
     }
 }
 
+// Native recovery needs only a lossless, ordinal BGRA predictor. A PNG
+// sequence would be decoded immediately and discarded. Send each verified
+// Bloodshot render through the same QTRLE path used on import. The original
+// exposure table is applied exactly once, by repack in native_master.
+priv fn write_predictor(job:Render,mut film:bloodshot.Scene<Rig>,b:Breakdown,path:str,
+    mut patches:Vec<bloodshot.VideoSource>,mut patch:std.bytes.Bytes,mut cache:PlateCache,
+    mut reader:bloodshot.SceneReader,mut work:std.bytes.Bytes,mut pixels:Vec<u8>)
+    needs {std.sys.Fs,std.sys.Process,bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let cmd=std.sys.command("ffmpeg")
+    cmd.args=["-nostdin","-n","-v","error","-xerror","-filter_threads","1",
+        "-f","rawvideo","-pixel_format","bgra","-video_size","${b.width}x${b.height}",
+        "-framerate","30","-i","-","-an","-fps_mode","passthrough",
+        "-c:v","qtrle","-pix_fmt","argb","-video_track_timescale","30000","-f","mov",path.clone()]
+    let writer=std.sys.spawn_stdin(cmd) catch { e=>fail bloodshot.err(.Encode,"cannot launch native predictor") }
+    try {
+        for i in 0..b.frames.len() {
+            compose(job,mut cache,mut reader,mut film,mut patches,mut patch,i,b.frames[i],mut work,mut pixels)?
+            writer.write_all(pixels.view_of()) catch {e=>fail bloodshot.err(.Encode,"cannot write native predictor at frame $i")}
+        }
+    } catch {e=>{writer.abort();fail e}}
+    let result=writer.close() catch {e=>fail bloodshot.err(.Encode,"could not finish native predictor")}
+    if !(result.status is .Code {code:0u8}) {fail bloodshot.err(.Encode,"native predictor failed: ${result.stderr}")}
+}
+
+priv struct ImageSlot {
+    pixels:Vec<u8>
+    repeat:bool = false
+}
+
 priv fn write_movie(job: Render, mut film: bloodshot.Scene<Rig>, b: Breakdown, path: str,
     mut patches: Vec<bloodshot.VideoSource>, mut proof: Vec<str>)
-    needs { std.sys.Fs, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
     let spec = viewport(film)?
     let reader = bloodshot.SceneReader.open(film, spec)?
     defer reader.close()
     let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let cache=PlateCache {}
     let pixels = Vec.filled(b.width * b.height * 4, 0u8)
     // The GPU workspace holds one tile. The replacement covers the entire frame.
     let patch = std.bytes.Bytes.zeroed(if patches.is_empty() { 0u64 } else { pixels.len() })
     if job.still is .Some(i) {
         if i >= b.frames.len() { fail bloodshot.err(.Cli, "frame $i is out of range") }
-        compose(job, mut reader, mut film, mut patches, mut patch, i, b.frames[i], mut work, mut pixels)?
+        compose(job, mut cache, mut reader, mut film, mut patches, mut patch, i, b.frames[i], mut work, mut pixels)?
         write_new(path, png(pixels.view_of(), b.width, b.height))?
+        return
+    }
+    if job.stop.is_none() && job.mode is .Exact && b.native.is_some() {
+        write_predictor(job,mut film,b,path,mut patches,mut patch,mut cache,mut reader,mut work,mut pixels)?
         return
     }
     try {
@@ -97,17 +133,39 @@ priv fn write_movie(job: Render, mut film: bloodshot.Scene<Rig>, b: Breakdown, p
         std.sys.Fs.write_all(fd, movie.start())?
         let previous = ""
         let packet: Vec<u8> = []
-        for i in 0..b.frames.len() {
-            compose(job, mut reader, mut film, mut patches, mut patch, i, b.frames[i], mut work, mut pixels)?
-            let hash = if job.mode is .Exact { b.frames[i].source_sha256.clone() } else { digest(pixels) }
-            if !patches.is_empty() { proof.push(hash.clone()) }
-            if hash != previous {
-                packet = png(pixels, b.width, b.height)
-                previous = move hash
+        let stop = job.stop ?? b.frames.len()
+        // Only compression can run ahead of the GPU. Bound source buffers to
+        // 32 MiB, except when one frame needs more. Keep the previous packet
+        // across batches so holds are still encoded only once.
+        let width=b.width
+        let height=b.height
+        let size=pixels.len()
+        let slots=std.num.max(1u64,std.num.min(std.tasks.Tasks.width(),std.num.min(6u64,33554432/size)))
+        let images:Vec<ImageSlot>=[ImageSlot {pixels:move pixels}]
+        for _ in 1..slots {images.push(ImageSlot {pixels:Vec.filled(size,0u8)})}
+        let first=job.first
+        while first<stop {
+            let count=std.num.min(slots,stop-first)
+            for offset in 0..count {
+                let i=first+offset
+                compose(job,mut cache,mut reader,mut film,mut patches,mut patch,i,b.frames[i],mut work,mut images[offset].pixels)?
+                let hash=if job.mode is .Exact {b.frames[i].source_sha256.clone()} else {digest(images[offset].pixels)}
+                if !patches.is_empty() || job.stop.is_some() {proof.push(hash.clone())}
+                images[offset].repeat=hash==previous
+                previous=move hash
             }
-            let header = movie.packet(packet.len(), exposure(film.rig.project.clock, i)?)?
-            std.sys.Fs.write_all(fd, header)?
-            std.sys.Fs.write_all(fd, packet)?
+            let packets=std.tasks.par_map(images.view_of()[0..count]) {image=>
+                if image.repeat {Vec.new<u8>()} else {png(image.pixels,width,height)}
+            }
+            for offset in 0..count {
+                if !images[offset].repeat {
+                    packet=packets.replace(offset,[]) catch {_=>fail bloodshot.err(.Encode,"missing PNG packet")}
+                }
+                let header=movie.packet(packet.len(),exposure(film.rig.project.clock,first+offset)?)?
+                std.sys.Fs.write_all(fd,header)?
+                std.sys.Fs.write_all(fd,packet)?
+            }
+            first+=count
         }
         std.sys.Fs.write_all(fd, movie.finish()?)?
     } catch {
@@ -133,7 +191,7 @@ pub fn publish(src: str, dst: str) needs { std.os.Libc } fails { bloodshot.Error
 }
 
 pub fn render(job: Render) -> Option<Verdict>
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, bloodshot.Host, bloodshot.TextHost, ui.WindowHost } fails { bloodshot.Error } {
+    needs { std.tasks.Tasks, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, bloodshot.Host, bloodshot.TextHost, ui.WindowHost } fails { bloodshot.Error } {
     if job.still.is_some() && !job.out.ends_with(".png") { fail bloodshot.err(.Cli, "a still needs a .png destination") }
     if job.still.is_none() && !job.out.ends_with(".mov") { fail bloodshot.err(.Cli, "the lossless master needs a .mov destination") }
     let parent = output_parent(job.out)?
@@ -141,6 +199,7 @@ pub fn render(job: Render) -> Option<Verdict>
     defer { std.sys.Fs.remove_tree(tmp) ?? () }
     if job.patch.is_some() && !(job.mode is .Edit) { fail bloodshot.err(.Cli, "--patch requires --edit") }
     if editor_folder(job.dir) {
+        if job.stop.is_some() {fail bloodshot.err(.Cli,"section needs a decomposed take")}
         if job.patch.is_some() { fail bloodshot.err(.Cli, "--patch requires a decomposed take, not an editor folder") }
         return render_editor(job,tmp)?
     }
@@ -148,6 +207,9 @@ pub fn render(job: Render) -> Option<Verdict>
     direct_scene(mut project)
     let b = load_breakdown(job.dir)?
     check_pair(project, b)?
+    if b.measure_only && !(job.mode is .Base) {
+        fail bloodshot.err(.Verify,"study has no recovery data. Reimport the source or use --base")
+    }
     if job.captions {
         if !(job.mode is .Edit) { fail bloodshot.err(.Cli, "add --edit to burn captions into an edited copy") }
         let srt_text = bloodshot.read_text_file(local_file("${job.dir}/captions.srt")?)?
@@ -157,6 +219,8 @@ pub fn render(job: Render) -> Option<Verdict>
     project.validate()?
     let track = "$tmp/image.mov"
     let clock = project.clock.clone()
+    let stop = job.stop ?? b.frames.len()
+    let expected = span_clock(clock,job.first,stop)?
     let sources=Vec.new_linear<bloodshot.VideoSource>()
     defer close_sources(move sources)
     let film=open_scene(job.dir,move project,mut sources)?
@@ -165,24 +229,30 @@ pub fn render(job: Render) -> Option<Verdict>
     if job.patch is .Some(file) { patches.push_linear(open_patch(file, tmp, clock)?) }
     let proof: Vec<str> = []
     write_movie(job, mut film, b, track, mut patches, mut proof)?
-    let image = if job.still.is_none() && job.mode is .Exact && b.native is .Some(t) {
-        native_master(job.dir, tmp, track, clock, t)?
+    let image = if job.still.is_none() && job.stop.is_none() && job.mode is .Exact && b.native is .Some(t) {
+        finish_native(job.dir, tmp, clock, t)?
     } else { track }
-    let ready = if job.still.is_none() && b.audio_included && !job.silent {
+    let ready = if job.still.is_none() && job.stop.is_none() && b.audio_included && !job.silent {
         mux(job.dir, image, tmp, take_sound(job.dir,b)?, clock.den)?
     } else { image }
     let verdict: Option<Verdict> = .None
     if job.still.is_none() {
-        let output_clock = probe(ready)?
-        let actual = fingerprints(ready)?
+        let check_native=job.stop.is_none() && job.mode is .Exact && b.native.is_some()
+        let format=if check_native {clock.format.clone()} else {""}
+        let (output_clock,record)=all {probe(ready)?,decoded_hashes(ready,format)?}
+        let (actual,planes)=move record
         // The reference verdict describes intentional differences. Check
         // the edited pixels independently before publishing the file.
-        if job.patch.is_some() && proof != actual.hashes {
-            fail bloodshot.err(.Verify, "encoded pictures differ from the patched frames")
+        if (job.patch.is_some() || job.stop.is_some()) && proof != actual.hashes {
+            fail bloodshot.err(.Verify, "encoded pictures differ from the rendered frames")
         }
-        let v = compare(clock, reference(b), output_clock, actual)?
-        if job.mode is .Exact && b.native is .Some(t) {
-            native_verdict(mut v, clock, t.hashes, ready, output_clock)?
+        let v = compare(expected, span_proof(b,job.first,stop), output_clock, actual)?
+        if check_native && b.native is .Some(t) {
+            native_verdict(mut v, clock, t.hashes, planes, output_clock)?
+        }
+        if job.stop.is_none() && b.audio_included && !job.silent {
+            v.audio_matches=.Some(true)
+            if b.aac.is_some() {v.aac_packets_match=.Some(true)}
         }
         if job.mode is .Exact { insist(v)? }
         if !v.duration_matches || v.timing_errors != 0 || !v.dimensions_match || !v.aspect_matches || !v.color_matches || v.candidate_frames != v.frame_count {

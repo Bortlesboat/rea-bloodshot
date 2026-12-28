@@ -82,7 +82,9 @@ priv fn review_lines(shot: Shot) -> str {
     text
 }
 
-priv fn video_detail(n: u64, shot: Shot) -> str {
+priv fn video_detail(n:u64,shot:Shot,survey:bool) -> str {
+    let result=if survey {"Survey only. Geometry, hidden layers and correction costs have not been measured."}
+        else {"Traced ${shot.frames_traced} complete frames and ${shot.frames_hybrid} foregrounds. ${shot.changed_pixels} changed pixels, ${shot.detail_bytes} detail bytes."}
     """
     # Shot $n
 
@@ -94,7 +96,7 @@ priv fn video_detail(n: u64, shot: Shot) -> str {
     - Lighting — ${video_line(shot.lighting)}
     - Color — ${video_line(shot.color)}
 
-    Frames [${shot.start}, ${shot.end}). Traced ${shot.frames_traced} complete frames and ${shot.frames_hybrid} foregrounds. ${shot.changed_pixels} changed pixels, ${shot.detail_bytes} detail bytes.
+    Frames [${shot.start}, ${shot.end}). $result
 
     ## Proposed reconstruction
 
@@ -106,12 +108,22 @@ priv fn video_detail(n: u64, shot: Shot) -> str {
 }
 
 /// Write a VIDEO.md v1 package for an ordered sequence with existing boundary stills.
-pub fn write_videomd(dir: str, filename: str, sha256: str, shots: Vec<Shot>)
+pub fn write_package(dir: str, filename: str, sha256: str, shots: Vec<Shot>, beats: Vec<Beat>, cues: Vec<Cue>)
     needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_book(dir,filename,sha256,shots,beats,cues,[],"")?
+}
+
+pub fn write_survey_package(dir:str,book:Notebook,shots:Vec<Shot>) needs {std.sys.Fs} fails {std.sys.IoError} {
+    write_book(dir,book.source,book.source_sha256,shots,[],book.cues,book.shots,book.audio)?
+}
+
+priv fn write_book(dir:str,filename:str,sha256:str,shots:Vec<Shot>,beats:Vec<Beat>,cues:Vec<Cue>,
+    notes:Vec<SurveyNote>,audio:str) needs {std.sys.Fs} fails {std.sys.IoError} {
     let count = shots.len()
+    let survey = !notes.is_empty()
     let card_path = std.path.join(dir, "VIDEO.md")
     let digest = std.text.ascii_lower_str(sha256)
-    if count == 0 || digest.len() != 64 || !std.enc.is_lower_hex(digest) {
+    if count == 0 || (survey && notes.len()!=count) || digest.len() != 64 || !std.enc.is_lower_hex(digest) {
         fail std.sys.IoError { kind: .Invalid, path: card_path }
     }
     for shot in shots {
@@ -122,6 +134,8 @@ pub fn write_videomd(dir: str, filename: str, sha256: str, shots: Vec<Shot>)
     let duration = video_seconds(shots[count - 1].end_ns)
     let video = std.path.join(dir, "video")
     std.sys.Fs.make_dir_all("$video/shots")?
+    let extra = if survey {survey_topics(video,shots,notes,cues,audio)?}
+        else if beats.len()==count {topic_files(video,shots,beats,cues)?} else {""}
     let timeline = "# Timeline\n\n```videomd-timeline\n"
     let total: u64 = 0
     for i in 0..count {
@@ -131,11 +145,39 @@ pub fn write_videomd(dir: str, filename: str, sha256: str, shots: Vec<Shot>)
         let start = video_seconds(shot.start_ns)
         let end = video_seconds(shot.end_ns)
         timeline.push("#$id $start-$end")
-        timeline_field(mut timeline, "seen", shot.motion)
+        if beats.len()==count {
+            let beat = beats[i]
+            timeline_field(mut timeline, "story", "candidate: ${beat.role_hint}")
+            timeline_field(mut timeline, "seen", shot.motion)
+            timeline_field(mut timeline, "layers", "${beat.tracks.len()} paths")
+            if beat.tracking is .Some(m) {
+                timeline_field(mut timeline,"camera","anchor displacement ${m.x}, ${m.y} px")
+            }
+            timeline_field(mut timeline,"transition",beat.boundary_hint)
+            if beat.medium_hint!="unknown" { timeline_field(mut timeline,"made~",beat.medium_hint) }
+        } else if survey {
+            timeline_field(mut timeline,"story","candidate: ${notes[i].role_hint}")
+            timeline_field(mut timeline,"seen",shot.motion)
+            timeline_field(mut timeline,"transition",notes[i].boundary_hint)
+        } else { timeline_field(mut timeline, "seen", shot.motion) }
         timeline_field(mut timeline, "remake", shot.method)
         timeline.push("\n")
 
-        let body = video_detail(n, shot)
+        let body = video_detail(n,shot,survey)
+        if survey {
+            let note=notes[i]
+            body.push("\n## Timing\n\n${note.role_hint} · ${note.boundary_hint} · key at ${video_seconds(note.key_ns)} s\n")
+            for k in note.captions {body.push("\n- Cue ${k+1} · ${safe_caption(cues[k].text)}")}
+            if !note.onset_ns.is_empty() {body.push("\n\nSound attacks")}
+            for t in note.onset_ns {body.push(" · ${video_seconds(t)} s")}
+            body.push("\n")
+        }
+        if beats.len()==count {
+            let beat=beats[i]
+            body.push("\n## Review candidates\n\n${beat.role_hint} · strongest internal change at frame ${beat.peak}. ${beat.base_exact} of ${shot.end-shot.start} display frames already match.\n")
+            for flag in beat.review { body.push("\n- $flag") }
+            body.push("\n")
+        }
         let tokens = video_tokens(body)
         total += tokens
         std.sys.write_text("$video/shots/$id.md", """
@@ -169,6 +211,7 @@ pub fn write_videomd(dir: str, filename: str, sha256: str, shots: Vec<Shot>)
     let first = shots[0]
     let opening = video_line("Opening shot — ${first.motion}, ${first.lighting}, ${first.color}.")
     let limit = opening.floor_char_boundary(std.num.min(opening.len(), 1024))
+    let heading=if survey {"Visual survey"} else {"Visual reconstruction"}
     std.sys.write_text(card_path, """
         ---
         videomd: 1
@@ -182,7 +225,7 @@ pub fn write_videomd(dir: str, filename: str, sha256: str, shots: Vec<Shot>)
         lang: en
         ---
 
-        # Visual reconstruction
+        # $heading
 
         $opening
 
@@ -193,10 +236,110 @@ pub fn write_videomd(dir: str, filename: str, sha256: str, shots: Vec<Shot>)
         ```videomd-map
         video/timeline.md | $size | Find a shot by time, motion or proposed technique
         video/shots/*.md | ${total / count} | Review measurements, evidence and plan for one shot
-        frames/ | - | Compare the opening, key and closing stills
+        ${extra}frames/ | - | Compare the opening, key and closing stills
         ```
 
         Times are seconds from the start. Frame ranges start at zero and exclude the end.
 
         """)?
+}
+
+priv fn topic(dir:str,entry:[str; 2],body:str,mut map_text:str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = entry[0]
+    let about = entry[1]
+    let n = video_tokens(body)
+    std.sys.write_text("$dir/$name.md","---\nvideomd: 1\npart: $name\ntokens: $n\n---\n\n$body\n")?
+    map_text.push("video/$name.md | $n | $about\n")
+}
+
+priv fn safe_caption(text: str) -> str {
+    video_line(text).replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+        .replace("[","&#91;").replace("]","&#93;").replace("@@","&#64;&#64;").replace("`","&#96;")
+}
+
+priv fn topic_files(dir:str,shots:Vec<Shot>,beats:Vec<Beat>,cues:Vec<Cue>) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let index = ""
+    let cast = "# Tracked shapes\n\nThese are visual tracks. Confirm identity before binding across cuts.\n\n"
+    let story = "# Story and speech\n\nRoles are structural suggestions. Check the meaning against the key pictures.\n\n"
+    let rhythm = "# Rhythm\n\nFrame intervals exclude the end. Holds are repetitions of the previous picture.\n\n"
+    let sound = "# Sound\n\nAttacks are measured on the video clock. A transient alone does not identify its source.\n\n"
+    let events = "# Review moments\n\nThe largest internal visual change is a review point. Check for a reveal, action or edit.\n\n"
+    let look = "# Look\n\nCamera values measure the tracked image. Subject motion can move an anchor.\n\n"
+    let packaging = "# Captions and layers\n\n"
+    let route = "# Remake plan\n\n"
+    for j in 0..beats.len() {
+        let b = beats[j]
+        let s = shots[j]
+        let range = "${b.id} · ${video_seconds(b.start_ns)}–${video_seconds(b.end_ns)} s"
+        rhythm.push("- $range · frames [${b.start}, ${b.end}) · ${b.boundary_hint} · ${b.holds} holds\n")
+        story.push("- $range · ${b.role_hint} · key frame ${b.key}\n")
+        if !s.label.is_empty() || !s.note.is_empty() { story.push(review_lines(s)) }
+        for k in b.captions { story.push("  - Cue ${k+1} · ${safe_caption(cues[k].text)}\n") }
+        if b.peak_change>0.0 {
+            let follow=std.num.min(b.end-1,b.peak+1)
+            events.push("- ${b.id} · setup ${b.start}, before ${b.peak-1}, change ${b.peak}, after $follow\n")
+        }
+        for t in b.tracks {
+            let length=bloodshot.measure.fmt_f(t.travel_px,1)
+            cast.push("- ${b.id} / ${t.id} · ${t.kind} · ${t.samples.len()} observations · $length px of travel · ${t.gaps} missing frames · ${t.ambiguous} uncertain matches\n")
+        }
+        sound.push("- ${b.id} · ${b.onset_ns.len()} attacks")
+        for k in 0..std.num.min(b.onset_ns.len(),8) { sound.push(" · ${video_seconds(b.onset_ns[k])} s") }
+        if b.onset_ns.len()>8 { sound.push(" · see production.json for all onsets") }
+        sound.push("\n")
+        look.push("- ${b.id} · ${s.lighting} · ${s.color} · ${s.motion}\n")
+        packaging.push("- ${b.id} · ${s.still_graphics} held and ${s.motion_graphics} moving regions · ${b.captions.len()} timed captions\n")
+        let amount=bloodshot.measure.fmt_f(100.0*b.changed_fraction,3)
+        route.push("- ${b.id} · ${b.route} · $amount% of pixels need correction. ${s.plan}\n")
+        for flag in b.review { route.push("  - $flag\n") }
+    }
+    for k in 0..cues.len() {
+        packaging.push("- Cue ${k+1} · ${video_seconds(cues[k].start_ns)}–${video_seconds(cues[k].end_ns)} s · ${safe_caption(cues[k].text)}\n")
+    }
+    topic(dir,["content","Shot roles and captions"],story,mut index)?
+    topic(dir,["cast","Track IDs and ambiguous crossings"],cast,mut index)?
+    topic(dir,["moments","Before and after frames for visual changes"],events,mut index)?
+    topic(dir,["rhythm","Holds, boundaries and shot lengths"],rhythm,mut index)?
+    topic(dir,["look","Measured lighting, color and motion"],look,mut index)?
+    topic(dir,["packaging","Timed captions and layer counts"],packaging,mut index)?
+    topic(dir,["sound","Audio attack candidates"],sound,mut index)?
+    topic(dir,["remake","Reconstruction route and correction cost"],route,mut index)?
+    index.push("production.json | - | Machine readable evidence and timed object paths\n")
+    move index
+}
+
+priv fn survey_topics(dir:str,shots:Vec<Shot>,notes:Vec<SurveyNote>,cues:Vec<Cue>,audio:str) -> str
+    needs {std.sys.Fs} fails {std.sys.IoError} {
+    let index=""
+    let story="# Structure\n\nThese roles are suggestions. Check them against the pictures and script.\n\n"
+    let moments="# Review moments\n\nPeaks compare samples within a shot. Frame numbers start at zero.\n\n"
+    let rhythm="# Rhythm\n\nA quiet pair has zero measured change on the grid. It can still differ elsewhere.\n\n"
+    let look="# Key pictures\n\nLighting and palette describe the selected frame.\n\n"
+    let sound="# Sound\n\nEach time is a candidate attack on the video clock. Listen to identify the cause.\n\n"
+    for i in 0..notes.len() {
+        let n=notes[i]
+        story.push("- ${n.id} · ${n.role_hint} · key ${n.key}\n")
+        if !n.label.is_empty() || !n.note.is_empty() {story.push(review_lines(shots[i]))}
+        for k in n.captions {story.push("  - Cue ${k+1} · ${safe_caption(cues[k].text)}\n")}
+        rhythm.push("- ${n.id} · ${video_seconds(n.start_ns)}–${video_seconds(n.end_ns)} s · ${n.boundary_hint} · ${n.quiet_pairs} quiet pairs of ${n.end-n.start-1}\n")
+        look.push("- ${n.id} · frame ${n.key} · ${shots[i].lighting} · ${shots[i].color}\n")
+        if n.peak is .Some(k) {
+            moments.push("- ${n.id} · before ${k-1}, change $k, after ${std.num.min(n.end-1,k+1)}\n")
+        }
+        if audio=="included" {
+            sound.push("- ${n.id} · ${n.onset_ns.len()} attacks")
+            for t in n.onset_ns {sound.push(" · ${video_seconds(t)} s")}
+            sound.push("\n")
+        }
+    }
+    topic(dir,["content","Shot roles, notes and captions"],story,mut index)?
+    topic(dir,["moments","Where the picture changes within each shot"],moments,mut index)?
+    topic(dir,["rhythm","Boundaries and sampled change"],rhythm,mut index)?
+    topic(dir,["look","Light and palette at selected frames"],look,mut index)?
+    if audio=="included" {topic(dir,["sound","Audio attack candidates"],sound,mut index)?}
+    index.push("survey.json | - | Timed visual evidence and source identity\n")
+    index.push("review.json | - | Editable boundaries and representative frames\n")
+    index.push("notebook.html | - | Open the shot book locally\n")
+    move index
 }

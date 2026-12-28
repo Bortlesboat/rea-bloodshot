@@ -4,6 +4,7 @@ namespace rea
 priv struct Stream {
     codec_type: str = ""
     codec_name: str = ""
+    color_range: str = ""
     start_time: str = "0"
     sample_rate: str = ""
     channels: u64 = 0
@@ -14,7 +15,7 @@ priv struct Tracks { streams: Vec<Stream> }
 
 priv fn streams(src: str) -> Tracks needs { std.sys.Process } fails { bloodshot.Error } {
     let bytes = tool("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-show_entries",
-        "stream=codec_type,codec_name,start_time,sample_rate,channels", "-of", "json", "-i", src.clone()], 1048576)?
+        "stream=codec_type,codec_name,color_range,start_time,sample_rate,channels", "-of", "json", "-i", src.clone()], 1048576)?
     std.json.decode_bytes<Tracks>(bytes) catch { e => fail bloodshot.err(.Io, "cannot inspect media tracks") }
 }
 
@@ -108,6 +109,7 @@ pub struct AudioProof {
     pub audio_start_us: i64
     pub sample_rate: str
     pub channels: u64
+    pub aac: Option<AacCopy> = .None
 }
 
 pub fn audio_proof(path: str) -> AudioProof needs { std.sys.Process } fails { bloodshot.Error } {
@@ -130,10 +132,18 @@ pub fn take_sound(dir:str, b:Breakdown) -> AudioProof needs {std.sys.Fs,std.sys.
     let proof=audio_proof(local_file("$dir/audio.wav")?)?
     if proof.audio_sha256!=b.audio_sha256 {fail bloodshot.err(.Audio,"sound has changed since import")}
     proof.audio_start_us=b.audio_start_us
+    proof.aac=b.aac.clone()
+    if proof.aac is .Some(a) { let _ = require_aac(dir,a)? }
     move proof
 }
 
 pub fn check_sound(reference:str,candidate:str) -> bool needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let (samples,packets)=sound_verdict(reference,candidate,false)?
+    samples && (packets ?? true)
+}
+
+pub fn sound_verdict(reference:str,candidate:str,require_packets:bool) -> (bool,Option<bool>)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     let meta=std.sys.Fs.stat(reference) catch {e=>fail bloodshot.err(.Io,"cannot inspect reference")}
     let original=if meta.kind is .Dir {
         if editor_folder(reference) {
@@ -142,7 +152,18 @@ pub fn check_sound(reference:str,candidate:str) -> bool needs {std.sys.Fs,std.sy
             track
         } else { take_sound(reference,load_breakdown(reference)?)? }
     } else { audio_proof(local_file(reference)?)? }
-    let other=audio_proof(local_file(candidate)?)?
+    let target=local_file(candidate)?
+    let other=audio_proof(target)?
+    let packets:Option<bool>=if original.aac is .Some(a) {
+        .Some(matches_aac(a,target)?)
+    } else if require_packets {
+        if meta.kind is .Dir {fail bloodshot.err(.Audio,"no AAC copy. Import with --copy-aac")}
+        .Some(matches_aac(aac_copy(local_file(reference)?)?,target)?)
+    } else { .None }
+    (same_sound(original,other),packets)
+}
+
+priv fn same_sound(original:AudioProof,other:AudioProof) -> bool {
     // A MOV track can begin only at a tick boundary. Permit at most one
     // audio sample plus the rounding of a microsecond timestamp.
     let hz=std.num.parse_u64(original.sample_rate) ?? 0
@@ -153,7 +174,12 @@ pub fn check_sound(reference:str,candidate:str) -> bool needs {std.sys.Fs,std.sy
 
 pub fn mux(dir: str, movie: str, folder: str, report: AudioProof, scale: u64) -> str
     needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
-    let sound = local_file("$dir/audio.wav")?
+    let sound = if report.aac is .Some(a) {
+        if report.audio_start_us!=0 || a.sample_rate==0 || a.sample_rate>768000 {
+            fail bloodshot.err(.Audio,"invalid sample clock for AAC copy")
+        }
+        require_aac(dir,a)?
+    } else {local_file("$dir/audio.wav")?}
     let dest = "$folder/master.mov"
     if report.audio_start_us < -1000000000000000 || report.audio_start_us > 1000000000000000 {
         fail bloodshot.err(.Audio, "invalid sound offset")
@@ -162,24 +188,34 @@ pub fn mux(dir: str, movie: str, folder: str, report: AudioProof, scale: u64) ->
     let lead = std.num.max(0i64, -report.audio_start_us)
     let delay = std.num.max(0i64, report.audio_start_us)
     let a = scale
-    let b = 1000000u64
+    let ticks = if report.aac is .Some(track) {track.sample_rate} else {1000000u64}
+    let b = ticks
     while b > 0 {
         let r = a % b
         a = b
         b = r
     }
-    let common = scale / a * 1000000
+    let common = scale / a * ticks
     let timescale = if common <= 2147483647 { common } else { scale }
-    let video = probe(movie)?
-    let container = if video.codec == "ffv1" && (video.range == "pc" || video.range == "tv") { "mp4" } else { "mov" }
+    // Container selection needs stream headers only. Delivery verifies
+    // every picture and its final time after the sound has been attached.
+    let tracks=streams(movie)?
+    let container=for video in tracks.streams {
+        if video.codec_type=="video" {
+            break if video.codec_name=="ffv1" && (video.color_range=="pc" || video.color_range=="tv") {"mp4"} else {"mov"}
+        }
+    } else {fail bloodshot.err(.Audio,"cannot attach sound without a picture")}
     let _ = tool("ffmpeg", ["-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file",
         "-itsoffset", "${lead}us", "-i", movie.clone(), "-itsoffset", "${delay}us", "-protocol_whitelist", "file",
         "-i", sound, "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "-1", "-c", "copy",
         "-video_track_timescale", "$scale", "-movie_timescale", "$timescale", "-avoid_negative_ts", "disabled",
         "-movflags", "write_colr", "-brand", "qt  ", "-f", container, dest.clone()], 1048576)?
+    if report.aac is .Some(expected) && !matches_aac(expected,dest)? {
+        fail bloodshot.err(.Audio,"export changed AAC packets or their timing. Use --sound for PCM")
+    }
     let printed=audio_proof(dest)?
-    if printed.audio_sha256!=report.audio_sha256 || printed.channels!=report.channels || printed.sample_rate!=report.sample_rate {
-        fail bloodshot.err(.Audio,"export changed the decoded sound")
+    if !same_sound(report,printed) {
+        fail bloodshot.err(.Audio,"export changed the decoded sound or moved it by more than one sample")
     }
     let written = streams(dest)?
     if written.streams.len() != 2 { fail bloodshot.err(.Audio, "expected two exported tracks") }

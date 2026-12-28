@@ -1,0 +1,117 @@
+namespace rea
+
+/// A path points into scene.json without changing paint order. Frames without
+/// an observation stay empty, so an occlusion never becomes invented motion.
+@derive(Copy, std.Json)
+pub struct Exposure {
+    pub frame: u64
+    pub layer: u64
+    pub x: u64
+    pub y: u64
+    pub width: u64
+    pub height: u64
+    pub rgb: u32
+    pub background: u32
+    pub confidence: f64
+}
+
+@derive(std.Json)
+pub struct Performance {
+    pub id: str
+    pub appearance: str
+    pub kind: str
+    pub travel_px: f64 = 0.0
+    pub gaps: u64 = 0
+    pub ambiguous: u64 = 0
+    pub samples: Vec<Exposure> = []
+}
+
+priv fn observation_of(i: u64, j: u64, d: Drawing) -> Exposure {
+    let s = d.shapes[j]
+    Exposure { frame:i, layer:j, x:s.x, y:s.y, width:s.width, height:s.height,
+        rgb:s.rgb, background:d.background, confidence:s.confidence }
+}
+
+pub fn Exposure.cx(e: Exposure) -> f64 { e.x.to_f64() + e.width.to_f64() / 2.0 }
+pub fn Exposure.cy(e: Exposure) -> f64 { e.y.to_f64() + e.height.to_f64() / 2.0 }
+
+priv fn association(t: Performance, point: Exposure, kind: str) -> f64 {
+    let n = t.samples.len()
+    let last = t.samples[n-1]
+    let dt = point.frame - last.frame
+    if dt == 0 || dt > 9 || kind != t.kind || delta_rgb(last.rgb,point.rgb) > 64 { return 1e9 }
+    let x = last.cx()
+    let y = last.cy()
+    if n > 1 {
+        let prev = t.samples[n-2]
+        let ahead = dt.to_f64() / (last.frame - prev.frame).to_f64()
+        x += (x - prev.cx()) * ahead
+        y += (y - prev.cy()) * ahead
+    }
+    let dx = x - point.cx()
+    let dy = y - point.cy()
+    let shift = (dx*dx + dy*dy).sqrt()
+    let span = std.num.max(last.width,last.height).to_f64()
+    if shift > std.num.max(32.0, span * 1.5) * dt.to_f64().sqrt() { return 1e9 }
+    let scale = (last.width.to_f64()-point.width.to_f64()).abs() + (last.height.to_f64()-point.height.to_f64()).abs()
+    shift + scale + delta_rgb(point.rgb,last.rgb).to_f64() * 0.25 + (dt-1).to_f64() * 3.0
+}
+
+/// Motion continuity disambiguates equal inks. Each detection may claim a
+/// track only once. Ties are visible to the reviewer. Discard old candidates
+/// from the active list to avoid a quadratic search across an entire movie.
+pub fn performances(poses: Vec<Pose>, start: u64, end: u64) -> Vec<Performance> {
+    let paths: Vec<Performance> = []
+    let active: Vec<u64> = []
+    for i in start..end {
+        let live: Vec<u64> = []
+        for k in active {
+            let a = paths[k].samples
+            if a[a.len()-1].frame + 9 >= i { live.push(k) }
+        }
+        active = move live
+        let .Some(d) = poses[i].drawing else { continue }
+        for j in 0..d.shapes.len() {
+            let shape = d.shapes[j]
+            let point = observation_of(i,j,d)
+            let first = 1e9
+            let second = 1e9
+            let best = paths.len()
+            for k in active {
+                let cost = association(paths[k],point,shape.kind)
+                if cost < first { second=first; first=cost; best=k }
+                else if cost < second { second=cost }
+            }
+            if best == paths.len() {
+                paths.push(Performance { id:"f$i-l$j", appearance:"${shape.kind}-${shape.rgb}", kind:shape.kind.clone() })
+                active.push(best)
+            } else {
+                let last = paths[best].samples[paths[best].samples.len()-1]
+                let dx = point.cx() - last.cx()
+                let dy = point.cy() - last.cy()
+                paths[best].travel_px += (dx*dx + dy*dy).sqrt()
+                paths[best].gaps += i - last.frame - 1
+                if second - first < 2.0 { paths[best].ambiguous += 1 }
+            }
+            paths[best].samples.push(point)
+        }
+    }
+    move paths
+}
+
+test "paths use velocity at a crossing and preserve missing observations" {
+    let poses: Vec<Pose> = []
+    for i in 0..6u64 {
+        if i == 3 { poses.push(Pose {}); continue }
+        let shapes: Vec<Shape> = []
+        for x in [i*9,45-i*9] {
+            shapes.push(Shape { kind:"circle",x,y:2,width:8,height:8,rgb:22,confidence:1.0 })
+        }
+        if i >= 4 { shapes.swap(0,1) }
+        poses.push(Pose { drawing:.Some(Drawing { background:0, coverage:1.0, shapes }) })
+    }
+    let tracks=performances(poses,0,6)
+    assert tracks.len()==2 && tracks[0].samples[4].x==45 && tracks[1].samples[4].x==0
+    assert tracks[0].gaps==1 && tracks[0].samples.len()==5 && tracks[0].travel_px==45.0
+    assert performances(poses,4,6)[0].id=="f4-l0"
+}

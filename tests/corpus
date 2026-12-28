@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Generate labeled signals without invoking either detector. Supply a local
+# copy of NOAA's Ex1402-dive11 fish.webm to add the live-action cases.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+exec uv run --no-config --no-project --offline --no-python-downloads \
+    --python "$root/target/studio/bin/python" python -IB "$root/tests/corpus.py" "$@"

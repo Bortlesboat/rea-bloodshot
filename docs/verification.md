@@ -39,13 +39,13 @@ Rea uses [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 | `./rea test` and `./rea test --release` | 88 passed in each mode |
 | `./tests/direct-private` | Paths with spaces work. Collision and symlink controls passed. The scene passed lint. |
 | `REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_TEST_OCR=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film` | Independent decodes verified 878 frames across 45 masters. Summing the 45 per-project verification records confirmed native checks for 568 of those frames across 33 masters. All 45 passed VIDEO.md validation. The installed Rea skill also authored and audited 180 animation frames, including out-of-order stills. |
-| [The Last Light](https://github.com/blooplabsai/bloop-clips) | Holding the inputs fixed during the upgrade, the entire 3,660-frame preview, the mix, 11 paired HD and UHD single-frame encodes, the cover and all 666 calibration pictures matched the previous build byte for byte. |
+| [The Last Light](https://github.com/blooplabs-ai/bloop-clips) | Holding the inputs fixed during the upgrade, the entire 3,660-frame preview, the mix, 11 paired HD and UHD single-frame encodes, the cover and all 666 calibration pictures matched the previous build byte for byte. |
 
-The production edit then changed the effects balance and two shots. Bloop Clips also uses the engine's dialogue and effects measurement. See its [film study](https://github.com/blooplabsai/bloop-clips/blob/main/docs/short-film-study.md) for the editorial decisions and tests.
+The production edit then changed the effects balance and two shots. Bloop Clips also uses the engine's dialogue and effects measurement. See its [film study](https://github.com/blooplabs-ai/bloop-clips/blob/main/docs/short-film-study.md) for the editorial decisions and tests.
 
 ## Earlier run on Blood 0.0.24
 
-This build used [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) with standard store `e480e909` and [Bloodshot 0647eb4](https://github.com/anomalyco/bloodshot/commit/0647eb4b59b00fddae32811fc3ebd73a003b89e0). The test host ran Ubuntu 24.04.5 LTS x86-64, software Vulkan and FFmpeg n8.1.4. The download check for the new compiler passed. The Git checkout of Bloodshot remained clean. Rea patched only its build copy using [this diff](https://github.com/blooplabsai/rea-bloodshot/blob/97acf08aa8157fe171855c061aa704766322b3d3/scripts/blood-0.0.24.patch), SHA-256 `8dc26cf62e546e6a80257ead65a7a0aed4b40f5e274d3e0ba1b6e1d1e41edfc9`, and selected 0.0.24 in that copy's manifest.
+This build used [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) with standard store `e480e909` and [Bloodshot 0647eb4](https://github.com/anomalyco/bloodshot/commit/0647eb4b59b00fddae32811fc3ebd73a003b89e0). The test host ran Ubuntu 24.04.5 LTS x86-64, software Vulkan and FFmpeg n8.1.4. The download check for the new compiler passed. The Git checkout of Bloodshot remained clean. Rea patched only its build copy using [this diff](https://github.com/blooplabs-ai/rea-bloodshot/blob/97acf08aa8157fe171855c061aa704766322b3d3/scripts/blood-0.0.24.patch), SHA-256 `8dc26cf62e546e6a80257ead65a7a0aed4b40f5e274d3e0ba1b6e1d1e41edfc9`, and selected 0.0.24 in that copy's manifest.
 
 | Check | Observed result |
 | --- | --- |
@@ -54,7 +54,7 @@ This build used [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v
 | `REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_TEST_OCR=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film` | Independent decodes verified 878 frames across 45 masters, including 568 native sample checks across 33 clips. All 45 packages passed external VIDEO.md validation. |
 | Independent film inside the same run | The installed Rea skill checked, built, rendered and audited an original 180-frame counting lesson. An out-of-order still agreed with a separate render of that frame. |
 | `./tests/direct-private` | Built into a new path containing spaces. Rejected an existing file, directory, dangling symlink, absent parent, empty name and extra argument. Preserved the first program's checksum. Its scene lint passed. |
-| [Bloop Clips](https://github.com/blooplabsai/bloop-clips) production proof | The 61-second story passed its own 11 native tests in each build mode and scene lint. The sweep checked 18,300 views across 3,660 instants. Peak geometry was 26,190 triangles at frame 839, below the configured limit of 32,768. |
+| [Bloop Clips](https://github.com/blooplabs-ai/bloop-clips) production proof | The 61-second story passed its own 11 native tests in each build mode and scene lint. The sweep checked 18,300 views across 3,660 instants. Peak geometry was 26,190 triangles at frame 839, below the configured limit of 32,768. |
 
 The fixture suite concerns reconstruction. The Bloop proof concerns a new, original film. Its artistic comparison with five unrelated stories is documented separately in the companion project.
 

@@ -7,35 +7,69 @@ priv const HELP: str = """
       rea stack
       rea baku run SCENE.blood [Baku options]
 
-      rea remake VIDEO -o PROJECT [--threshold 0.12 | --cuts 0,23,84 | --review FILE] [--srt FILE] [--sound] [--native | --bgra]
-      rea decompose VIDEO -o PROJECT [same options]
-      rea survey VIDEO -o OUT [--threshold 0.12 | --cuts 0,23,84 | --review FILE]
+      rea remake VIDEO -o PROJECT [--threshold 0.12 | --cuts 0,23,84 | --review FILE | --shot-map FILE] [--srt FILE] [--sound | --copy-aac] [--native | --bgra]
+      rea decompose VIDEO -o PROJECT [same options, skips master.mov] [--measure-only]
+      rea report PROJECT -o REPORT.html [--review FILE] [--frame INDEX]
+      rea reframe PROJECT VIDEO (--ordinal | --crop PATH.json) -o ROLL.mov
+      rea section PROJECT FIRST STOP -o PART.mov [--edit [--patch VIDEO] [--burn-captions] | --base]
+      rea stitch PROJECT PARTS.json -o MASTER.mov [--edit] [--silent]
+      rea cues CAPTIONS.srt
+      rea index PROJECT -o PACKAGE [--review FILE]
+      rea track PROJECT (--ink RRGGBB | --roi X,Y,W,H) -o OUT [--help]
+      rea drive PROJECT (--track ID | --path FILE) (--art FILE | --paint RRGGBB) -o OUT [--help]
+      rea bind PROJECT BINDING.json -o PATCH.mov
+      rea survey VIDEO -o OUT [--marks-only | --scrub] [--title TITLE] [--sound] [--srt FILE] [--threshold 0.12 | --cuts 0,23,84 | --review FILE | --shot-map FILE]
       rea probe VIDEO
       rea audit VIDEO [--loop] [--strict] [--sound] [--reference VIDEO]
       rea render PROJECT -o MASTER.mov [--edit [--patch VIDEO] [--burn-captions] | --base] [--silent]
       rea film PROJECT -o MASTER.mov [--edit [--patch VIDEO] [--burn-captions] | --base] [--silent]
       rea frame PROJECT INDEX -o STILL.png [--edit [--patch VIDEO] [--burn-captions] | --base]
-      rea verify VIDEO_OR_PROJECT CANDIDATE [--native | --bgra] [--sound]
+      rea verify VIDEO_OR_PROJECT CANDIDATE [--native | --bgra] [--sound | --aac]
       rea verify ORIGINAL_VIDEO EDITED_VIDEO --patch VIDEO
-      rea compare REFERENCE CANDIDATE -o OUT
+      rea compare REFERENCE CANDIDATE -o OUT [--ink RRGGBB[:tolerance]]
       rea summary PROJECT
       rea timeline PROJECT -o OUT
+      rea code-remake PROJECT -o OUT
+      rea frames PROJECT -o OUT [--at FRAMES | --times SECONDS | --every STEP | --all]
+      rea tiles PROJECT -o OUT [frame selection] [--grid] [--columns N] [--size EDGE]
       rea lettering PROJECT -o OUT
       rea setup-ocr
+      rea setup-tools
+
+    Local analysis and production tools (run any command with --help)
+      rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound] [--srt FILE] [--asr] [--ocr eng]
+      rea provenance | face-clip
+      rea sight | review | apply-review | correct | prefs | memory | moments
+      rea asr | stems | videomd | pdf | clean-paths
+      rea plan | models | remake-plan | remake-run | assemble
+      rea capsule-draft | capsule | diagnose | eval | benchmark
+
+    Native film tools
       rea demo [Bloodshot film options]
+      rea direct DIRECTORY --shot-map
       rea direct DIRECTORY [--test|--check|--lint|--build|--dev|--build-to FILE] [film options]
       rea stage PROJECT [Bloodshot film options]
       rea project VERB [Bloodshot project options]
 
+    report checks the preview frames of a recoverable take and renders a new comparison.
+    survey writes a visual shot book, VIDEO.md and sampled evidence. Sound and SRT are optional.
+    survey --scrub writes cuts.html with a silent preview for every exposure.
+    study --compact exports only the editorial package. Keep the original media.
+    decompose --measure-only measures display changes without storing recovery data.
+    A section is a silent display roll. Its stop frame is exclusive.
+    Stitch validates every part before restoring native planes and included sound.
     The default master preserves the decoded BGRA8 frames and presentation intervals.
     The default detector includes large changes inside a static layout.
     --threshold sets a minimum change across the full picture, disabling local cuts.
+    --shot-map FILE uses the cuts and named beats exported by a trusted direct film.
     --review FILE applies reviewed shot starts, key frames and notes from review.json.
     --native checks native planes. YUV and high-depth sources default to this mode.
     --bgra selects a display-only PNG master even for high-depth input.
     lettering creates a separate editable text draft with local English OCR.
     timeline preserves included sound. --silent omits sound on export.
+    --copy-aac retains aligned AAC packets and a decoded analysis WAV.
     verify --sound checks PCM, sample rate, channel count and offset.
+    verify --aac also checks the first AAC track's packets and timing.
     render, frame and verify accept the standalone editor folder as well as a take.
     --base shows the Bloodshot scene. --edit applies overlays after restoring detail.
     --patch takes a straight RGBA video matching every frame of a decomposed take.
@@ -54,7 +88,7 @@ priv fn flag_value(args: Vec<str>, i: u64) -> str fails { bloodshot.Error } {
 }
 
 priv fn import_video(args: Vec<str>)
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    needs { std.tasks.Tasks, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let options = Import {}
     let output = ""
@@ -62,13 +96,27 @@ priv fn import_video(args: Vec<str>)
     let i = 2u64
     while i < args.len() {
         let flag = args[i]
-        if flag == "--sound" { options.sound = true }
+        if flag == "--sound" && !options.copy_aac { options.sound = true }
+        else if flag == "--copy-aac" && args[0]!="survey" && !options.sound {
+            options.sound=true
+            options.copy_aac=true
+        }
+        else if flag == "--marks-only" && args[0]=="survey" { options.marks_only=true }
+        else if flag == "--scrub" && args[0]=="survey" { options.scrub=true }
+        else if flag == "--title" && args[0]=="survey" && options.book_title.is_empty() {
+            let title=flag_value(args,i)?.trim()
+            if title.is_empty() || title.len()>512 {fail usage("use 1 to 512 bytes for the survey title")}
+            options.book_title=move title
+            i+=1
+        }
+        else if flag == "--measure-only" { options.measure_only = true }
         else if flag == "--native" || flag == "--bgra" {
             if options.native.is_some() { fail usage("choose either --native or --bgra") }
             options.native = .Some(flag == "--native")
         }
         else if flag == "-o" || flag == "--output" { output = flag_value(args, i)?; i += 1 }
         else if flag == "--review" { options.review = flag_value(args, i)?; i += 1 }
+        else if flag == "--shot-map" && options.shot_map.is_empty() {options.shot_map=flag_value(args,i)?;i+=1}
         else if flag == "--srt" { options.subtitle = flag_value(args, i)?; i += 1 }
         else if flag == "--threshold" {
             let value = std.num.parse_f64(flag_value(args, i)?) ?? -1.0
@@ -87,14 +135,22 @@ priv fn import_video(args: Vec<str>)
         } else { fail usage("unknown import option '$flag'") }
         i += 1
     }
+    if options.measure_only && (args[0] != "decompose" || (options.native ?? false)) {
+        fail usage("--measure-only needs decompose and cannot preserve native samples")
+    }
     if custom && !options.cuts.is_empty() { fail usage("choose either --cuts or --threshold") }
     if output.is_empty() { fail usage("provide a new project directory with -o") }
+    if !options.shot_map.is_empty() && (custom || !options.cuts.is_empty() || !options.review.is_empty()) {
+        fail usage("--shot-map supplies the cuts. Choose it separately from --review, --cuts and --threshold")
+    }
     if !options.review.is_empty() && (custom || !options.cuts.is_empty()) {
         fail usage("--review supplies the cuts and cannot be combined with --cuts or --threshold")
     }
     if args[0] == "survey" {
-        if options.sound || !options.subtitle.is_empty() || options.native.is_some() {
-            fail usage("survey only accepts cut selection and review options")
+        if options.marks_only && options.scrub {fail usage("choose --marks-only or --scrub")}
+        if options.native.is_some() {fail usage("choose native or BGRA during import")}
+        if (options.marks_only || options.scrub) && (options.sound || !options.subtitle.is_empty() || !options.book_title.is_empty()) {
+            fail usage("use a full survey with --title, --sound or --srt")
         }
         let r = survey(args[1], output, options)?
         bloodshot.measure_stdout("${std.json.encode(r)}\n")?
@@ -119,10 +175,16 @@ priv fn import_video(args: Vec<str>)
 }
 
 priv fn export_video(args: Vec<str>)
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, ui.WindowHost, bloodshot.Host, bloodshot.TextHost } fails { bloodshot.Error } {
+    needs { std.tasks.Tasks, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, ui.WindowHost, bloodshot.Host, bloodshot.TextHost } fails { bloodshot.Error } {
     let job = Render { dir: args[1].clone(), out: "" }
     let i = 2u64
-    if args[0] == "frame" {
+    if args[0] == "section" {
+        job.first = std.num.parse_u64(flag_value(args,1)?) catch { _ => fail usage("expected the first frame") }
+        let stop = std.num.parse_u64(flag_value(args,2)?) catch { _ => fail usage("expected the exclusive end") }
+        job.stop=.Some(stop)
+        job.silent=true
+        i += 2
+    } else if args[0] == "frame" {
         let index = std.num.parse_u64(flag_value(args, 1)?) catch { _ => fail usage("expected a frame number") }
         job.still = .Some(index)
         i += 1
@@ -147,7 +209,7 @@ priv fn export_video(args: Vec<str>)
 }
 
 pub fn run(args: Vec<str>) -> u8
-    needs { baku.Baku, std.sys.Env, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    needs { std.tasks.Tasks, baku.Baku, std.sys.Env, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     if args.is_empty() || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
         bloodshot.measure_stdout("$HELP\n")?
@@ -160,6 +222,9 @@ pub fn run(args: Vec<str>) -> u8
     }
     if args.len() < 2 { fail usage("missing input. Use rea --help") }
     match args[0] {
+        "report" => rebuild_report(args)?
+        "track" => track_subject(args)?
+        "drive" => drive_actor(args)?
         "audit" => return audit(args)?
         "remake" | "decompose" | "survey" => import_video(args)?
         "probe" => {
@@ -168,23 +233,79 @@ pub fn run(args: Vec<str>) -> u8
             checked_clock(c)?
             bloodshot.measure_stdout("${std.json.encode(c)}\n")?
         }
-        "render" | "frame" => export_video(args)?
+        "render" | "frame" | "section" => export_video(args)?
+        "reframe" => {
+            let crop=if args.len()==7 && args[3]=="--crop" && args[5]=="-o" {args[4].clone()}
+            else if args.len()==6 && args[3]=="--ordinal" && args[4]=="-o" {""}
+            else {fail usage("reframe PROJECT VIDEO (--ordinal | --crop PATH.json) -o ROLL.mov")}
+            let result=reframe(WindowJob {dir:args[1].clone(),media:args[2].clone(),recipe:move crop,out:args[args.len()-1].clone()})?
+            bloodshot.measure_stdout("${std.json.encode(result)}\n")?
+        }
+        "stitch" => {
+            if args.len()<5 || args[3]!="-o" {fail usage("stitch PROJECT PARTS.json -o MASTER.mov [--edit] [--silent]")}
+            let edited=false
+            let silent=false
+            for i in 5..args.len() {
+                if args[i]=="--edit" && !edited {edited=true}
+                else if args[i]=="--silent" && !silent {silent=true}
+                else {fail usage("unknown or duplicate stitch option")}
+            }
+            let result=stitch_parts(args[1],args[2],args[4],JoinOptions {edited,silent})?
+            bloodshot.measure_stdout("${std.json.encode(result)}\n")?
+        }
+        "cues" => {
+            if args.len()!=2 {fail usage("cues CAPTIONS.srt")}
+            let body=bloodshot.read_text_file(local_file(args[1])?)?
+            let cues=parse_captions(body) catch {e=>fail usage(e.detail)}
+            bloodshot.measure_stdout("${std.json.encode(cues)}\n")?
+        }
+        "index" => {
+            if (args.len()!=4 && (args.len()!=6 || args[4]!="--review")) || args[2]!="-o" {
+                fail usage("index PROJECT -o PACKAGE [--review FILE]")
+            }
+            let marks=if args.len()==6 {args[5].clone()} else {""}
+            index_take(args[1],args[3],marks)?
+        }
         "stage" => return workbench(args)?
         "lettering" => {
             if args.len()!=4 || (args[2]!="-o" && args[2]!="--output") { fail usage("lettering needs PROJECT -o OUT") }
             let proof=lettering(args[1],args[3])?
             bloodshot.measure_stdout("${std.json.encode(proof)}\n")?
         }
+        "frames" | "tiles" => sample_pictures(args)?
+        "code-remake" => {
+            if args[1]=="--help" || args[1]=="-h" {
+                bloodshot.measure_stdout("rea code-remake PROJECT -o OUT\nBuild the editable timeline and the uncorrected Bloodshot base.\n")?
+                return 0
+            }
+            if args.len()!=4 || (args[2]!="-o" && args[2]!="--output") {fail usage("code-remake needs PROJECT -o OUT")}
+            let out=args[3]
+            let _=output_parent(out)?
+            std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new output '$out'")}
+            errdefer {std.sys.Fs.remove_tree(out) ?? ()}
+            let proof=timeline(args[1],"$out/editor")?
+            let base=render(Render {dir:args[1].clone(),out:"$out/base.mov",mode:.Base})?
+            let report="{\"frames\":${proof.frames},\"matched_frames\":${proof.matched_frames},\"corrected_pixels\":${proof.corrected_pixels},\"uncorrected\":${std.json.encode(base)}}"
+            bloodshot.write_text_file("$out/quality.json",report)?
+            bloodshot.measure_stdout("$report\n")?
+        }
         "timeline" => {
             if args.len()!=4 || (args[2]!="-o" && args[2]!="--output") { fail usage("timeline needs PROJECT -o OUT") }
             let proof = timeline(args[1],args[3])?
             bloodshot.measure_stdout("{\"frames\":${proof.frames},\"matched_frames\":${proof.matched_frames},\"corrected_pixels\":${proof.corrected_pixels}}\n")?
         }
+        "bind" => {
+            if args.len()!=5 || args[3]!="-o" {fail usage("bind PROJECT BINDING.json -o PATCH.mov")}
+            let receipt=bind_actor(args[1],args[2],args[4])?
+            bloodshot.measure_stdout("${std.json.encode(receipt)}\n")?
+        }
         "compare" => {
-            if args.len() != 5 || (args[3] != "-o" && args[3] != "--output") {
+            let ink:Option<Ink> = .None
+            if args.len()==7 && args[5]=="--ink" {ink=.Some(read_ink(args[6])?)}
+            if (args.len() != 5 && ink.is_none()) || (args[3] != "-o" && args[3] != "--output") {
                 fail usage("compare needs two videos and -o OUT")
             }
-            let result = inspect_difference(args[1], args[2], args[4])?
+            let result = inspect_difference(args[1], args[2], args[4],ink)?
             bloodshot.measure_stdout("${std.json.encode(result)}\n")?
         }
         "verify" => {
@@ -196,16 +317,18 @@ pub fn run(args: Vec<str>) -> u8
             }
             let native: Option<bool> = .None
             let sound=false
+            let packets=false
             for i in 3..args.len() {
-                if args[i]=="--sound" && !sound {sound=true}
+                if (args[i]=="--sound" || args[i]=="--aac") && !sound {sound=true;packets=args[i]=="--aac"}
                 else if (args[i]=="--native" || args[i]=="--bgra") && native.is_none() {native=.Some(args[i]=="--native")}
-                else {fail usage("verify accepts [--native | --bgra] [--sound] or a single --patch VIDEO")}
+                else {fail usage("verify accepts [--native | --bgra] [--sound | --aac] or a single --patch VIDEO")}
             }
             let v = verify_files(args[1], args[2], native)?
             if sound {
-                let ok=check_sound(args[1],args[2])?
+                let (ok,matched)=sound_verdict(args[1],args[2],packets)?
                 v.audio_matches=.Some(ok)
-                v.exact=v.exact && ok
+                v.aac_packets_match=matched
+                v.exact=v.exact && ok && (matched ?? true)
             }
             bloodshot.measure_stdout("${std.json.encode(v)}\n")?
             if !v.exact { return 1 }
@@ -223,7 +346,7 @@ pub fn run(args: Vec<str>) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { baku.Baku, bloodshot.FilmHost, std.os.Libc } {
+    provide { std.tasks.PoolTasks, baku.Baku, bloodshot.FilmHost, std.os.Libc } {
         try { run(std.os.args())? } catch {
             bloodshot.Error { kind, detail } => {
                 std.sys.Stdio.eprintln("rea: $detail")

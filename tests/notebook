@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# A fast shot book and a reindexed take both travel with their own pictures.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+mkdir -p "$root/target"
+tmp="$(mktemp -d "$root/target/notebook.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+rea() { "$root/rea" "$@" >>log; }
+ff() { ffmpeg -v error -xerror -nostdin -n "$@"; }
+reject() {
+    local op=$1 input=$2
+    shift 2
+    if rea "$op" "$input" -o bad "$@" 2>err; then echo "Unexpected success $*" >&2; exit 1; fi
+    test ! -e bad
+}
+
+ff -f lavfi -i 'color=blue:s=96x64:r=25:d=0.48' \
+    -f lavfi -i 'anullsrc=r=48000:cl=mono:d=0.88' \
+    -vf "drawbox=w=iw:h=ih:color=red:t=fill:enable='between(n,4,7)',settb=1/1000,setpts='40*N+if(gte(N,8),400,0)'" \
+    -enc_time_base:v 1/1000 -video_track_timescale 1000 -fps_mode passthrough -threads 1 -c:v png \
+    -c:a pcm_s16le 'Orbit & Ω.mov'
+cat >script.srt <<'SRT'
+1
+00:00:00,000 --> 00:00:00,040
+First.
+
+2
+00:00:00,040 --> 00:00:00,750
+Why now?
+
+3
+00:00:00,750 --> 00:00:00,880
+Again.
+SRT
+src='Orbit & Ω.mov'
+rea survey "$src" --cuts 0,1,8 --marks-only -o marks
+jq '.shots[1] += {key:2,label:"Red / 青",note:"</style><script>bad()</script>"}' marks/review.json >notes.json
+rea survey "$src" --review notes.json --srt script.srt --sound -o survey
+test -s survey/notebook.html && test -s survey/VIDEO.md && test -s survey/audio.wav
+cmp marks/cadence.json survey/cadence.json
+jq -e '
+  .audio=="included" and .variable and .frames==12 and .duration_ns==880000000
+  and (.shots|length)==3 and [.shots[].captions]==[[0],[1],[1,2]]
+  and [.shots[].start_ns]==[0,40000000,720000000]
+  and [.shots[].peak]==[null,4,null] and .shots[1].peak_ns==160000000
+  and .shots[1].role_hint=="question" and .shots[1].key==2 and .shots[1].id=="s1"
+  and .shots[1].quiet_pairs==5 and .shots[1].key_ns==80000000
+  and (.shots[1].look.palette|length)>0 and (.shots[1]|has("changed_fraction")|not)
+' survey/survey.json >/dev/null
+test "$(grep -o 'data:image/png;base64,' survey/notebook.html|wc -l)" -eq 9
+grep -Fq 'Orbit &amp; Ω' survey/notebook.html
+grep -Fq '&lt;/style&gt;&lt;script&gt;' survey/notebook.html
+if grep -Fq '<script' survey/notebook.html; then exit 1; fi
+if grep -qE 'changed pixels|detail bytes|already match' survey/video/shots/*.md; then exit 1; fi
+test ! -e survey/scene.json && test ! -e survey/detail && test ! -e marks/notebook.html
+rea survey "$src" --title 'Coast < night' --review notes.json --srt script.srt -o silent
+grep -qF '<h1>Coast &lt; night</h1>' silent/notebook.html
+test ! -e silent/audio.wav && test ! -e silent/video/sound.md
+jq -e '.audio=="unchecked" and (.cues|length)==3' silent/survey.json >/dev/null
+reject survey "$src" --marks-only --sound
+reject survey "$src" --scrub --srt script.srt
+reject survey "$src" --scrub --title Test
+reject survey "$src" --title '  '
+reject survey "$src" --srt missing.srt
+echo 'PASS  timed shot book, variable exposures, quiet pairs, text, optional sound and inert markup'
+
+rea remake "$src" --review notes.json -o take
+rea decompose "$src" --review notes.json --measure-only -o compact
+cmp survey/review.json take/review.json
+cmp survey/cadence.json take/cadence.json
+rm "$src" take/master.mov
+sha256sum take/{breakdown,review,production,scene}.json take/frames/* >original.sha
+jq '.shots[0].key=null | .shots[1].key=5 | .shots[2].key=11' notes.json >edit.json
+rea index take -o export --review edit.json
+jq -e '[.shots[].key]==[0,5,11]' export/review.json >/dev/null
+jq -e '[.shots[].key]==[0,5,11]' export/production.json >/dev/null
+test "$(find export/frames -name '*.png' -type f | wc -l)" -eq 9
+cmp take/frames/3-last.png export/frames/3-key.png
+ff -i take/frames/2-last.png -pix_fmt bgra -f rawvideo expected.raw
+ff -i export/frames/2-key.png -pix_fmt bgra -f rawvideo result.raw
+cmp expected.raw result.raw
+sha256sum --check --quiet original.sha
+rea index compact -o minimal
+reject index compact --review edit.json
+grep -q 'recoverable take' err
+mv take/frames/1-first.png moved.png
+ln -s ../../moved.png take/frames/1-first.png
+reject index take
+grep -q 'expected a local still' err
+echo 'PASS  native portable index, new interior key without master or source, local frames and rollback'
+if [[ ${REA_VALIDATE_VIDEOMD:-0} == 1 ]]; then
+    uvx videomd==1.2.0 check "$PWD"/{survey,silent,export,minimal}
+    if [[ -x "$root/target/studio/bin/videomd" ]]; then
+        rea videomd survey --check
+        rea videomd export --check
+        jq '.shots[1].end=4' survey/survey.json >wrong.json
+        mv wrong.json survey/survey.json
+        if rea videomd survey --check 2>failure; then exit 1; fi
+        grep -Fq 'Wrong shot boundary or ID' failure
+    fi
+    echo 'PASS  four standalone VIDEO.md packages'
+fi

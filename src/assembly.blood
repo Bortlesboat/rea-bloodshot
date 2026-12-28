@@ -1,0 +1,152 @@
+namespace rea
+
+// Keep the actual exposure at the OUT point. Estimating it from an average
+// rate, or the preceding picture, breaks both one-frame and variable-rate cuts.
+pub fn span_clock(c:Clock,first:u64,stop:u64) -> Clock fails {bloodshot.Error} {
+    checked_clock(c)?
+    if first>=stop || stop>c.pts.len() {fail bloodshot.err(.Cli,"invalid section [$first,$stop)")}
+    let span=c.clone()
+    span.pts=[]
+    for i in first..stop {span.pts.push(c.pts[i]-c.pts[first])}
+    let end=if stop==c.pts.len() {c.duration} else {c.pts[stop]-c.pts[0]}
+    span.duration=end-(c.pts[first]-c.pts[0])
+    checked_clock(span)?
+    move span
+}
+
+pub fn span_proof(b:Breakdown,first:u64,stop:u64) -> Fingerprints {
+    let proof=Fingerprints {width:b.width,height:b.height,hashes:[]}
+    for i in first..stop {proof.hashes.push(b.frames[i].source_sha256.clone())}
+    move proof
+}
+
+@derive(std.Json)
+pub struct Part {
+    pub start:u64
+    pub end:u64
+    pub file:str
+    pub sha256:str
+}
+
+@derive(std.Json)
+pub struct Assembly {
+    pub version:u64
+    pub source_sha256:str
+    pub clock_sha256:str
+    pub parts:Vec<Part>
+}
+
+priv fn validate_layout(plan:Assembly,b:Breakdown) fails {bloodshot.Error} {
+    if plan.version!=1 || plan.source_sha256!=b.source_sha256 || plan.clock_sha256!=b.clock_sha256 ||
+        plan.parts.len()!=b.shots.len() || plan.parts.is_empty() {
+        fail bloodshot.err(.Verify,"assembly does not describe these shots")
+    }
+    for j in 0..plan.parts.len() {
+        let p=plan.parts[j]
+        if p.start!=b.shots[j].start || p.end!=b.shots[j].end || p.file.is_empty() || p.sha256.len()!=64 {
+            fail bloodshot.err(.Verify,"missing or reordered shot at index $j")
+        }
+    }
+}
+
+// Each part is locally decoded. Check its digest on both sides of the read,
+// then check the finished movie against the bytes seen here, even for edits.
+priv fn join_frames(plan:Assembly,path:str,c:Clock) -> Fingerprints
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let proof=Fingerprints {width:c.width,height:c.height,hashes:[]}
+    let n=c.width*c.height*4
+    try {
+        let movie=Movie.new(c.width,c.height,c.den)?
+        movie.display(c)
+        let fd=std.sys.Fs.open(path,.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd,movie.start())?
+        for part in plan.parts {
+            let file=local_file(part.file)?
+            if file_digest(file)?!=part.sha256 {fail bloodshot.err(.Verify,"shot changed at frame ${part.start}")}
+            let expected=span_clock(c,part.start,part.end)?
+            let got=probe(file)?
+            checked_clock(got)?
+            require_alignment(expected,got,"shot at frame ${part.start}")?
+            if c.primaries!=got.primaries || c.transfer!=got.transfer {
+                fail bloodshot.err(.Verify,"shot color metadata differs at frame ${part.start}")
+            }
+            let pipe=plane_reader(file,"bgra",false)?
+            try {
+                let pending=std.bytes.Bytes.with_capacity(n)
+                for i in part.start..part.end {
+                    let pixels=read_planes(mut pipe,mut pending,n)?
+                    proof.hashes.push(digest(pixels))
+                    let bytes=png(pixels,c.width,c.height)
+                    std.sys.Fs.write_all(fd,movie.packet(bytes.len(),exposure(c,i)?)?)?
+                    std.sys.Fs.write_all(fd,bytes)?
+                }
+                check_reader(mut pipe,mut pending)?
+            } catch { e=>{pipe.abort();fail e} }
+            finish_reader(move pipe)?
+            if file_digest(file)?!=part.sha256 {fail bloodshot.err(.Verify,"shot changed during assembly")}
+        }
+        std.sys.Fs.write_all(fd,movie.finish()?)?
+    } catch {
+        MovieError {detail} => fail bloodshot.err(.Encode,detail)
+        std.sys.IoError {..} => fail bloodshot.err(.Io,"cannot write assembly")
+        bloodshot.Error {kind,detail} => fail bloodshot.err(kind,detail)
+    }
+    move proof
+}
+
+@derive(Copy)
+pub struct JoinOptions {
+    pub edited:bool
+    pub silent:bool
+}
+
+pub fn stitch_parts(dir:str,manifest:str,out:str,options:JoinOptions) -> Verdict
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let edited=options.edited
+    let silent=options.silent
+    if !out.ends_with(".mov") {fail bloodshot.err(.Cli,"assembly requires a .mov destination")}
+    let b=load_breakdown(dir)?
+    let p=load_project(dir)?
+    check_pair(p,b)?
+    let raw=bloodshot.read_text_file(local_file(manifest)?)?
+    let plan=std.json.decode<Assembly>(raw) catch {e=>fail bloodshot.err(.Cli,"assembly: ${e.format()}")}
+    validate_layout(plan,b)?
+    let tmp=scratch(output_parent(out)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let c=p.clock
+    let track="$tmp/image.mov"
+    let proof=join_frames(plan,track,c)?
+    if !edited && proof.hashes!=reference(b).hashes {
+        fail bloodshot.err(.Verify,"assembly includes edited shots. Use --edit for intentional changes")
+    }
+    let image=if !edited && b.native is .Some(t) {finish_native(dir,tmp,c,t)?} else {track}
+    let sound=b.audio_included && !silent
+    let ready=if sound {mux(dir,image,tmp,take_sound(dir,b)?,c.den)?} else {image}
+    let format=if !edited && b.native.is_some() {c.format.clone()} else {""}
+    let (output,record)=all {probe(ready)?,decoded_hashes(ready,format)?}
+    let (decoded,planes)=move record
+    insist(compare(c,proof,output,decoded)?)?
+    let report=compare(c,reference(b),output,decoded)?
+    if !edited && b.native is .Some(t) {native_verdict(mut report,c,t.hashes,planes,output)?}
+    if !edited {insist(report)?}
+    if sound {
+        if !check_sound(dir,ready)? {fail bloodshot.err(.Verify,"assembled sound differs from the take")}
+        report.audio_matches=.Some(true)
+        if b.aac.is_some() {report.aac_packets_match=.Some(true)}
+    }
+    publish(ready,out)?
+    move report
+}
+
+test "section spans preserve the next cut and last exposure on a variable clock" {
+    let c=Clock {width:160,height:90,codec:"png",format:"rgba",num:1,den:1000,
+        pts:[-60i64,-10,20,24],duration:175,variable:true}
+    let middle=span_clock(c,1,3)?
+    assert middle.pts==[0i64,30] && middle.duration==34
+    assert exposure(middle,1)?==4
+    let last=span_clock(c,3,4)?
+    assert last.pts==[0i64] && last.duration==91
+    assert !(try span_clock(c,1,1)).is_ok()
+    assert !(try span_clock(c,2,5)).is_ok()
+}

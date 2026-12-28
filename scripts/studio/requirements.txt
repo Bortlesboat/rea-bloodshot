@@ -1,0 +1,8 @@
+# Optional local adapters. The core renderer has no Python packages.
+faster-whisper==1.2.1
+numpy==2.2.6
+opencv-python-headless==4.12.0.88
+Pillow==11.3.0
+videomd==1.2.0
+fpdf2==2.8.5
+PyYAML==6.0.3

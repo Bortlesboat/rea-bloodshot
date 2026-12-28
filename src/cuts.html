@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Rea · Cut editor</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#15233a;--muted:#57677c;--blue:#144fe3;--line:#dce2eb;--accent:#ffbf67;--dark:#111a29;--pole:#86c5ff}
+body{margin:0;background:white;color:var(--ink);font:14px/1.45 system-ui,-apple-system,sans-serif;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100vh;height:100dvh}
+header,.row,button,.actions,output,.monitor,.tools,.counter{display:flex;align-items:center}
+header{padding:0 22px;height:66px;border-bottom:1px solid var(--line);gap:20px}
+header strong{font-size:22px;letter-spacing:-1px;display:flex;align-items:center}
+header strong i{transform:skew(-14deg);height:18px;width:7px;background:var(--blue);box-shadow:9px 0 #69b8ff;margin-right:16px}
+h1,h2,p,figure{margin:0}
+h1,h2{font-weight:660;font-size:15px;letter-spacing:-.35px}
+h1{padding-left:20px;border-left:1px solid var(--line);min-width:0}
+.ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small,#saved{font-size:12px;color:var(--muted)}
+#saved{margin-left:auto;white-space:nowrap}
+button,input,textarea{font:inherit;color:inherit;min-width:0}
+button{cursor:pointer;justify-content:center;border:1px solid #cad3de;border-radius:7px;gap:7px;background:white;white-space:nowrap;font-weight:590;font-size:13px;line-height:1.15;padding:0 12px;min-height:36px}
+button:hover:enabled{background:#edf3ff;border-color:#91acdc;color:#104ace}
+button:active:enabled{transform:translateY(1px)}
+button:disabled{opacity:.45;cursor:default}
+button.plain{background:none;border-color:transparent}
+button.icon{width:36px;padding:0}
+button svg,span svg{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+button.primary{color:white;background:var(--blue);border-color:var(--blue)}
+button.primary:hover:enabled{color:white;background:#113cbe}
+:focus-visible{outline:3px solid #337bf9;outline-offset:2px}
+.actions{gap:3px}
+.workspace{display:grid;grid-template-columns:clamp(222px,18vw,310px) minmax(0,1fr) clamp(272px,21vw,360px);min-height:0}
+nav,aside{min-height:0;min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#a6b6c9 transparent;overscroll-behavior:contain}
+.row{justify-content:space-between;gap:8px}
+nav>.row{position:sticky;top:0;background:white;padding:16px 18px 14px;border-bottom:1px solid var(--line);z-index:1}
+#rail{padding:7px}
+#rail button{width:100%;gap:12px;justify-content:flex-start;padding:9px;border:1px solid transparent;border-radius:7px;text-align:left}
+#rail button[aria-current]{background:#eaf1ff;border-color:#bdd1ff;color:#143fa9}
+#rail img{background:#111a29;border-radius:4px;width:44px;height:58px;object-fit:cover;flex:none}
+#rail .entry{min-width:0;display:grid;gap:6px}
+.entry small{font-size:11px;font-weight:460;font-variant-numeric:tabular-nums}
+.entry b{font-weight:630;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
+.index{color:#63738d;margin-right:7px;font-weight:530;font-size:12px}
+button[aria-current] .index{color:var(--blue)}
+.monitor,footer{background:var(--dark);color:#f2f6ff;min-width:0}
+.monitor{flex-direction:column;padding:0 22px;min-height:0}
+.status{height:54px;width:100%;display:flex;align-items:center;gap:8px;color:#cfdbed;font-size:12px;font-weight:520}
+#position{color:var(--accent);margin-left:auto}
+.pair{display:flex;min-height:0;min-width:0;width:100%;gap:12px;flex:1;justify-content:center}
+figure{display:grid;grid-template-rows:minmax(0,1fr) auto;min-width:0;flex:1;max-width:var(--picture);min-height:0}
+figure img{height:100%;width:100%;object-fit:contain;display:block}
+.frame{min-height:0;overflow:hidden;display:grid;place-items:center;position:relative}
+#start{position:absolute;color:#aebdd4;font-size:13px}
+[hidden]{display:none!important}
+figcaption{color:#cad6e8;font-size:12px;padding:11px 0 0;line-height:1.55}
+figcaption b{font-weight:540}
+figcaption output{color:#f4f7ff}
+figure+figure figcaption b{color:var(--pole)}
+output,.mono,#jump,.times{font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;font-variant-numeric:tabular-nums}
+.tools{width:100%;gap:6px;justify-content:center;padding:16px 0 18px;margin-top:16px;border-top:1px solid #2c394d}
+.tools button{color:#e7f0fd;background:transparent;border-color:transparent}
+.tools button:hover:enabled{color:white;background:#2b3e59;border-color:transparent}
+.tools #play{border-radius:50%;height:40px;width:40px;background:white;color:#101b2b;margin:0 4px}
+.tools #play:hover:enabled{background:#bcdcff}
+#play svg{fill:currentColor;stroke:none}
+.counter{font-size:12px;gap:8px;margin-left:auto;color:#c6d3e5}
+#jump{background:#1e2b42;color:white;border:1px solid #495974;text-align:center;padding:7px 4px;width:70px;border-radius:6px;appearance:textfield}
+#jump::-webkit-inner-spin-button,#jump::-webkit-outer-spin-button{-webkit-appearance:none}
+#clock{color:#b9c8de;flex:1;min-width:0}
+.tools .counter{flex:1;justify-content:flex-end}
+aside{padding:18px 19px;display:flex;flex-direction:column;gap:15px}
+aside>div,aside>section{flex:none}
+aside h2{font-size:17px}
+aside label{display:block;font-weight:600;font-size:13px;margin:0 0 6px}
+input,textarea{border-radius:6px;padding:9px 10px;background:white;border:1px solid #c3cddb;width:100%}
+textarea{resize:vertical;min-height:90px;line-height:1.54;font-size:13px;scrollbar-width:thin}
+.notebox{display:flex;flex-direction:column;flex:1;min-height:112px}
+#note{flex:1}
+#span{color:var(--muted);margin-top:5px}
+#toKey{padding:0 4px;margin:0 -4px;color:var(--blue);font-weight:550}
+section{border-top:1px solid var(--line);padding-top:14px;display:grid;gap:9px}
+#cut{font-size:13px;font-weight:570}
+#cutControls{gap:5px;display:flex}
+#cutControls button{width:37px;padding:0;min-height:30px}
+#merge{color:#485974}
+footer{padding:17px 24px 18px;background:#0b1320;border-top:1px solid #293445}
+footer .row{gap:18px;color:#bfcee4;font-size:12px;flex-wrap:wrap}
+#total{color:white}
+#notice{margin-right:auto;color:#d5e4fa}
+#notice.warn{color:var(--accent)}
+#readout{margin-left:auto}
+.timeline{height:67px;position:relative;margin:12px 0 6px}
+#strip,#seek{display:block;width:100%;height:100%;position:absolute;inset:0;margin:0;padding:0}
+#seek{cursor:crosshair;opacity:0;touch-action:none;appearance:none}
+#seek::-webkit-slider-thumb{-webkit-appearance:none;width:1px}
+#seek::-moz-range-thumb{width:1px}
+.timeline:focus-within{outline:2px solid var(--pole);outline-offset:2px}
+.times{display:flex;justify-content:space-between;color:#aabbd2;font-size:11px}
+@media(min-width:901px) and (max-width:1160px){
+ .workspace{grid-template-columns:188px minmax(0,1fr) 241px}aside{padding:15px 12px}.monitor{padding:0 12px}
+ #rail img{width:35px;height:49px}#rail button{padding:8px 5px;gap:8px}
+ .tools{gap:1px}#clock{display:none}.tools .counter{flex:0}
+}
+@media(min-width:901px) and (max-height:760px){
+ header{height:54px}aside{padding-top:13px;gap:10px}section{padding-top:9px;gap:6px}
+ footer{padding:10px 20px}.timeline{height:52px;margin:5px 0}
+ .tools{padding:9px 0;margin-top:9px}.status{height:37px}
+}
+@media(max-width:900px){
+ body{height:auto;grid-template-rows:auto auto auto auto auto;min-width:0}
+ .workspace{display:contents}
+ header{height:58px;padding:0 12px;gap:9px}header strong{font-size:19px}h1{padding-left:12px;font-size:13px}
+ #saved{display:none}.actions{margin-left:auto}.actions button{width:31px}
+ #export{padding:0 9px}#export span{display:none}
+ .monitor{grid-row:2;padding:0 13px}.status{height:40px}
+ .pair{flex:none;height:min(calc(86vw - 32px),50vh)}.tools{margin-top:9px;padding:9px 0;gap:0}
+ #clock{display:none}.counter{margin-left:8px}.tools .counter{flex:0}#jump{width:60px}
+ footer{grid-row:3;padding:10px 14px}.timeline{height:54px;margin:7px 0 3px}footer .row{gap:6px 12px}
+ #readout{display:none} .times{font-size:10px}#rail .entry b{font-size:12px}
+ nav{grid-row:4;overflow:visible}nav>.row{position:static;padding:12px 16px 4px;border:0}
+ #rail{display:flex;overflow-x:auto;gap:4px;padding:7px 12px}
+ #rail button{width:187px;flex:none;padding:6px;gap:9px}#rail img{width:36px;height:46px}
+ aside{grid-row:5;overflow:visible;border-top:1px solid var(--line);padding:14px 17px 22px;gap:12px}
+ textarea,input{font-size:16px}.notebox{min-height:157px}button{min-height:39px}
+}
+@media(max-width:430px){.counter span{display:none}#rail{scrollbar-width:none}#export{width:37px;flex:none}.pair{gap:8px}.tools button{width:34px}.status{font-size:11px}figcaption{font-size:11px}header strong i{width:5px;height:15px}}
+@media(max-height:475px) and (min-width:901px){body{height:540px}}
+</style>
+</head>
+<body>
+<header>
+  <strong><i aria-hidden="true"></i>Rea</strong>
+  <h1 id="title" class="ellipsis">Cut editor</h1>
+  <span id="saved"></span>
+  <div class="actions">
+    <button class="icon plain" id="undo" title="Undo (Ctrl or ⌘ Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="m9 5-6 6 6 6M3 11h12a6 6 0 0 1 6 6v1"/></svg></button>
+    <button class="icon plain" id="redo" title="Redo (Ctrl or ⌘ Shift Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 5 6 6-6 6m6-6H9a6 6 0 0 0-6 6v1"/></svg></button>
+    <button class="icon plain" id="import" title="Open saved cuts for this source" aria-label="Open saved cuts"><svg viewBox="0 0 24 24"><path d="M3 18V5h6l3 3h9v3M3 19l3-7h16l-3 7Z"/></svg></button>
+    <input hidden type="file" accept=".json,application/json" id="file">
+  </div>
+  <button id="export" class="primary" title="Download review.json" aria-label="Download cuts"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span>Download cuts</span></button>
+</header>
+<main class="workspace">
+  <nav aria-label="Shots">
+    <div class="row"><h2>Shots</h2><small id="count"></small></div>
+    <div id="rail"></div>
+  </nav>
+  <div class="monitor">
+    <div class="status"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4ZM16 10l5 5m-5 0 5-5"/></svg></span>Silent preview <span id="position"></span></div>
+    <div class="pair">
+      <figure><div class="frame"><span hidden id="start">Start of clip</span><img id="prior" alt="Previous frame" decoding="sync"></div><figcaption class="row"><b>Before</b><output id="left"></output></figcaption></figure>
+      <figure><div class="frame"><img id="now" alt="Frame at the cursor" decoding="sync"></div><figcaption class="row"><b>At cursor</b><output id="right"></output></figcaption></figure>
+    </div>
+    <div class="tools" role="group" aria-label="Preview controls">
+      <output id="clock"></output>
+      <button id="previous" class="plain icon" title="Previous shot (↑)" aria-label="Previous shot"><svg viewBox="0 0 24 24"><path d="M5 5v14m14-13L9 12l10 6Z"/></svg></button>
+      <button id="back" class="plain icon" title="Back one frame (←)" aria-label="Back one frame"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+      <button id="play" class="icon" title="Play (Space)" aria-label="Play"><svg viewBox="0 0 24 24"><path id="playShape" d="M6 3.5 21 12 6 20.5Z"/></svg></button>
+      <button id="forward" class="plain icon" title="Advance one frame (→)" aria-label="Advance one frame"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button id="next" class="plain icon" title="Next shot (↓)" aria-label="Next shot"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 6l10 6-10 6Z"/></svg></button>
+      <label class="counter"><span>Frame</span> <input type="number" min="0" step="1" id="jump" aria-label="Go to frame"></label>
+    </div>
+  </div>
+  <aside aria-label="Selected shot">
+    <div><div class="row"><h2 id="shot"></h2><small id="duration"></small></div><output id="span"></output></div>
+    <div><label for="label">Shot name</label><input id="label" autocomplete="off" placeholder="Untitled shot"></div>
+    <div class="notebox"><label for="note">Notes</label><textarea id="note" placeholder="Describe the action or flag a change."></textarea></div>
+    <div class="row"><button class="plain" id="toKey" title="Go to the key frame"></button><button id="key">Set key frame</button></div>
+    <section aria-label="Cut controls">
+      <div class="row"><span id="cut"></span><div id="cutControls">
+        <button id="earlier" aria-label="Move cut one frame earlier" title="Move this cut one frame earlier">−1</button>
+        <button id="later" aria-label="Move cut one frame later" title="Move this cut one frame later">+1</button>
+      </div></div>
+      <button id="move">Move cut to cursor</button>
+      <button id="split">Split at cursor</button>
+      <button id="merge" class="plain">Merge with previous</button>
+    </section>
+  </aside>
+</main>
+<footer>
+  <div class="row">
+    <strong id="total"></strong><span id="notice" role="status" aria-live="polite"></span><span id="readout"></span>
+  </div>
+  <div class="timeline"><canvas id="strip" aria-hidden="true"></canvas><input id="seek" type="range" min="0" step="1" aria-label="Seek through the film"></div>
+  <div class="times" id="times" aria-hidden="true"></div>
+</footer>
+<script type="application/json" id="index">@@SHOT_DATA@@</script>
+<script type="application/json" id="pictures">[@@PICTURES@@]</script>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+function take(id) {
+  const data = JSON.parse($(id).textContent)
+  $(id).remove()
+  return data
+}
+const {reel, review} = take('index')
+const pictures = take('pictures')
+for (let i = 1; i < pictures.length; i++) if (pictures[i] === null) pictures[i] = pictures[i-1]
+const n = pictures.length, ns = reel.ns, lengthNs = ns[n]
+let shots = review.shots, selected = shots.length > 1 ? 1 : 0
+let cursor = selected ? shots[selected].start : shots[0].key
+const bytes = new TextEncoder(), pad = x => String(x).padStart(2,'0')
+const jpeg = i => 'data:image/jpeg;base64,' + pictures[i]
+const end = i => shots[i + 1]?.start ?? n
+const keyLabel = i => 'Key frame ' + shots[i].key
+const duration = i => ((ns[end(i)] - ns[shots[i].start]) / 1e9).toFixed(2) + ' s'
+const fmt = t => {
+  const ms = Math.floor(t / 1e6)
+  return pad(Math.floor(ms / 60000)) + ':' + pad(Math.floor(ms / 1000) % 60) + '.' + String(ms % 1000).padStart(3,'0')
+}
+function containing(value, size, at) {
+  let lo = 0, hi = size
+  while (hi - lo > 1) {
+    const mid = Math.floor((hi + lo) / 2)
+    if (at(mid) > value) hi = mid
+    else lo = mid
+  }
+  return lo
+}
+const frameAt = time => containing(time, n, i => ns[i])
+const shotAt = frame => containing(frame, shots.length, i => shots[i].start)
+const inSelected = frame => frame >= shots[selected].start && frame < end(selected)
+const allowed = frame => selected > 0 && frame > shots[selected - 1].start && frame < end(selected)
+const initial = '← →  Step one frame     ·     ↑ ↓  Select shot     ·     Space  Play'
+const mobileTip = 'Tap the timeline to seek'
+const tip = () => innerWidth > 900 ? initial : mobileTip
+function notice(value, warn = false) {
+  $('notice').classList.toggle('warn',warn)
+  $('notice').textContent = value || tip()
+}
+function validText(field, value) {
+  return typeof value === 'string' && bytes.encode(value).length <= (field === 'label' ? 512 : 8192)
+}
+function unpack(data) {
+  if (data?.source_sha256 !== review.source_sha256) throw Error('Cuts belong to a different source.')
+  if (data.version !== 1 || !Array.isArray(data.shots) || data.shots[0]?.start !== 0 || data.shots.length > n)
+    throw Error('Invalid cut list.')
+  return data.shots.map(({start, key, label = '', note = ''}, i) => {
+    const stop = i + 1 === data.shots.length ? n : data.shots[i+1].start
+    if (key == null) key = frameAt((ns[start] + ns[stop]) / 2)
+    if (!Number.isInteger(start) || !Number.isInteger(key) || start < 0 || start > key || key >= stop ||
+        stop > n || !validText('label',label) || !validText('note',note)) throw Error('Check shot ' + (i+1) + '.')
+    return {start,key,label,note}
+  })
+}
+const undo = [], redo = []
+let lastSaved = JSON.stringify(shots), editing = false
+function historyState() {
+  $('undo').disabled = !undo.length
+  $('redo').disabled = !redo.length
+  $('saved').textContent = lastSaved === JSON.stringify(shots) ? '' : 'Unsaved edits'
+}
+const state = () => ({shots,selected,cursor})
+function store() {
+  // Shot records are immutable. Only changed records occupy additional history space.
+  undo.push(state())
+  if (undo.length > 100) undo.shift()
+  redo.length = 0
+  shots = shots.slice()
+}
+function restore(from, to) {
+  if (!from.length) return
+  pause()
+  to.push(state())
+  const old = from.pop()
+  shots = old.shots
+  selected = old.selected
+  cursor = old.cursor
+  refresh()
+  notice(from === undo ? 'Undid last edit.' : 'Restored edit.')
+}
+function normalize(i) {
+  const {key,start} = shots[i]
+  if (key < start || key >= end(i))
+    shots[i] = {...shots[i],key:frameAt((ns[start] + ns[end(i)]) / 2)}
+}
+function moveCut(frame) {
+  if (!allowed(frame) || frame === shots[selected].start) return
+  pause()
+  store()
+  shots[selected] = {...shots[selected],start:frame}
+  normalize(selected-1)
+  normalize(selected)
+  cursor = frame
+  refresh()
+  notice('Cut moved to frame ' + cursor + '.')
+}
+function split() {
+  const i = shotAt(cursor)
+  if (cursor === shots[i].start) return
+  pause()
+  store()
+  selected = i+1
+  shots.splice(selected,0,{start:cursor,key:-1,label:'',note:''})
+  normalize(i)
+  normalize(selected)
+  refresh()
+  notice('New shot starts at frame ' + cursor + '.')
+}
+function merge() {
+  if (!selected) return
+  pause()
+  const prev = shots[selected-1], current = shots[selected]
+  const label = [prev.label,current.label].filter(Boolean).join(' / ')
+  const note = [prev.note,current.note].filter(Boolean).join('\n\n')
+  if (!validText('label',label) || !validText('note',note))
+    return notice('Shorten the combined name or notes before merging.',true)
+  store()
+  cursor = current.start
+  shots.splice(--selected,2,{...prev,label,note})
+  refresh()
+  notice('Merged both shots and kept their notes.')
+}
+function setKey() {
+  if (!inSelected(cursor) || cursor === shots[selected].key) return
+  pause()
+  store()
+  shots[selected] = {...shots[selected],key:cursor}
+  refresh()
+  notice('Key frame set to ' + cursor + '.')
+}
+function entry(i) {
+  const mark = shots[i]
+  const button = document.createElement('button')
+  const img = document.createElement('img')
+  img.alt = ''
+  img.loading = 'lazy'
+  img.src = jpeg(mark.key)
+  const info = document.createElement('span'), title = document.createElement('b')
+  const description = document.createElement('small')
+  info.className = 'entry'
+  title.className = 'ellipsis'
+  description.textContent = fmt(ns[mark.start]) + '  ·  ' + duration(i)
+  info.append(title,description)
+  button.append(img,info)
+  button.onclick = () => selectShot(i)
+  nameEntry(button,i)
+  return button
+}
+function nameEntry(button,i) {
+  const number = document.createElement('span')
+  number.className = 'index'
+  number.textContent = pad(i+1)
+  const name = shots[i].label || 'Untitled shot'
+  button.querySelector('b').replaceChildren(number,name)
+  button.title = name
+}
+function inspector(reveal) {
+  const mark = shots[selected]
+  const phone = matchMedia('(max-width:900px)').matches
+  const item = $('rail').children[selected]
+  $('rail').querySelector('[aria-current]')?.removeAttribute('aria-current')
+  item.setAttribute('aria-current','true')
+  if (reveal && phone) {
+    const rail = $('rail')
+    rail.scrollLeft = item.offsetLeft - rail.offsetLeft - (rail.clientWidth - item.clientWidth)/2
+  } else if (reveal) {
+    const nav = $('rail').parentElement
+    const y = item.getBoundingClientRect().top - nav.getBoundingClientRect().top
+    const top = nav.firstElementChild.offsetHeight + 7, bottom = nav.clientHeight - item.offsetHeight - 7
+    if (y < top || y > bottom) nav.scrollTop += y - (y < top ? top : bottom)
+  }
+  $('shot').textContent = 'Shot ' + pad(selected+1)
+  $('duration').textContent = duration(selected)
+  $('span').textContent = 'Frames ' + mark.start + ' – ' + (end(selected)-1)
+  $('label').value = mark.label
+  $('note').value = mark.note
+  $('note').scrollTop = 0
+  $('cut').textContent = selected ? 'Cut at ' + mark.start : 'First frame'
+  $('toKey').textContent = keyLabel(selected)
+  $('earlier').disabled = !allowed(mark.start-1)
+  $('later').disabled = !allowed(mark.start+1)
+  $('merge').disabled = !selected
+}
+function refresh() {
+  const rail = $('rail'), offset = rail.parentElement.scrollTop
+  rail.replaceChildren(...shots.map((_,i) => entry(i)))
+  rail.parentElement.scrollTop = offset
+  $('count').textContent = shots.length + (shots.length === 1 ? ' shot' : ' shots')
+  inspector(true)
+  historyState()
+  render()
+}
+let bar, scale, lineWidth
+function resize() {
+  if ([initial,mobileTip].includes($('notice').textContent)) notice()
+  const pair = document.querySelector('.pair')
+  const imageHeight = pair.clientHeight - pair.querySelector('figcaption').offsetHeight
+  const pic = $('now')
+  const aspect = pic.naturalWidth / pic.naturalHeight || reel.width / reel.height
+  const portrait = aspect < 1
+  const width = portrait ? Math.max(130, imageHeight * aspect) : pair.clientWidth/2
+  pair.style.setProperty('--picture',width+'px')
+  const canvas = $('strip'), dpr = devicePixelRatio || 1
+  canvas.width = Math.max(1,Math.round(canvas.clientWidth * dpr))
+  canvas.height = Math.max(1,Math.round(canvas.clientHeight * dpr))
+  bar = document.createElement('canvas')
+  bar.width = canvas.width
+  bar.height = canvas.height
+  const ctx = bar.getContext('2d'), h = canvas.height
+  scale = canvas.width / lengthNs
+  lineWidth = Math.max(1,Math.round(dpr))
+  let peak = 1
+  for (const change of reel.change) peak = Math.max(peak,change)
+  ctx.fillStyle = '#1c2a40'
+  ctx.fillRect(0,h*.17,bar.width,h*.8)
+  // Each color spans its real display time. Keep single-frame peaks visible at any zoom.
+  for (let i = 0; i < n; i++) {
+    const x = Math.floor(ns[i]*scale), w = Math.max(1, Math.ceil(ns[i+1]*scale) - x)
+    ctx.fillStyle = reel.colors[i]
+    ctx.fillRect(x,h*.17,w,h*.51)
+    ctx.fillStyle = '#7a94b8'
+    const amp = Math.max(lineWidth, Math.sqrt(reel.change[i]/peak)*h*.25)
+    ctx.fillRect(x,h*.94-amp,w,amp)
+  }
+  draw()
+}
+function draw() {
+  if (!bar) return
+  const ctx = $('strip').getContext('2d'), h = bar.height
+  const a = Math.floor(ns[shots[selected].start]*scale), b = Math.ceil(ns[end(selected)]*scale)
+  const x = Math.min(bar.width-lineWidth,Math.round(ns[cursor]*scale))
+  ctx.clearRect(0,0,bar.width,h)
+  ctx.drawImage(bar,0,0)
+  ctx.fillStyle = 'rgba(5,11,23,.31)'
+  ctx.fillRect(0,0,a,h)
+  ctx.fillRect(b,0,bar.width-b,h)
+  ctx.fillStyle = 'rgba(218,233,255,.8)'
+  for (const {start} of shots) ctx.fillRect(Math.floor(ns[start]*scale),h*.17,lineWidth,h*.8)
+  ctx.strokeStyle = '#86c5ff'
+  ctx.lineWidth = 2*lineWidth
+  ctx.strokeRect(a,h*.17,Math.max(lineWidth,b-a),h*.8)
+  ctx.fillStyle = '#ffbf67'
+  ctx.fillRect(x-lineWidth,0,lineWidth*2,h)
+  ctx.beginPath()
+  ctx.moveTo(x-h*.1,0)
+  ctx.lineTo(x+h*.1,0)
+  ctx.lineTo(x,h*.2)
+  ctx.fill()
+}
+let previousFrame = -1
+function render() {
+  const mark = shots[selected], i = shotAt(cursor)
+  if (previousFrame !== cursor) {
+    $('start').hidden = cursor !== 0
+    $('prior').hidden = cursor === 0
+    if (cursor > 0) $('prior').src = jpeg(cursor-1)
+    $('now').src = jpeg(cursor)
+    previousFrame = cursor
+  }
+  $('left').textContent = cursor ? 'F ' + (cursor-1) : '—'
+  $('right').textContent = 'F ' + cursor
+  $('position').textContent = (cursor === shots[i].start ? (cursor ? 'Cut' : 'Start') + '  ·  ' : '') + 'Shot ' + pad(i+1)
+  $('clock').textContent = fmt(ns[cursor])
+  $('jump').value = cursor
+  $('seek').value = cursor
+  $('seek').setAttribute('aria-valuetext','Frame ' + cursor + ' at ' + fmt(ns[cursor]))
+  $('readout').textContent = 'Frame ' + cursor + '   ·   ' + fmt(ns[cursor]) + ' / ' + fmt(lengthNs)
+  $('previous').disabled = !selected
+  $('next').disabled = selected === shots.length - 1
+  $('back').disabled = !cursor
+  $('forward').disabled = cursor === n-1
+  $('key').disabled = !inSelected(cursor) || cursor === mark.key
+  $('move').disabled = !allowed(cursor) || cursor === mark.start
+  $('split').disabled = cursor === shots[i].start
+  draw()
+}
+let request = 0
+function pause() {
+  if (request) cancelAnimationFrame(request)
+  request = 0
+  $('playShape').setAttribute('d','M6 3.5 21 12 6 20.5Z')
+  $('play').title = 'Play (Space)'
+  $('play').setAttribute('aria-label','Play')
+}
+function seekTo(frame, follow) {
+  cursor = Math.min(n-1,Math.max(0,frame))
+  if (follow && !inSelected(cursor)) {
+    selected = shotAt(cursor)
+    inspector(true)
+  }
+  render()
+}
+function jumpTo(frame, follow = false) {
+  pause()
+  seekTo(frame,follow)
+  if (allowed(cursor) && cursor !== shots[selected].start) notice('Move the cut for shot ' + pad(selected+1) + ' to frame ' + cursor + ', or split here.')
+  else notice()
+}
+function selectShot(i) {
+  if (i < 0 || i >= shots.length) return
+  selected = i
+  inspector(true)
+  jumpTo(shots[i].start)
+}
+function toggle() {
+  if (request) return pause()
+  if (n === 1) return
+  if (cursor === n-1) seekTo(0,true)
+  const origin = ns[cursor], start = performance.now()
+  $('playShape').setAttribute('d','M5 4h5v16H5zm9 0h5v16h-5z')
+  $('play').title = 'Pause (Space)'
+  $('play').setAttribute('aria-label','Pause')
+  function onframe(now) {
+    const elapsed = origin + Math.max(0, now-start)*1e6
+    const index = frameAt(elapsed)
+    if (cursor !== index) seekTo(index,true)
+    if (elapsed >= lengthNs) pause()
+    else request = requestAnimationFrame(onframe)
+  }
+  request = requestAnimationFrame(onframe)
+}
+$('previous').onclick = () => selectShot(selected-1)
+$('next').onclick = () => selectShot(selected+1)
+$('back').onclick = () => jumpTo(cursor-1)
+$('forward').onclick = () => jumpTo(cursor+1)
+$('play').onclick = toggle
+$('seek').max = $('jump').max = n-1
+$('seek').oninput = e => jumpTo(+e.target.value,true)
+// Pointer distance is proportional to presentation time, even on variable-rate sources.
+// Keep frame numbers on the range control for keyboard and screen reader navigation.
+function seekPointer(e) {
+  const box = $('seek').getBoundingClientRect()
+  const x = (e.clientX - box.left)/box.width
+  jumpTo(frameAt(Math.max(0,x)*lengthNs),true)
+}
+$('seek').onpointerdown = e => {
+  if (e.button !== 0 || !e.isPrimary) return
+  e.preventDefault()
+  $('seek').focus({preventScroll:true})
+  $('seek').setPointerCapture(e.pointerId)
+  seekPointer(e)
+}
+$('seek').onpointermove = e => { if ($('seek').hasPointerCapture(e.pointerId)) seekPointer(e) }
+$('jump').onfocus = pause
+$('jump').onchange = e => {
+  const frame = e.target.validity.valid && e.target.value !== '' ? +e.target.value : cursor
+  jumpTo(frame,!allowed(frame))
+}
+$('jump').onkeydown = e => { if (e.key === 'Enter') e.target.blur() }
+$('play').disabled = n === 1
+$('toKey').onclick = () => jumpTo(shots[selected].key)
+$('key').onclick = setKey
+$('move').onclick = () => moveCut(cursor)
+$('earlier').onclick = () => moveCut(shots[selected].start-1)
+$('later').onclick = () => moveCut(shots[selected].start+1)
+$('split').onclick = split
+$('merge').onclick = merge
+$('undo').onclick = () => restore(undo,redo)
+$('redo').onclick = () => restore(redo,undo)
+for (const field of ['label','note']) {
+  const el = $(field)
+  el.onfocus = () => { pause(); editing = false }
+  el.onblur = () => { editing = false }
+  el.oninput = () => {
+    if (!validText(field,el.value)) {
+      el.value = shots[selected][field]
+      return notice('Text is too long. Shorten it and try again.',true)
+    }
+    if (!editing) store()
+    editing = true
+    shots[selected] = {...shots[selected],[field]:el.value}
+    if (field === 'label') nameEntry($('rail').children[selected],selected)
+    historyState()
+    notice()
+  }
+}
+$('export').onclick = () => {
+  pause()
+  const data = {...review,shots}
+  unpack(data)
+  const file = new Blob([JSON.stringify(data,null,2) + '\n'],{type:'application/json'})
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(file)
+  link.download = 'review.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href),30000)
+  lastSaved = JSON.stringify(shots)
+  historyState()
+  notice('Use review.json with Rea’s --review option.')
+}
+$('import').onclick = () => { pause(); $('file').click() }
+$('file').onchange = async e => {
+  const file = e.target.files[0]
+  if (!file) return
+  e.target.value = ''
+  try {
+    if (file.size > 67108864) throw Error('Choose a cut list under 64 MiB.')
+    const marks = unpack(JSON.parse(await file.text()))
+    store()
+    shots = marks
+    selected = shotAt(cursor)
+    lastSaved = JSON.stringify(shots)
+    refresh()
+    notice('Opened ' + file.name + '.')
+  } catch (err) { notice(err instanceof SyntaxError ? 'Choose a valid review.json file.' : err.message,true) }
+}
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.altKey || e.target.matches('textarea,input:not([type=range])')) return
+  if (e.metaKey || e.ctrlKey) {
+    if (e.key.toLowerCase() !== 'z') return
+    e.preventDefault()
+    if (e.shiftKey) restore(redo,undo)
+    else restore(undo,redo)
+    return
+  }
+  if (e.key === 'ArrowLeft') jumpTo(cursor-1)
+  else if (e.key === 'ArrowRight') jumpTo(cursor+1)
+  else if (e.key === 'ArrowUp') selectShot(selected-1)
+  else if (e.key === 'ArrowDown') selectShot(selected+1)
+  else if (e.key === ' ' && !e.target.closest('button')) { if (!e.repeat) toggle() }
+  else return
+  e.preventDefault()
+})
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+$('title').textContent = reel.title
+$('title').title = reel.title
+document.title = 'Rea · ' + reel.title
+$('total').textContent = n.toLocaleString() + (n === 1 ? ' frame' : ' frames')
+for (let i = 0; i <= 4; i++) {
+  const tick = document.createElement('span')
+  tick.textContent = fmt(lengthNs*i/4)
+  $('times').append(tick)
+}
+$('now').addEventListener('load',resize,{once:true})
+notice()
+refresh()
+new ResizeObserver(resize).observe(document.querySelector('.pair'))
+new ResizeObserver(resize).observe($('strip'))
+</script>
+</body>
+</html>

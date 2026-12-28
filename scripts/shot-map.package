@@ -1,0 +1,10 @@
+Package {
+    name: "shotmap"
+    entry: "shotmap.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
+    deps: [
+        Dep { name: "film", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
+        Dep { name: "bloodshot", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
+    ]
+}

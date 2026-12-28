@@ -1,0 +1,123 @@
+namespace rea
+
+/// Rebuild a comparison from a local archive without the original movie.
+/// Dimensions, timestamps and shot ranges stay fixed. A new key or note
+/// only changes the presentation and the embedded review record.
+priv fn replay_marks(mut b:Breakdown,cuts:Vec<u64>,path:str) needs {std.sys.Fs} fails {bloodshot.Error} {
+    if !path.is_empty() {b.review=read_review(path)?}
+    let starts=b.review.starts(b.source_sha256,b.frames.len())?
+    if starts!=cuts || b.looks.len()!=cuts.len() {
+        fail bloodshot.err(.Verify,"shot ranges changed. Reimport the source to change cuts")
+    }
+    for j in 0..cuts.len() {
+        let key=b.review.shots[j].key ?? b.shots[j].key
+        b.review.shots[j].key=.Some(key)
+        b.shots[j].key=key
+        b.shots[j].label=b.review.shots[j].label.clone()
+        b.shots[j].note=b.review.shots[j].note.clone()
+    }
+}
+
+/// Spend the largest share of the preview budget on representative images.
+/// Never enlarge the input or lose a row at fractional scale factors.
+priv fn plate_size(w:u64,h:u64,count:u64,hero:bool) -> (u64,u64)
+    requires w>0 && h>0 && count>0 {
+    let budget=if hero {10000000u64} else {8000000u64}
+    let side=if hero {960.0} else {512.0}
+    let edge=std.num.max(w,h).to_f64()
+    let ratio=(budget.to_f64()/(count.to_f64()*w.to_f64()*h.to_f64())).sqrt()
+    let scale=std.num.min(1.0,std.num.min(side/edge,ratio))
+    (std.num.max(1u64,(w.to_f64()*scale).round().to_u64()),std.num.max(1u64,(h.to_f64()*scale).round().to_u64()))
+}
+
+priv fn replay_frames(dir:str,mut film:bloodshot.Scene<Rig>,b:Breakdown,extra:Option<u64>) -> Vec<Preview>
+    needs {std.sys.Fs,bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let w=b.width
+    let h=b.height
+    let n=b.frames.len()
+    let count=b.shots.len()
+    if w==0 || h==0 || count==0 || n==0 {fail bloodshot.err(.Verify,"empty project")}
+    let (kw,kh)=plate_size(w,h,count,true)
+    let (tw,th)=plate_size(w,h,std.num.min(n,98+count*2),false)
+    let peak=0u64
+    for i in 1..n {
+        if b.frames[i].changed_pixels>b.frames[peak].changed_pixels {peak=i}
+    }
+    let spec=viewport(film)?
+    let reader=bloodshot.SceneReader.open(film,spec)?
+    defer reader.close()
+    let work=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let cache=PlateCache {}
+    let pixels=Vec.filled(w*h*4,0u8)
+    let previews:Vec<Preview>=[]
+    for shot in b.shots {
+        for i in shot.start..shot.end {
+            let hero=i==shot.key
+            let boundary=i==shot.start || i+1==shot.end || hero || i==peak || extra==.Some(i)
+            if !schedule_preview(n,i,boundary) {continue}
+            let x=if hero {kw} else {tw}
+            let y=if hero {kh} else {th}
+            cache.read(mut reader,mut film,i,mut work,mut pixels)?
+            let frame=b.frames[i]
+            let base=if frame.changed_pixels==0 {""} else {preview_png(pixels.view_of(),w,h,x,y)}
+            finish_pixels(dir,i,frame,.Exact,mut pixels)?
+            let reference=preview_png(pixels.view_of(),w,h,x,y)
+            previews.push(Preview {index:i,reference,base})
+        }
+    }
+    move previews
+}
+
+pub fn rebuild_report(args:Vec<str>)
+    needs {std.sys.Fs,std.os.Libc,bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let output=""
+    let review=""
+    let extra:Option<u64>=.None
+    let i=2u64
+    while i<args.len() {
+        let flag=args[i]
+        if i+1>=args.len() || args[i+1].is_empty() {fail bloodshot.err(.Cli,"missing value for $flag")}
+        if (flag=="-o" || flag=="--output") && output.is_empty() {output=args[i+1].clone()}
+        else if flag=="--review" && review.is_empty() {review=args[i+1].clone()}
+        else if flag=="--frame" && extra.is_none() {
+            let k=std.num.parse_u64(args[i+1]) catch {e=>fail bloodshot.err(.Cli,"expected a frame number")}
+            extra=.Some(k)
+        } else {fail bloodshot.err(.Cli,"unknown or duplicate report option '$flag'")}
+        i+=2
+    }
+    if !output.ends_with(".html") {fail bloodshot.err(.Cli,"report requires -o FILE.html")}
+    let parent=output_parent(output)?
+    let dir=args[1]
+    let project=load_project(dir)?
+    let b=load_breakdown(dir)?
+    check_pair(project,b)?
+    if b.measure_only {fail bloodshot.err(.Verify,"report needs a recoverable take. Reimport without --measure-only")}
+    if extra is .Some(k) && k>=b.frames.len() {fail bloodshot.err(.Cli,"requested frame is outside the take")}
+    replay_marks(mut b,project.cuts,review)?
+    let summary=summarize(project,b)
+    let aspect=project.clock.aspect_x.to_f64()/project.clock.aspect_y.to_f64()
+    let sources=Vec.new_linear<bloodshot.VideoSource>()
+    defer close_sources(move sources)
+    let film=open_scene(dir,move project,mut sources)?
+    let previews=replay_frames(dir,mut film,b,extra)?
+    let study=Study {summary,evidence:move b,previews:move previews,aspect,replayed:true}
+    let tmp=scratch(parent)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    write_new("$tmp/report.html",report_html(study))?
+    publish("$tmp/report.html",output)?
+}
+
+test "a new shot book preserves orientation and reserves detail for key images" {
+    assert plate_size(1920,1080,1,true)==(960u64,540u64)
+    assert plate_size(1080,1920,1,false)==(288u64,512u64)
+    assert plate_size(15,13,1,true)==(15u64,13u64)
+    let (w,h)=plate_size(1,7680,999,true)
+    assert w==1 && h==960
+}
+
+test "preview cadence always includes editorial selections" {
+    assert schedule_preview(3660,78,false)
+    assert !schedule_preview(3660,79,false)
+    assert schedule_preview(3660,79,true)
+    assert schedule_preview(1,0,true)
+}

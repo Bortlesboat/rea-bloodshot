@@ -81,9 +81,14 @@ standalone() {
     cmp reference.sum gpu.sum
     "$rea" render "$editor" -o "$out" >native.json 2>>log
     assert native.json ".exact and .matched_frames==$n and .timing_errors==0 and .duration_matches"
-    "$rea" verify "$input" "$out" --bgra >display.json
+    local extra=()
+    if jq -e .audio_included "$id/breakdown.json" >/dev/null; then
+        extra+=(--sound)
+        assert native.json '.audio_matches'
+    fi
+    "$rea" verify "$input" "$out" --bgra "${extra[@]}" >display.json
     cmp display.json native.json
-    "$rea" verify "$editor" "$out" >replay.json
+    "$rea" verify "$editor" "$out" "${extra[@]}" >replay.json
     cmp display.json replay.json
     digest "$out" >gpu.sum
     cmp reference.sum gpu.sum
@@ -101,6 +106,14 @@ check() {
     clips=$((clips+1))
     "$rea" verify "$id" "$id/master.mov" >project.json
     cmp project.json verify.json
+    # A remake with included audio reports the checked PCM. Match it
+    # against an equally complete verification, including the source offset.
+    if jq -e .audio_included "$id/breakdown.json" >/dev/null; then
+        "$rea" verify "$input" "$id/master.mov" --sound >verify.json
+        "$rea" verify "$id" "$id/master.mov" --sound >project.json
+        assert verify.json '.audio_matches and .exact'
+        cmp project.json verify.json
+    fi
     cmp <(jq -c . "$id/verification.json") <(jq -c . verify.json)
     "$rea" summary "$id" >"$id/summary.json"
     assert "$id/summary.json" ".frames == $n"
@@ -142,6 +155,48 @@ mask="between(X,20+3*N,67+3*N)*between(Y,20,59)"
 ff -f lavfi -i "nullsrc=s=160x96:r=24:d=1,format=gbrp,geq=r='if($mask,255,22)':g='if($mask,197,32)':b='if($mask,51,50)'" \
     -pix_fmt rgb24 -c:v png -threads:v 1 "moving block.mov"
 check motion "moving block.mov"
+# These are calls to the compiled Blood program. This path has no host
+# adapters or model dependencies. Check against a second analytic movie.
+"$rea" drive motion --track f0-l0 --paint 52ea89 --strict --dry-run -o inspect-path >planned.json
+assert planned.json '.dry_run and .observations==24'
+test ! -e inspect-path/master.mov
+"$rea" drive motion --track f0-l0 --paint 52ea89 --strict -o painted >paint.json
+assert paint.json '.proof.matches_patch and .proof.unexpected_outside==0 and .proof.changed_pixels==46080'
+ff -f lavfi -i "nullsrc=s=160x96:r=24:d=1,format=gbrp,geq=r='if($mask,82,22)':g='if($mask,234,32)':b='if($mask,137,50)'" \
+    -pix_fmt rgb24 -c:v png -threads:v 1 expected-paint.mov
+pair expected-paint.mov painted/master.mov
+"$rea" track motion --ink ffc533 --background 162032 -o ink-path >tracking.json
+assert tracking.json '.flags==0 and .observations==24'
+assert ink-path/verification.json '.exact and .frame_count==24 and .timing_errors==0'
+"$rea" track motion --ink ffc533 --guide ink-path/track.json --hue-range 10 --min-value 160 -o sampled-path >sampled.json
+cmp ink-path/mask.mov sampled-path/mask.mov
+"$rea" drive motion --path sampled-path/track.json --paint 52ea89 --strict -o follow-path >followed.json
+cmp painted/master.mov follow-path/master.mov
+jq '.version=2' ink-path/track.json >wrong-schema.json
+reject 2 drive motion --path wrong-schema.json --paint 52ea89 -o wrong-schema
+reject 2 track motion --ink ffc533 --min-value 150 -o no-angle
+reject 2 track motion --ink ffc533 --background ffc533 -o overlap
+reject 2 track motion --roi 150,2,32,32 -o outside
+"$rea" track motion --ink ffc533 --guide ink-path/track.json --largest -o clipped-path >clipped.json
+assert clipped.json '.flags==24'
+reject 2 drive motion --path clipped-path/track.json --paint 52ea89 --strict -o clipped-edit
+printf x >>sampled-path/mask.mov
+reject 2 drive motion --path sampled-path/track.json --paint 52ea89 -o altered-mask
+test ! -e altered-mask && test ! -e clipped-edit && test ! -e overlap && test ! -e wrong-schema
+echo 'PASS  native tracks and ink masks match 46,080 target pixels, reject clipping and changed inputs'
+"$rea" frames motion --times 0,0.041,0.042,0.9999 -o source-frames >chosen.json
+assert chosen.json '.pictures==3 and .sheets==0'
+assert source-frames/frames.json '[.cells[].frame]==[0,1,23]'
+pair source-frames/f0.png motion/frames/1-first.png
+"$rea" tiles motion --at 8,7,6,5,4,3,2,1,0,0 --columns 1 --size 64 --grid -o pages >contacts.json
+assert contacts.json '.pictures==9 and .sheets==2'
+assert pages/frames.json '.grid_tenths and .cells[8].row==0 and .cells[8].sheet=="sheet-002.png"'
+test -s pages/sheet-001.png && test -s pages/sheet-002.png
+reject 2 frames motion --at 0 --times 0 -o two-modes
+reject 2 frames motion --every 0 -o zero-step
+reject 2 tiles motion --all --end 1.00001 -o long-interval
+reject 2 tiles motion --crop 0,0,161,40 -o offscreen
+echo 'PASS  native frame selection deduplicates exposure indices and splits the contact sheets'
 "$rea" audit "moving block.mov" --loop --strict >audit.json
 assert audit.json '.passed and .picture.frames==24 and .loop.frames==48 and .join_frame==24 and .audio==null'
 reject 2 audit "moving block.mov" --loop --loop
@@ -237,6 +292,15 @@ assert probe.json '(.pts|length)==18 and (.variable|not)'
 test -s survey/storyboard.png && test ! -e survey/detail
 cmp holds/review.json survey/review.json
 cmp holds/cadence.json survey/cadence.json
+"$rea" survey cuts.mov --marks-only -o marks >>log
+cmp survey/cadence.json marks/cadence.json
+cmp survey/review.json marks/review.json
+test -z "$(find marks -type f ! -name '*.json' -print -quit)"
+"$rea" survey cuts.mov --cuts 0,1,2,6 -o adjacent >>log
+cmp adjacent/frames/1-first.png adjacent/frames/1-last.png
+cmp adjacent/frames/2-first.png adjacent/frames/2-key.png
+cmp holds/frames/1-key.png survey/frames/1-key.png
+reject 2 decompose cuts.mov --marks-only -o bad-marks
 assert survey/cadence.json '.sampled_pairs==15 and .quiet_pairs==15 and .candidate==null'
 # A repeating hold in a moving source survives survey. Keep its original
 # timestamps, including each held sample. N=1,6,...,46 repeat the prior value.
@@ -327,7 +391,9 @@ done
 assert same-display.json .exact
 reject 1 verify 30000.mkv 30001.mkv
 assert rejected.out '.matched_frames==4 and .matched_native_frames==0 and .first_native_mismatch==0'
-echo 'PASS  native verifier detects one 16-bit level invisible at BGRA8'
+reject 1 verify 30000.mkv packed.mov --native
+assert rejected.out '.matched_native_frames==0 and .first_native_mismatch==0 and .native_metadata_matches==false'
+echo 'PASS  native verifier rejects incompatible formats and detects a one-level difference invisible at BGRA8'
 
 ff -f lavfi -i "nullsrc=s=65x33:r=30000/1001,format=gbrap,geq=r='mod(X*4+N,256)':g='mod(Y*8+N*10,256)':b=95:a='mod(X*4,256)'" \
     -frames:v 7 -c:v png -pix_fmt rgba -threads 1 alpha.mov
@@ -465,6 +531,26 @@ cmp <(printf '%s\n' 0 1 2 4 5 6) titled.indices
 "$rea" frame sidecar 5 --edit --burn-captions -o caption.png
 test "$(digest caption.png)" = "$(sed -n '6p' captions.sum)"
 echo 'PASS  typeset captions stay within half-open presentation intervals'
+
+# A fixed toolbar and footer must remain separate from a reversing page.
+# Both the visible margin and the moving content are exact constraints.
+page="nullsrc=s=160x152:r=12:d=1.5,format=gbrp,geq=r='mod(X+Y*7,256)':g='mod(X*7+Y,256)':b='mod(X*5+Y*5,256)'"
+scrolling="crop=160:120:0:2*abs(n-8),drawbox=0:0:160:16:black:fill,drawbox=0:110:160:10:blue:fill"
+ff -f lavfi -i "$page" -vf "$scrolling" -c:v png -pix_fmt rgb24 -threads:v 1 screen.mov
+check screen screen.mov --cuts 0
+assert screen/summary.json '.layered==18 and .pieces==2 and .exact_before_detail==18 and .detail_bytes==0'
+assert screen/scene.json '[.pieces[]|[.y,.height,.hold]]==[[0,16,true],[110,10,true]] and .poses[8].motion.y==16'
+if ((film));then
+    assert screen-editor/proof.json '.matched_before_detail==18 and .corrected_pixels==0'
+    test ! -e screen-editor/detail.mov
+fi
+for row in 5 73; do
+    ff -i screen.mov -vf "drawbox=x=29:y=$row:w=1:h=1:color=red:t=fill:enable=eq(n\,11)" \
+        -pix_fmt rgb24 -c:v png -threads:v 1 "dirty-$row.mov"
+    "$rea" decompose "dirty-$row.mov" --cuts 0 -o "dirty-$row" >>log 2>&1
+    assert "dirty-$row/scene.json" '.panorama==null and (.pieces|length)==0'
+done
+echo 'PASS  editable scroll, stationary graphics and single-pixel conflict rejection'
 
 # Reveal both sides of a textured still. No source movie or transparent
 # correction track may be needed for the portable version of these moves.

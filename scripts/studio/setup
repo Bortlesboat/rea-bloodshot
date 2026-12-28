@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Optional CPU-only adapters. All versions and distribution digests are pinned.
+set -euo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/../.." && pwd)"
+[[ $# == 0 ]] || { echo 'Usage: ./rea setup-tools' >&2; exit 2; }
+command -v uv >/dev/null || { echo 'Install Astral uv for the optional tools.' >&2; exit 1; }
+mkdir -p "$root/target"
+exec 9>"$root/target/studio.lock"
+flock 9
+venv="$root/target/studio"
+if [[ ! -x "$venv/bin/python" ]]; then
+    uv venv --no-config --python 3.11 "$venv"
+fi
+uv pip sync --no-config --only-binary :all: --require-hashes --strict \
+    --python "$venv/bin/python" "$root/scripts/studio/requirements.lock"
+uv run --offline --no-config --no-project --python "$venv/bin/python" python -IB -c \
+    'import cv2, faster_whisper, fpdf, numpy, PIL, videomd, yaml; print("Local analysis and interchange tools ready. Speech weights are loaded separately.")'

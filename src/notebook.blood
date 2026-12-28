@@ -1,0 +1,147 @@
+namespace rea
+
+/// Survey data has no reconstruction fields. An unmeasured correction or
+/// track must not resemble a perfect fit or an observed absence of motion.
+@derive(std.Json)
+pub struct SurveyNote {
+    pub id:str
+    pub start:u64
+    pub end:u64
+    pub key:u64
+    pub start_ns:u64
+    pub key_ns:u64
+    pub end_ns:u64
+    pub label:str
+    pub note:str
+    pub role_hint:str
+    pub boundary_hint:str
+    pub look:Appearance
+    pub peak:Option<u64> = .None
+    pub peak_ns:Option<u64> = .None
+    pub peak_change:f64 = 0.0
+    pub quiet_pairs:u64 = 0
+    pub onset_ns:Vec<u64> = []
+    pub captions:Vec<u64> = []
+}
+
+@derive(std.Json)
+pub struct Notebook {
+    pub version:u64 = 1
+    pub title:str
+    pub source:str
+    pub source_sha256:str
+    pub clock_sha256:str
+    pub decoder:str
+    pub width:u64
+    pub height:u64
+    pub aspect_x:u32
+    pub aspect_y:u32
+    pub frames:u64
+    pub duration_ns:u64
+    pub variable:bool
+    pub audio:str
+    pub cues:Vec<Cue>
+    pub shots:Vec<SurveyNote> = []
+}
+
+priv fn survey_note(c:Clock,r:Review,obs:Vec<Observation>,j:u64,look:Appearance) -> SurveyNote {
+    let mark=r.shots[j]
+    let start=mark.start
+    let end=if j+1<r.shots.len() {r.shots[j+1].start} else {obs.len()}
+    let key=mark.key ?? start
+    let edge=if start==0 {"start"} else {
+        let prev=obs[start-1]
+        let here=obs[start]
+        let next=if start+1<obs.len() {obs[start+1].change} else {0.0}
+        boundary_hint(prev.luma,here.luma,here.static_fraction,prev.change,here.change,next)
+    }
+    let note=SurveyNote {id:"s$start",start,end,key,start_ns:c.ns(start),key_ns:c.ns(key),end_ns:c.ns(end),
+        label:mark.label.clone(),note:mark.note.clone(),role_hint:"",boundary_hint:edge,look:look.clone()}
+    // The cut into the shot never qualifies as action inside it.
+    for i in (start+1)..end {
+        let v=obs[i].change
+        if v==0.0 {note.quiet_pairs+=1}
+        if v>note.peak_change {
+            note.peak=.Some(i)
+            note.peak_ns=.Some(c.ns(i))
+            note.peak_change=v
+        }
+    }
+    move note
+}
+
+priv fn annotate(mut book:Notebook,tracks:Breakdown) {
+    let at=0u64
+    let first=0u64
+    let count=book.shots.len()
+    for j in 0..count {
+        let start=book.shots[j].start_ns
+        let end=book.shots[j].end_ns
+        while first<book.cues.len() && book.cues[first].end_ns<=start {first+=1}
+        let question=false
+        for i in first..book.cues.len() {
+            let cue=book.cues[i]
+            if cue.start_ns>=end {break}
+            if cue.end_ns>start {
+                book.shots[j].captions.push(i)
+                if cue.text.contains("?") || cue.text.contains("？") {question=true}
+            }
+        }
+        if tracks.sound is .Some(signal) {
+            while at<signal.events.len() {
+                let t=signal.events[at].to_i64()+tracks.audio_start_us*1000
+                if t>=end.to_i64() {break}
+                if t>=start.to_i64() {book.shots[j].onset_ns.push(t.to_u64())}
+                at+=1
+            }
+        }
+        let peak=book.shots[j].peak_change
+        book.shots[j].role_hint=survey_role(j,count,question,peak)
+    }
+}
+
+priv fn survey_description(n:SurveyNote) -> Shot {
+    let motion=if n.peak is .Some(k) {
+        "Largest sampled change inside the shot at frame $k"
+    } else if n.end==n.start+1 {"One frame"} else {"No change on the sampled grid"}
+    let plan=if n.boundary_hint=="local change" {
+        "Check the boundary for a title or foreground change before splitting the background."
+    } else if n.peak.is_some() {
+        "Compare the pictures immediately before and after the peak. Separate subject motion from camera motion."
+    } else {"Inspect the full-size pictures for small movements before using a still."}
+    Shot {start:n.start,end:n.end,key:n.key,label:n.label.clone(),note:n.note.clone(),
+        start_ns:n.start_ns,end_ns:n.end_ns,method:"Review before fitting",motion,plan,
+        lighting:n.look.lighting.clone(),color:std.text.join(n.look.palette,", "),
+        evidence:n.look.evidence.clone(),frames_traced:0,changed_pixels:0,detail_bytes:0}
+}
+
+pub fn notebook(dir:str,src:str,c:Clock,r:Review,obs:Vec<Observation>,looks:Vec<Appearance>,images:Vec<str>,options:Import)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    if looks.len()!=r.shots.len() {fail bloodshot.err(.Verify,"incomplete key picture evidence")}
+    let source=std.path.file_name(src) ?? "input"
+    let clock_hash=time_digest(c)
+    let n=c.pts.len()
+    let sound=Breakdown {source:source.clone(),source_sha256:r.source_sha256.clone(),clock_sha256:clock_hash.clone(),
+        width:c.width,height:c.height,duration_ns:c.ns(n),variable:c.variable,threshold:options.threshold,
+        frames:[],shots:[],looks:[]}
+    if options.sound {
+        inspect_tracks(src,dir,true,options.subtitle,mut sound)?
+    } else if !options.subtitle.is_empty() {
+        let text=bloodshot.read_text_file(local_file(options.subtitle)?)?
+        sound.cues=parse_captions(text) catch {e=>fail bloodshot.err(.Io,"caption: ${e.detail}")}
+        bloodshot.write_text_file("$dir/captions.srt",srt(sound.cues))?
+    }
+    let audio=if !options.sound {"unchecked"} else if sound.audio_included {"included"} else {"absent"}
+    let book=Notebook {source,title:options.book_title.clone(),source_sha256:r.source_sha256.clone(),clock_sha256:clock_hash,
+        decoder:decoder_version()?,width:c.width,height:c.height,aspect_x:c.aspect_x,aspect_y:c.aspect_y,
+        frames:n,duration_ns:c.ns(n),variable:c.variable,audio,cues:sound.cues.clone()}
+    for j in 0..r.shots.len() {book.shots.push(survey_note(c,r,obs,j,looks[j]))}
+    annotate(mut book,sound)
+    let shots:Vec<Shot>=[]
+    for note in book.shots {shots.push(survey_description(note))}
+    bloodshot.write_text_file("$dir/survey.json",std.json.encode_pretty(book))?
+    write_survey_package(dir,book,shots) catch {
+        e=>fail bloodshot.err(.Io,"cannot write the survey VIDEO.md package")
+    }
+    write_notebook(dir,book,c,obs,images)?
+}

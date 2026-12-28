@@ -9,6 +9,7 @@ pub struct Panorama {
     pub width: u64
     pub height: u64
     pub origins: Vec<Option<Origin>> = []
+    pub texels: u64 = 1
 }
 
 pub fn Project.origin(p: Project, key: u64) -> Option<Origin> {
@@ -17,8 +18,8 @@ pub fn Project.origin(p: Project, key: u64) -> Option<Origin> {
 }
 
 pub fn Panorama.validate(s: Panorama, p: Project) fails { bloodshot.Error } {
-    if s.width < 16 || s.height < 16 || s.width < p.clock.width || s.height < p.clock.height ||
-        s.width > 7680 || s.height > 7680 || s.width*s.height > 35389440 ||
+    if (s.texels!=1 && s.texels!=2) || s.width < 16 || s.height < 16 || s.width < p.clock.width || s.height < p.clock.height ||
+        s.width > 7680/s.texels || s.height > 7680/s.texels || s.width*s.height*s.texels*s.texels > 35389440 ||
         s.width%2 != 0 || s.height%2 != 0 || s.origins.len()!=p.plates.len() {
         fail bloodshot.err(.Timeline,"invalid panorama geometry")
     }
@@ -61,10 +62,13 @@ priv fn candidate(p: Project, k: u64, mut s: Panorama) -> Option<Origin> {
     .Some(Origin { x:left.to_u64(), y:top.to_u64() })
 }
 
-priv fn stitch(mut src: bloodshot.VideoSource, p: Project, k: u64, o: Origin, stride: u64, mut strip: Vec<u8>)
+priv fn stitch(mut src: bloodshot.VideoSource, p: Project, k: u64, o: Origin, stride: u64, edge:Borders, mut strip: Vec<u8>)
     -> bool needs { bloodshot.Host } fails { bloodshot.Error } {
     let raw = std.bytes.Bytes.zeroed(src.info.frame_bytes())
     let seen = Vec.filled(strip.len()/4,false)
+    let top=edge.top
+    let bottom=p.clock.height-edge.bottom
+    let fixed=Vec.filled((top+edge.bottom)*p.clock.width*4,0u8)
     let w = p.clock.width
     for i in p.plates[k]..p.poses.len() {
         if p.poses[i].plate!=.Some(k) { break }
@@ -73,7 +77,12 @@ priv fn stitch(mut src: bloodshot.VideoSource, p: Project, k: u64, o: Origin, st
         let oy = (o.y.to_f64()-m.y.round()).to_u64()
         let pixels = raw.slice_mut(0,raw.len())
         read_frame(mut src,i,mut pixels)?
-        for y in 0..p.clock.height {
+        for j in 0..(top+edge.bottom) {
+            let row=if j<top {j} else {bottom+j-top}
+            if i==p.plates[k] {fixed.items.copy_from_slice(j*w*4,pixels,row*w*4,w*4)}
+            else if !same_row(pixels,fixed.view_of(),row,j,w) {return false}
+        }
+        for y in top..bottom {
             let offset = (oy+y)*stride+ox
             for x in 0..w {
                 let at = offset+x
@@ -88,13 +97,160 @@ priv fn stitch(mut src: bloodshot.VideoSource, p: Project, k: u64, o: Origin, st
     true
 }
 
+// LK can lock onto the wrong period in a repeating pattern. A small,
+// *unique* integer displacement is a second hypothesis. The entire shared
+// raster must agree in stitch() before it can replace the original tracker.
+priv fn displacement(a:[u8], b:[u8], w:u64, h:u64) -> Option<Motion> {
+    let answer:Option<Motion> = .None
+    if w<64 || h<64 {return .None}
+    for y in 0..33u64 {
+        for x in 0..33u64 {
+            let matched = true
+            for j in 0..7u64 {
+                let row=(h-33)*j/6
+                for i in 0..7u64 {
+                    let column=(w-33)*i/6
+                    let previous=4*((row+16)*w+column+16)
+                    let current=4*((row+y)*w+column+x)
+                    if a.load_u32_le(previous)!=b.load_u32_le(current) {
+                        matched=false
+                        break
+                    }
+                }
+                if !matched {break}
+            }
+            if matched {
+                if answer.is_some() {return .None}
+                answer=.Some(Motion {x:x.to_f64()-16.0,y:y.to_f64()-16.0,confidence:1.0,inliers:49})
+            }
+        }
+    }
+    answer
+}
+
+priv fn step_of(a:[u8], b:[u8], w:u64, h:u64, mut edge:Borders) -> Option<Motion> {
+    if edge.top+edge.bottom>0 {return screen_motion(a,b,w,h,mut edge)}
+    let direct=displacement(a,b,w,h)
+    if direct is .Some(d) && (d.x!=0.0 || d.y==0.0) {return direct}
+    if screen_motion(a,b,w,h,mut edge) is .Some(d) {return .Some(d)}
+    direct
+}
+
+priv fn translate_run(p:Project,mut src:bloodshot.VideoSource,k:u64,mut edge:Borders) -> Vec<Motion>
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    let first=p.plates[k]
+    let w=p.clock.width
+    let h=p.clock.height
+    if w<64 || h<64 || first+2>=p.poses.len() || p.poses[first+2].plate!=.Some(k) ||
+        p.poses[first].drawing.is_some() || p.poses[first].separated {return []}
+    let even=std.bytes.Bytes.zeroed(src.info.frame_bytes())
+    let odd=std.bytes.Bytes.zeroed(src.info.frame_bytes())
+    let view=even.slice_mut(0,even.len())
+    read_frame(mut src,first,mut view)?
+    let moves:Vec<Motion>=[]
+    let x=0.0
+    let y=0.0
+    for i in (first+1)..p.poses.len() {
+        if p.poses[i].plate!=.Some(k) {break}
+        if p.poses[i].drawing.is_some() || p.poses[i].separated {return []}
+        let shift=if (i-first)%2==1 {
+            let next=odd.slice_mut(0,odd.len())
+            read_frame(mut src,i,mut next)?
+            step_of(even.view_of(),next,w,h,mut edge)
+        } else {
+            let next=even.slice_mut(0,even.len())
+            read_frame(mut src,i,mut next)?
+            step_of(odd.view_of(),next,w,h,mut edge)
+        }
+        if shift is .Some(d) {
+            x+=d.x
+            y+=d.y
+            if x.abs()>w.to_f64()*0.5 || y.abs()>h.to_f64()*0.5 {return []}
+            moves.push(Motion {x,y,confidence:d.confidence,inliers:d.inliers})
+        } else {return []}
+    }
+    move moves
+}
+
+// Keep the similarity estimates untouched unless the exact overlap test passes.
+priv fn replace_steps(mut p:Project,k:u64,steps:Vec<Motion>) -> Vec<Motion> {
+    let old:Vec<Motion>=[]
+    for j in 0..steps.len() {
+        let i=p.plates[k]+1+j
+        old.push(p.poses[i].motion)
+        p.poses[i].motion=steps[j]
+    }
+    move old
+}
+
+test "integer displacement finds reversed motion and rejects featureless matches" {
+    let a=Vec.filled(64*64*4,0u8)
+    let b=Vec.filled(64*64*4,0u8)
+    assert displacement(a.view_of(),b.view_of(),64,64).is_none()
+    for y in 0..64u64 {
+        for x in 0..64u64 {
+            let at=4*(y*64+x)
+            a[at]=x.to_u8()
+            a[at+1]=y.to_u8()
+            b[at]=(x+3).to_u8()
+            b[at+1]=(y+5).to_u8()
+        }
+    }
+    let f=displacement(a.view_of(),b.view_of(),64,64) ?? Motion {}
+    let r=displacement(b.view_of(),a.view_of(),64,64) ?? Motion {}
+    assert f.x== -3.0 && f.y== -5.0 && f.inliers==49
+    assert r.x==3.0 && r.y==5.0
+}
+
+
+// Linear texture filtering can borrow one level from a high-contrast
+// neighbour as the viewport moves. On small scrolling canvases centre
+// each output sample inside a 2 × 2 block of identical texels.
+priv fn write_pan(mut enc:bloodshot.Encoder,s:Panorama,pixels:[u8])
+    needs {bloodshot.Host,std.sys.Process} fails {bloodshot.Error} {
+    if s.texels==1 {enc.write_frame(pixels)?;return}
+    let twice=Vec.filled(s.width*s.height*16,0u8)
+    for y in 0..s.height {
+        for x in 0..s.width {
+            let pt=(y*s.width+x)*4
+            for j in 0..2u64 {
+                let dst=((y*2+j)*s.width+x)*8
+                for c in 0..4u64 {
+                    twice[dst+c]=pixels[pt+c]
+                    twice[dst+4+c]=pixels[pt+c]
+                }
+            }
+        }
+    }
+    enc.write_frame(twice.view_of())?
+}
+
 pub fn extend_pans(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
     needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
     let spec = canvas(p.clock.width,p.clock.height)?
     let s = Panorama { width:spec.width_px.to_u64(), height:spec.height_px.to_u64() }
     let any = false
+    let previous:Vec<Vec<Motion>>=[]
+    let borders:Vec<Borders>=[]
+    let roll=p.rolls.len()
     for k in 0..p.plates.len() {
         let slot = candidate(p,k,mut s)
+        let backup:Vec<Motion>=[]
+        let edge=Borders {}
+        if slot.is_none() || (p.plates[k]+1<p.poses.len() && p.poses[p.plates[k]+1].motion.x.abs()<0.05) {
+            let moves=translate_run(p,mut src,k,mut edge)?
+            let fixed=edge.top+edge.bottom>0
+            let room=roll<16 && p.pieces.len()+p.plates.len()*2<=8192 &&
+                padded_size(p.clock.width)*padded_size(std.num.max(edge.top,edge.bottom))<=8388608
+            if !moves.is_empty() && ((!fixed && slot.is_none()) || (fixed && room)) {
+                backup=replace_steps(mut p,k,moves)
+                slot=candidate(p,k,mut s)
+                if slot.is_none() {let _=replace_steps(mut p,k,backup)}
+            }
+        }
+        if backup.is_empty() || slot.is_none() {edge=Borders {}}
+        borders.push(edge)
+        previous.push(move backup)
         if slot.is_some() { any=true }
         s.origins.push(slot)
     }
@@ -112,27 +268,34 @@ pub fn extend_pans(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
     let old = open_plates(dir,p)?
     defer old.close()
     let raw = std.bytes.Bytes.zeroed(old.info.frame_bytes())
-    let wide = canvas(s.width,s.height)?
+    if s.width<=2048 && s.height<=2048 && s.width*s.height<=2097152 {
+        for edge in borders {
+            if edge.top+edge.bottom>0 {s.texels=2;break}
+        }
+    }
+    let wide = canvas(s.width*s.texels,s.height*s.texels)?
     let options = bloodshot.RenderOptions { format:.MovLosslessRgb, backend:.Ffmpeg }
     let path = "$dir/expanded.mov"
     let enc = bloodshot.Encoder.open(path,wide,[],options)?
     let changed = false
     try {
         for k in 0..p.plates.len() {
-            let strip = Vec.filled(wide.frame_bytes(),255u8)
+            let strip = Vec.filled(s.width*s.height*4,255u8)
             if s.origins[k] is .Some(o) {
-                if stitch(mut src,p,k,o,s.width,mut strip)? {
+                if stitch(mut src,p,k,o,s.width,borders[k],mut strip)? {
+                    fixed_graphics(mut p,k,borders[k],roll)
                     for i in p.plates[k]..p.poses.len() {
                         if p.poses[i].plate!=.Some(k) { break }
                         let m = p.poses[i].motion
                         p.poses[i].motion = Motion { x:m.x.round(),y:m.y.round(),confidence:m.confidence,inliers:m.inliers }
                     }
-                    enc.write_frame(strip.view_of())?
+                    write_pan(mut enc,s,strip.view_of())?
                     changed = true
                     continue
                 }
+                let _=replace_steps(mut p,k,previous[k])
                 s.origins[k] = .None
-                strip = Vec.filled(wide.frame_bytes(),255u8)
+                strip = Vec.filled(s.width*s.height*4,255u8)
             }
             let view = raw.slice_mut(0,raw.len())
             read_frame(mut old,k,mut view)?
@@ -140,7 +303,7 @@ pub fn extend_pans(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
             for y in 0..spec.height_px.to_u64() {
                 strip.items.copy_from_slice(y*s.width*4,view,y*row,row)
             }
-            enc.write_frame(strip.view_of())?
+            write_pan(mut enc,s,strip.view_of())?
         }
     } catch { e => { enc.abort(); fail e } }
     enc.close()?
@@ -183,6 +346,12 @@ test "panorama dimensions and origin count are checked before opening the reel" 
     assert (try s.validate(p)).is_err()
     s.origins[0]=.Some(Origin { x:8,y:0 })
     assert (try s.validate(p)).is_ok()
+    s.texels=0
+    assert (try s.validate(p)).is_err()
+    s.texels=2
+    s.width=std.u64.MAX
+    assert (try s.validate(p)).is_err()
+    s.texels=1
     s.width=89
     assert (try s.validate(p)).is_err()
     s.width=7680

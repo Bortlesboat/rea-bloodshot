@@ -19,7 +19,7 @@ test "VIDEO.md maps two shots and preserves fractional boundaries" {
             std.sys.write_text("out/frames/$i-first.png", "first")?
             std.sys.write_text("out/frames/$i-last.png", "last")?
         }
-        write_videomd("out", filename, sha, shots)?
+        write_package("out", filename, sha, shots, [], [])?
         let card = std.sys.Fs.read_text("out/VIDEO.md")?
         assert card.contains("file: ${std.json.encode(filename)}")
         assert card.contains("sha256: \"$sha\"")
@@ -52,7 +52,7 @@ test "VIDEO.md keeps filenames in one scalar and quotes numeric hashes" {
         std.sys.Fs.make_dir_all("case/frames")?
         std.sys.write_text("case/frames/1-first.png", "first")?
         std.sys.write_text("case/frames/1-last.png", "last")?
-        write_videomd("case", filename, sha, [video_sample(0, 1, 0, 1)])?
+        write_package("case", filename, sha, [video_sample(0, 1, 0, 1)], [], [])?
         let card = std.sys.Fs.read_text("case/VIDEO.md")?
         assert card.contains("file: \"🌊: #1\\n---\\nshots: 8\\u2028.mp4\"")
         assert card.contains("sha256: \"$sha\"")

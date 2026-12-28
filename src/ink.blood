@@ -1,0 +1,355 @@
+namespace rea
+
+/// Full-circle hue in 256 steps. Fixed point rounding keeps the bin tests
+/// identical at both sides of zero. Dark and nearly neutral pixels are not ink.
+priv fn hue_bin(r:i64,g:i64,b:i64) -> Option<u64> {
+    let v=std.num.max(r,std.num.max(g,b))
+    let d=v-std.num.min(r,std.num.min(g,b))
+    if v<32 || d==0 || d*even_pixel(1044480.0/v.to_f64())+2048<14*4096 {return .None}
+    let n=if v==r {g-b} else if v==g {b-r+2*d} else {r-g+4*d}
+    let t=n*even_pixel(1048576.0/(6*d).to_f64())+2048
+    .Some((((t+1048576)/4096)%256).to_u64())
+}
+
+@inline priv fn hue_in_range(rgb:u32,wanted:u64,degrees:u64) -> bool {
+    let .Some(h)=hue_bin((rgb>>16).to_i64(),((rgb>>8)&255).to_i64(),(rgb&255).to_i64()) else {return false}
+    let delta=if h>wanted {h-wanted} else {wanted-h}
+    std.num.min(delta,256-delta)*360<=degrees*256
+}
+
+test "ink selection wraps at red and excludes the opposite hue, grays and shadows" {
+    assert hue_in_range(0xff0000u32,0,15) && hue_in_range(0xff0008u32,0,15)
+    assert !hue_in_range(0xffff00u32,0,15) && !hue_in_range(0x00ffffu32,0,15)
+    assert !hue_in_range(0xf5f5f5u32,0,15) && !hue_in_range(0x180000u32,0,15)
+}
+
+/// The median of each channel along all four edges is a conservative
+/// default for flat artwork. A caller can specify the surface explicitly.
+priv fn surface_ink(px:[u8],w:u64,h:u64) -> u32 {
+    let tones:Vec<u8>=[]
+    let color=0u32
+    for j in 0..3u64 {
+        tones.clear()
+        for x in 0..w {
+            tones.push(px[x*4+j])
+            tones.push(px[((h-1)*w+x)*4+j])
+        }
+        for y in 0..h {
+            tones.push(px[y*w*4+j])
+            tones.push(px[((y+1)*w-1)*4+j])
+        }
+        tones.sort()
+        let value=(tones[w+h].to_u32()+tones[w+h-1].to_u32())/2
+        color|=value<<(8*j).to_u32()
+    }
+    color
+}
+
+priv struct Island {
+    tag:u32=0
+    area:u64=0
+    x0:u64=4294967295
+    y0:u64=4294967295
+    x1:u64=0
+    y1:u64=0
+    sx:u64=0
+    sy:u64=0
+    distance:f64=0.0
+}
+
+priv fn Island.window(item:Island) -> Window {
+    Window {x:item.x0,y:item.y0,w:item.x1-item.x0,h:item.y1-item.y0}
+}
+
+priv fn Island.include(a:Island,b:Island) -> Island {
+    Island {x0:std.num.min(a.x0,b.x0),y0:std.num.min(a.y0,b.y0),x1:std.num.max(a.x1,b.x1),
+        y1:std.num.max(a.y1,b.y1),area:a.area+b.area}
+}
+
+/// Nonrecursive flood fill. Labels are local to the current search window.
+/// Zero means protected, one means unvisited, larger numbers identify islands.
+priv fn flood(mut marks:Vec<u32>,bounds:Window,first:u64,tag:u32,mut queue:Vec<u32>) -> Island {
+    let item=Island {tag}
+    queue.clear()
+    queue.push(first.to_u32())
+    marks[first]=tag
+    let i=0u64
+    while i<queue.len() {
+        let k=queue[i].to_u64()
+        let row=k/bounds.w
+        let col=k%bounds.w
+        let x=bounds.x+col
+        let y=bounds.y+row
+        item.x0=std.num.min(x,item.x0)
+        item.y0=std.num.min(y,item.y0)
+        item.x1=std.num.max(x+1,item.x1)
+        item.y1=std.num.max(y+1,item.y1)
+        item.sx+=x
+        item.sy+=y
+        let top=if row>0 {row-1} else {0u64}
+        let left=if col>0 {col-1} else {0u64}
+        for r in top..std.num.min(row+2,bounds.h) {
+            for z in left..std.num.min(col+2,bounds.w) {
+                let at=r*bounds.w+z
+                if marks[at]==1 {marks[at]=tag;queue.push(at.to_u32())}
+            }
+        }
+        i+=1
+    }
+    item.area=queue.len()
+    item
+}
+
+priv struct Trail {
+    full:Option<Window>=.None
+    last:u64=0
+    area:u64=0
+    anchor:u64=0
+    ax:f64=0.0
+    ay:f64=0.0
+    vx:f64=0.0
+    vy:f64=0.0
+}
+
+priv fn Trail.update(mut t:Trail,i:u64,rect:Window,seen:u64) {
+    let x=rect.x.to_f64()+rect.w.to_f64()*0.5
+    let y=rect.y.to_f64()+rect.h.to_f64()*0.5
+    if t.full.is_some() {
+        t.vx=(x-t.ax)/(i-t.anchor).to_f64()
+        t.vy=(y-t.ay)/(i-t.anchor).to_f64()
+    }
+    if t.full.is_none() || i-t.anchor>=8 {t.anchor=i;t.ax=x;t.ay=y}
+    t.full=.Some(rect)
+    t.last=i
+    t.area=std.num.max(t.area,seen)
+}
+
+@derive(Copy)
+priv struct Footprint { rect:Window, seen:u64, confidence:f64 }
+
+/// Match the last complete silhouette, keeping both visible fragments
+/// during a crossing. Never learn velocity from a clipped centroid.
+priv fn subject_ink(mut marks:Vec<u32>,bounds:Window,seed:Window,minimum:u64,guide:bool,largest:bool,
+    i:u64,mut trail:Trail) -> Option<Footprint> fails {bloodshot.Error} {
+    let old=trail.full ?? seed
+    let w=old.w.to_f64()
+    let h=old.h.to_f64()
+    let left=old.x.to_f64()+trail.vx*(i-trail.last).to_f64()
+    let top=old.y.to_f64()+trail.vy*(i-trail.last).to_f64()
+    let winner=Island {}
+    let best=1.25
+    let count=0u64
+    let tag=1u32
+    let queue:Vec<u32>=[]
+    let near:Vec<Island>=[]
+    for at in 0..marks.len() {
+        if marks[at]!=1 {continue}
+        if guide && !largest {winner.area+=1;continue}
+        tag+=1
+        let part=flood(mut marks,bounds,at,tag,mut queue)
+        let x=part.sx.to_f64()/part.area.to_f64()
+        let y=part.sy.to_f64()/part.area.to_f64()
+        if guide || trail.full.is_none() {
+            if part.area>=minimum && (guide || (x>=left && y>=top && x<left+w && y<top+h)) {
+                count+=1
+                if part.area>winner.area {winner=part}
+            }
+        } else {
+            let dx=(x-left)/w-0.5
+            let dy=(y-top)/h-0.5
+            part.distance=std.f64.sqrt(dx*dx+dy*dy)
+            if part.distance<best && part.area>=minimum && part.area*100<=trail.area*185 &&
+                (part.x1-part.x0)*100<=old.w*155 && (part.y1-part.y0)*100<=old.h*155 {
+                best=part.distance
+                winner=part.clone()
+            }
+            if part.distance<0.75 {
+                if near.len()>=65536 {fail usage("too many ink fragments, use a smaller moving guide")}
+                near.push(part)
+            }
+        }
+    }
+    if winner.area<minimum {return .None}
+    if guide {
+        if largest {
+            for at in 0..marks.len() {if marks[at]!=winner.tag {marks[at]=0}}
+        }
+        let confidence=std.num.min(1.0,winner.area.to_f64()/std.num.max(1u64,trail.area).to_f64())
+        trail.area=winner.area
+        return .Some(Footprint {rect:bounds,seen:winner.area,confidence})
+    }
+    let confidence=if trail.full.is_some() {std.num.max(0.0,1.0-best)} else if count==1 {1.0} else {0.5}
+    let accepted=Vec.filled(tag.to_u64()+1,0u8)
+    accepted[winner.tag.to_u64()]=1
+    if winner.area*100<trail.area*96 {
+        near.sort_by_key { a:Island => (a.distance*1000000000.0).to_u64() }
+        for part in near {
+            if accepted[part.tag.to_u64()]==1 {continue}
+            let group=winner.include(part)
+            if (group.x1-group.x0)*10<=old.w*11 && (group.y1-group.y0)*10<=old.h*11 &&
+                group.area*100<=trail.area*108 {
+                accepted[part.tag.to_u64()]=1
+                winner=group
+            }
+        }
+        confidence=std.num.min(0.55,confidence)
+    }
+    for at in 0..marks.len() {if accepted[marks[at].to_u64()]==0 {marks[at]=0}}
+    let rect=winner.window()
+    if trail.full.is_some() && (winner.area*100<trail.area*96 || rect.w*100<old.w*94 || rect.h*100<old.h*94) {
+        rect.w=std.num.max(rect.w,old.w)
+        rect.h=std.num.max(rect.h,old.h)
+        rect.x=std.num.max(winner.x1,rect.w)-rect.w
+        rect.y=std.num.max(winner.y1,rect.h)-rect.h
+        rect.x=std.num.max(rect.x,clamp_origin(left,std.num.min(winner.x0,bounds.w-rect.w)))
+        rect.y=std.num.max(rect.y,clamp_origin(top,std.num.min(winner.y0,bounds.h-rect.h)))
+        confidence=std.num.min(0.55,confidence)
+    } else {trail.update(i,rect,winner.area)}
+    .Some(Footprint {rect,seen:winner.area,confidence})
+}
+
+priv fn track_color(code:str) -> u32 fails {bloodshot.Error} {
+    let value=if code.starts_with("#") {code[1..]} else {code}
+    if value.len()!=6 {fail usage("use an RRGGBB color")}
+    read_ink(value)?.rgb
+}
+
+priv fn read_guide(path:str,c:Clock,span:RangeOfFrames,mut data:Detections)
+    -> Vec<Option<Window>> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let samples=Vec.filled(c.pts.len(),Option.None<Window>)
+    if path.is_empty() {return move samples}
+    let text=bloodshot.read_text_file(local_file(path)?)?
+    let guide=std.json.decode<Detections>(text) catch {e=>fail usage("guide: ${e.format()}")}
+    if guide.version!=1 || guide.source_sha256!=data.source_sha256 || guide.clock_sha256!=data.clock_sha256 {
+        fail usage("guide and take have different source, clock or version")
+    }
+    if guide.positions.is_empty() {fail usage("empty guide")}
+    for sample in guide.positions {
+        let i=sample.frame
+        if i<span.first || i>=span.stop || samples[i].is_some() {
+            fail usage("guide frames must be distinct and in the selected shot")
+        }
+        samples[i]=.Some(checked_window([sample.x,sample.y,sample.width,sample.height],c)?)
+    }
+    data.issues=move guide.issues
+    move samples
+}
+
+priv fn select_ink(px:[u8],w:u64,bounds:Window,ink:u32,hue:u64,o:Selection) -> Vec<u32> {
+    let floor=(o.value_floor ?? 32).to_u8()
+    let marks=Vec.filled(bounds.w*bounds.h,0u32)
+    for row in 0..bounds.h {
+        let start=(row+bounds.y)*w+bounds.x
+        for col in 0..bounds.w {
+            let k=(start+col)*4
+            let rgb=px.load_u32_le(k)&0xffffffu32
+            let inside=if o.degrees>0 {
+                (px[k]>=floor || px[k+1]>=floor || px[k+2]>=floor) && hue_in_range(rgb,hue,o.degrees)
+            }
+                else if o.tolerance==0 {rgb==ink} else {near_ink(px,k,ink,o.tolerance)}
+            if inside {marks[row*bounds.w+col]=1}
+        }
+    }
+    move marks
+}
+
+priv fn ink_matte(px:[u8],c:Clock,seed:Window,guide:Option<Window>,o:Selection,i:u64,
+    ink:u32,hue:u64,surface:u32,mut trail:Trail,mut data:Detections,mut labels:Vec<u8>) fails {bloodshot.Error} {
+    // Protect every other color. White overwrites gray only inside the
+    // selected bounds. Positive ink matches elsewhere do not authorize edits.
+    for j in 0..c.width*c.height {
+        let k=4*j
+        let match_surface=if o.tolerance==0 {(px.load_u32_le(k)&0xffffffu32)==surface}
+            else {near_ink(px,k,surface,o.tolerance)}
+        let v=if match_surface {128u8} else {0u8}
+        labels[k]=v;labels[k+1]=v;labels[k+2]=v
+    }
+    let guided= !o.guide.is_empty()
+    if guided && guide.is_none() {mark_issue(mut data,i,"missing guide observation")?;return}
+    let bounds=guide ?? Window {x:0,y:0,w:c.width,h:c.height}
+    let marks=select_ink(px,c.width,bounds,ink,hue,o)
+    let .Some(hit)=subject_ink(mut marks,bounds,seed,o.min_area,guided,o.largest,i,mut trail)? else {
+        mark_issue(mut data,i,if guided {"insufficient ink inside the guide"} else {"missing ink"})?
+        return
+    }
+    if hit.confidence<(if guided {0.55} else {0.6}) {
+        mark_issue(mut data,i,if guided {"ink coverage dropped inside the guide"} else {"review split or ambiguous ink"})?
+    }
+    let cut_edge=false
+    for row in 0..bounds.h {
+        let start=(row+bounds.y)*c.width+bounds.x
+        for col in 0..bounds.w {
+            if marks[row*bounds.w+col]==0 {continue}
+            let k=4*(start+col)
+            labels[k]=255;labels[k+1]=255;labels[k+2]=255
+            if guided && o.largest && ((row==0 && bounds.y>0) ||
+                (row+1==bounds.h && bounds.y+bounds.h<c.height) ||
+                (col==0 && bounds.x>0) || (col+1==bounds.w && bounds.x+bounds.w<c.width)) {
+                cut_edge=true
+            }
+        }
+    }
+    if cut_edge {mark_issue(mut data,i,"selected ink touches the guide edge, inspect clipping")?}
+    let rect=hit.rect
+    data.positions.push(Detection {frame:i,x:rect.x,y:rect.y,width:rect.w,height:rect.h,rgb:ink,
+        background:surface,visible_px:hit.seen,confidence:.Some(hit.confidence)})
+}
+
+priv fn track_ink(c:Clock,span:RangeOfFrames,seed:Window,source:str,o:Selection,mut data:Detections)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let ink=track_color(o.ink)?
+    let hue=0u64
+    if o.degrees>0 {
+        let .Some(value)=hue_bin((ink>>16).to_i64(),((ink>>8)&255).to_i64(),(ink&255).to_i64()) else {
+            fail usage("choose a bright chromatic ink for hue selection")
+        }
+        hue=value
+    }
+    let background=if o.surface.is_empty() {0u32} else {track_color(o.surface)?}
+    let samples=read_guide(o.guide,c,span,mut data)?
+    let path="${o.output}/mask.mov"
+    let n=c.width*c.height*4
+    let proof=Fingerprints {width:c.width,height:c.height,hashes:[]}
+    let trail=Trail {}
+    let pipe=plane_reader(source,"bgra",false)?
+    try {
+        let movie=Movie.new(c.width,c.height,c.den)?
+        movie.display(c)
+        let fd=std.sys.Fs.open(path,.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd,movie.start())?
+        let raw=std.bytes.Bytes.with_capacity(n)
+        let labels=Vec.filled(n,0u8)
+        for k in 0..c.width*c.height {labels[k*4+3]=255}
+        for i in 0..c.pts.len() {
+            let pixels=read_planes(mut pipe,mut raw,n)?
+            if i==span.first {
+                if o.surface.is_empty() {background=surface_ink(pixels,c.width,c.height)}
+                let codes=[(background&255).to_u8(),((background>>8)&255).to_u8(),(background>>16).to_u8()]
+                if near_ink(codes,0,ink,2*o.tolerance) {fail usage("ink and surface thresholds overlap")}
+            }
+            if i>=span.first && i<span.stop {
+                ink_matte(pixels,c,seed,samples[i],o,i,ink,hue,background,mut trail,mut data,mut labels)?
+            } else if i==span.stop {
+                for k in 0..c.width*c.height {fill_ink(mut labels,k*4,0u32)}
+            }
+            proof.hashes.push(digest(labels.view_of()))
+            let encoded=png(labels,c.width,c.height)
+            std.sys.Fs.write_all(fd,movie.packet(encoded.len(),exposure(c,i)?)?)?
+            std.sys.Fs.write_all(fd,encoded)?
+        }
+        check_reader(mut pipe,mut raw)?
+        std.sys.Fs.write_all(fd,movie.finish()?)?
+    } catch {
+        MovieError {detail} => {pipe.abort();fail bloodshot.err(.Encode,detail)}
+        std.sys.IoError {..} => {pipe.abort();fail bloodshot.err(.Io,"cannot write tracked matte")}
+        bloodshot.Error {kind,detail} => {pipe.abort();fail bloodshot.err(kind,detail)}
+    }
+    finish_reader(move pipe)?
+    insist(compare(c,proof,probe(path)?,fingerprints(path)?)?)?
+    data.mask_sha256=.Some(file_digest(path)?)
+    let selection=InkSelection {ink:o.ink.clone(),tolerance:o.tolerance,min_value:o.value_floor ?? 32,largest:o.largest}
+    if !o.surface.is_empty() {selection.background=.Some(o.surface.clone())}
+    if o.degrees>0 {selection.hue_range=.Some(o.degrees)}
+    data.selection=.Some(move selection)
+}

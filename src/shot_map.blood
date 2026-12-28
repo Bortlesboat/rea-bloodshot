@@ -1,0 +1,126 @@
+namespace rea
+
+// The direct-film adapter is compiled in the author's workspace. The
+// importer only needs this versioned JSON interchange, never film code.
+@derive(std.Json)
+priv struct ShotBeat {
+    name: str
+    at_ns: u64
+}
+
+@derive(std.Json)
+priv struct ShotMap {
+    version: u64
+    title: str
+    fps: u64
+    frames: u64
+    duration_ns: u64
+    cuts: Vec<u64>
+    beats: Vec<ShotBeat> = []
+}
+
+priv fn map_rate(value: u64) -> bloodshot.Fps fails { bloodshot.Error } {
+    if value <= 240 {
+        let rate = value.to_u32()
+        if rate >= 1u32 && rate <= 240u32 { return bloodshot.Fps(rate) }
+    }
+    fail bloodshot.err(.Cli, "shot map needs a Bloodshot frame rate from 1 to 240")
+}
+
+// Compare every presentation and the final exposure. Quantized container
+// clocks (e.g. millisecond WebM) can drift by one tick relative to frame
+// zero. Never accept a drift of more than a quarter of a frame.
+priv fn authored_review(map: ShotMap, clock: Clock, hash: str) -> Review fails { bloodshot.Error } {
+    if map.version != 1 { fail bloodshot.err(.Cli, "unknown shot map version") }
+    let fps = map_rate(map.fps)?
+    let n = clock.pts.len()
+    if n == 0 || n != map.frames || map.duration_ns == 0 ||
+        map.duration_ns > bloodshot.frame_to_ns(n+1, fps) ||
+        bloodshot.total_frames_for(map.duration_ns, fps) != n {
+        fail bloodshot.err(.Verify, "shot map frame count or duration does not match the film")
+    }
+    let tick = 1 + (clock.num * 1000000000) / clock.den
+    let tolerance = std.num.min(tick, bloodshot.frame_step_ns(fps) / 4)
+    for i in 0..(n+1) {
+        let actual = clock.ns(i)
+        let expected = bloodshot.frame_to_ns(i, fps)
+        if std.num.max(actual, expected) - std.num.min(actual, expected) > tolerance {
+            fail bloodshot.err(.Verify, "shot map clock differs at boundary $i")
+        }
+    }
+    let review = Review { source_sha256: hash.clone(), shots: [Mark { start: 0 }] }
+    let previous = 0u64
+    for cut in map.cuts {
+        if cut >= map.duration_ns { fail bloodshot.err(.Cli, "shot map cut outside film") }
+        let frame = bloodshot.cut_frame(cut, fps)
+        if frame <= previous || frame >= n {
+            fail bloodshot.err(.Cli, "shot map cuts must start distinct, increasing shots within the film")
+        }
+        review.shots.push(Mark { start: frame })
+        previous = frame
+    }
+    // Only cuts split the film. A beat becomes a note in the shot that owns
+    // its first displayed frame and can name a shot that starts there.
+    let j = 0u64
+    let last = 0u64
+    for beat in map.beats {
+        if beat.at_ns < last || beat.at_ns >= map.duration_ns || beat.name.trim().is_empty() || beat.name.len() > 512 {
+            fail bloodshot.err(.Cli, "shot map needs ordered, named beats within the film")
+        }
+        last = beat.at_ns
+        let f = bloodshot.cut_frame(beat.at_ns, fps)
+        if f >= n { fail bloodshot.err(.Cli, "shot map beat has no displayed frame") }
+        while j+1 < review.shots.len() && review.shots[j+1].start <= f { j += 1 }
+        if review.shots[j].start == f && review.shots[j].label.is_empty() {
+            review.shots[j].label = beat.name.clone()
+        }
+        let note = review.shots[j].note.clone()
+        let line = "F$f — ${beat.name}"
+        review.shots[j].note = if note.is_empty() { line.clone() } else { "$note\n$line" }
+        if review.shots[j].note.len() > 8192 { fail bloodshot.err(.Cli, "too many beat notes in shot ${j+1}") }
+    }
+    move review
+}
+
+pub fn load_shot_map(path: str, clock: Clock, hash: str) -> Review needs { std.sys.Fs } fails { bloodshot.Error } {
+    let body = bloodshot.read_text_file(local_file(path)?)?
+    let map = std.json.decode<ShotMap>(body) catch { e => fail bloodshot.err(.Cli, "shot map: ${e.format()}") }
+    authored_review(map, clock, hash)?
+}
+
+priv fn map_clock() -> Clock {
+    Clock {width:64,height:64,codec:"h264",format:"yuv420p",num:1,den:1000,
+        pts:[-30i64,10,50],duration:120,variable:false}
+}
+
+priv fn example_map() -> ShotMap {
+    ShotMap {version:1,title:"Test",fps:25,frames:3,duration_ns:120000000,cuts:[40000000],
+        beats:[ShotBeat {at_ns:0,name:"First"},ShotBeat {at_ns:40000000,name:"Second"},
+            ShotBeat {at_ns:40000001,name:"Inside"}]}
+}
+
+test "authored cuts honor the first exposed pose and internal beats stay notes" {
+    let r = authored_review(example_map(), map_clock(), "clip")?
+    assert r.starts("clip",3)? == [0u64,1]
+    assert r.shots[0].label == "First" && r.shots[1].label == "Second"
+    assert r.shots[1].note == "F1 — Second\nF2 — Inside"
+    let sub = authored_review(ShotMap {cuts:[40000001], ..example_map()}, map_clock(), "film")?
+    assert sub.starts("film",3)? == [0u64,2] && sub.shots[1].label == "Inside"
+    assert !(try sub.starts("clip",3)).is_ok()
+}
+
+test "authored timelines reject clock drift, ambiguous cuts and invisible beats" {
+    let c = map_clock()
+    let m = example_map()
+    let coarse = Clock {pts:[-30i64,11,50], ..map_clock()}
+    assert (try authored_review(m,coarse,"film")).is_ok()
+    assert !(try authored_review(m,Clock {pts:[-30i64,12,50], ..map_clock()},"film")).is_ok()
+    assert !(try authored_review(m,Clock {duration:125, ..map_clock()},"film")).is_ok()
+    assert !(try authored_review(ShotMap {fps:24, ..example_map()},c,"film")).is_ok()
+    assert !(try authored_review(ShotMap {fps:4294967321, ..example_map()},c,"film")).is_ok()
+    assert !(try authored_review(ShotMap {cuts:[1,40000000], ..example_map()},c,"film")).is_ok()
+    assert !(try authored_review(ShotMap {cuts:[0], ..example_map()},c,"film")).is_ok()
+    assert !(try authored_review(ShotMap {cuts:[80000001], ..example_map()},c,"film")).is_ok()
+    assert !(try authored_review(ShotMap {beats:[ShotBeat {at_ns:80000001,name:"Late"}], ..example_map()},c,"film")).is_ok()
+    assert !(try authored_review(ShotMap {duration_ns:std.u64.MAX, ..example_map()},c,"film")).is_ok()
+}

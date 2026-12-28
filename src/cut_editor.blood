@@ -1,0 +1,77 @@
+namespace rea
+
+/// A source-bound edit list and one lightweight preview per presentation.
+/// Write the embedded pictures in order so a long survey never holds an
+/// uncompressed reel in memory. The output is silent and works offline.
+@derive(std.Json)
+priv struct EditSamples {
+    title:str
+    width:u64
+    height:u64
+    ns:Vec<u64>=[]
+    colors:Vec<str>=[]
+    change:Vec<u64>=[]
+}
+
+priv fn editor_index(review:Review,c:Clock,samples:Vec<Observation>,title:str) -> str {
+    let reel=EditSamples {title:title.clone(),width:c.width,height:c.height}
+    for i in 0..samples.len() {
+        reel.ns.push(c.ns(i))
+        reel.colors.push(samples[i].color.clone())
+        reel.change.push((std.num.min(1.0,samples[i].change)*10000.0).round().to_u64())
+    }
+    reel.ns.push(c.ns(c.pts.len()))
+    let json="{\"review\":${std.json.encode(review)},\"reel\":${std.json.encode(reel)}}"
+    json.replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
+}
+
+priv fn review_size(c:Clock) -> (u64,u64) {
+    let ratio=c.width.to_f64()*c.aspect_x.to_f64()/(c.height.to_f64()*c.aspect_y.to_f64())
+    let n=c.pts.len()
+    let edge=if n<=4000 {512.0} else if n<=12000 {320.0} else {192.0}
+    let w=std.num.min(edge,edge*ratio)
+    let h=std.num.min(edge,edge/ratio)
+    (std.num.max(2u64,w.round().to_u64()),std.num.max(2u64,h.round().to_u64()))
+}
+
+pub fn write_cut_editor(dir:str,src:str,review:Review,c:Clock,samples:Vec<Observation>)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let tmp=scratch(dir)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let (w,h)=review_size(c)
+    let path=tmp.replace("%","%%")
+    let _=tool("ffmpeg",["-nostdin","-v","error","-xerror","-n","-filter_threads","1",
+        "-protocol_whitelist","file","-i",src.clone(),"-map","0:v:0","-an","-sn","-dn",
+        "-vf","scale=$w:$h:flags=lanczos,setsar=1","-fps_mode","passthrough","-threads:v","2",
+        "-c:v","mjpeg","-pix_fmt","yuvj420p","-q:v","5","-start_number","0","$path/f%d.jpg"],1048576)?
+    let n=c.pts.len()
+    if (try std.sys.Fs.stat("$tmp/f$n.jpg")).is_ok() {fail bloodshot.err(.Verify,"extra preview pictures")}
+    let chunks=CUT_EDITOR.split("@@PICTURES@@")
+    if chunks.len()!=2 || !chunks[0].contains("@@SHOT_DATA@@") {fail bloodshot.err(.Verify,"invalid cut template")}
+    let head=chunks[0].replace("@@SHOT_DATA@@",editor_index(review,c,samples,std.path.file_name(src) ?? "Source"))
+    try {
+        let fd=std.sys.Fs.open("$dir/cuts.html",.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd,std.bytes.of_str(head))?
+        let total=0u64
+        let prior=""
+        for i in 0..n {
+            let bytes=std.sys.Fs.read("$tmp/f$i.jpg")?
+            if bytes.is_empty() {fail bloodshot.err(.Verify,"missing preview picture $i")}
+            let encoded=std.enc.base64_str(bytes,.Standard)
+            if i!=0 {std.sys.Fs.write_all(fd,b",")?}
+            if i!=0 && encoded==prior {
+                std.sys.Fs.write_all(fd,b"null")?
+                continue
+            }
+            total+=encoded.len()
+            if total>268435456 {fail bloodshot.err(.Cli,"inline preview exceeds 256 MiB, use a storyboard or survey a shorter clip")}
+            std.sys.Fs.write_all(fd,std.bytes.of_str("\"$encoded\""))?
+            prior=move encoded
+        }
+        std.sys.Fs.write_all(fd,std.bytes.of_str(chunks[1]))?
+    } catch {
+        std.sys.IoError {..}=>fail bloodshot.err(.Io,"cannot read preview frames or write the cut editor")
+        bloodshot.Error {kind,detail}=>fail bloodshot.err(kind,detail)
+    }
+}

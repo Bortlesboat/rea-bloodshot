@@ -5,7 +5,7 @@ umask 077
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 . "$root/scripts/environment"
 if [[ $# == 0 || ! -f "$1/main.blood" ]]; then
-    echo "Usage: rea direct DIRECTORY [--build|--build-to FILE|--dev|--test|--check|--lint] [--] [film arguments]" >&2
+    echo "Usage: rea direct DIRECTORY [--build|--build-to FILE|--dev|--shot-map|--test|--check|--lint] [--] [film arguments]" >&2
     exit 2
 fi
 source_dir="$(cd -- "$1" && pwd -P)"
@@ -31,10 +31,16 @@ if [[ ! -f .engine || "$(cat .engine)" != "$workspace_key" ]]; then
             cp -R "$engine/$tree" "$tree"
         fi
     done
-    sed 's/"tools",/"baku", "rea3d", "film",/' "$engine/workspace.blood" >workspace.blood
-    grep -q '"baku", "rea3d", "film",' workspace.blood
     printf '%s\n' "$workspace_key" >.engine
 fi
+# Recreate membership on each invocation, even after a killed compiler.
+# Ordinary films may have no build_scene() and must not see the exporter.
+members='"baku", "rea3d", "film",'
+if [[ ${1:-} == --shot-map || ( ${1:-} == --dev && ${2:-} == --shot-map ) ]]; then
+    members+=' "shotmap",'
+fi
+sed "s/\"tools\",/$members/" "$engine/workspace.blood" >workspace.blood
+grep -qF "$members" workspace.blood
 mkdir -p film rea3d
 for file in rea3d/*.blood; do
     [[ ! -e "$file" || -f "$root/baku/rea3d/${file##*/}" ]] || rm -f "$file"
@@ -57,6 +63,21 @@ case "${1:-}" in
 esac
 flags=()
 if [[ "${1:-}" == --dev ]]; then flags+=(--dev); shift; fi
+# Keep the extra entry point out of ordinary builds and the source checkout.
+# Release the workspace lock before running trusted user code.
+if [[ ${1:-} == --shot-map ]]; then
+    [[ $# == 1 ]] || { echo 'Expected --shot-map without film arguments' >&2; exit 2; }
+    mkdir -p shotmap
+    cp "$root/scripts/shot-map.blood" shotmap/main.blood
+    cp "$root/scripts/shot-map.package" shotmap/package.blood
+    temp=$(mktemp -d "$work/.rea-shot-map.XXXXXXXX")
+    trap 'rm -rf -- "$temp"' EXIT
+    "$BLOOD_BIN" build shotmap.main -o "$temp/export" "${flags[@]}" >&2
+    cd "$source_dir"
+    exec 9>&-
+    "$temp/export"
+    exit
+fi
 # Return a private binary without a race against another film compiled
 # through the shared host workspace. Refuse to overwrite an existing path.
 if [[ "${1:-}" == --build-to ]]; then

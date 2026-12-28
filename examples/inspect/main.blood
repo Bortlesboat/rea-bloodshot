@@ -1,0 +1,118 @@
+namespace film
+
+// Read every exposure in presentation order. The review plays at 24 pictures
+// per second for convenient stepping. All three plates share the source clock.
+priv const RATE:u32 = 24u32
+
+pub struct Inspection {
+    pub clips: Vec<bloodshot.VideoPlate>
+    pub starts: Vec<u64>
+    pub width: u32
+    pub height: u32
+}
+
+priv fn number(n:u64) -> str {
+    if n<10 { "00$n" } else if n<100 { "0$n" } else { "$n" }
+}
+
+priv fn box(mut v:ui.View<bloodshot.PreviewMsg>,id:str,x:f32,y:f32,w:f32,h:f32,ink:u32) {
+    let _ = bloodshot.draw_panel(mut v,id,ui.Rect.new(x,y,w,h),
+        bloodshot.PanelSpec { radius:0.0,fill:ui.Color.from_rgb(ink,1.0) })
+}
+
+priv fn title(mut v:ui.View<bloodshot.PreviewMsg>,mut stage:bloodshot.Stage,
+    id:str,text:str,x:f32,y:f32,size:f32,ink:u32) {
+    bloodshot.draw_text(mut v,mut stage,id,text,bloodshot.TextSpec {
+        x,y,size_pt:size,face:ui.FACE_BOLD,ink:ui.Color.from_rgb(ink,1.0) })
+}
+
+impl bloodshot.Painter for Inspection {
+    fn draw(r:Inspection,s:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let n=r.starts.len()
+        let i=std.num.min(n-1,s.frame)
+        let factor=std.num.min(576.0/r.width.to_f32(),1024.0/r.height.to_f32())
+        let w=r.width.to_f32()*factor
+        let h=r.height.to_f32()*factor
+        let style=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(0x10141d,1.0))})
+        v.stack("root",ui.Box {style,w:.Fill,h:.Fill}) {mut v =>
+            for j in 0..3u64 {
+                let x=52.0+620.0*j.to_f32()
+                let name=if j==0 {"Source"} else if j==1 {"Tracked mask"} else {"Result"}
+                let ink=if j==0 {0xff9bb9u32} else if j==1 {0xc3ccdfu32} else {0x89ceffu32}
+                box(mut v,"key$j",x,32.0,7.0,29.0,ink)
+                title(mut v,mut stage,"label$j",name,x+21.0,25.0,31.0,0xf6f9ff)
+                let rect=ui.Rect.new(x+(576.0-w)*0.5,86.0+(1024.0-h)*0.5,w,h)
+                stage.video(r.clips[j],r.starts[i],rect,1.0)
+            }
+            let pos=if n==1 {1.0f32} else {i.to_f32()/(n-1).to_f32()}
+            // A nine-picture inspection should not send the scrubber racing
+            // across the entire screen. Keep its travel below 14 px per step.
+            let travel=std.num.min(1160.0,14.0*(n-1).to_f32())
+            let start=970.0-travel*0.5
+            let x=start+travel*pos
+            title(mut v,mut stage,"brand","Rea Bloodshot",52.0,1136.0,28.0,0xe4ecff)
+            box(mut v,"rail",start,1153.0,std.num.max(1.0,travel),5.0,0x303e56)
+            box(mut v,"progress",start,1153.0,std.num.max(1.0,x-start),5.0,0x89ceff)
+            box(mut v,"head",x-2.0,1142.0,4.0,27.0,0xf9fbff)
+            title(mut v,mut stage,"index","F${number(i)}  /  ${number(n-1)}",1628.0,1136.0,28.0,0xe4ecff)
+        }
+    }
+}
+
+priv fn clock(file:str,info:bloodshot.VideoMetadata) -> Vec<u64>
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    if info.frame_count==0 || info.frame_count>1048576 {
+        fail bloodshot.err(.Cli,"expected 1 to 1048576 frames")
+    }
+    let row=std.buf.filled<u64>(info.frame_count+1,0)
+    let view=std.buf.slice_mut<u64>(mut row,0,info.frame_count+1)
+    let count=bloodshot.Host.video_probe(file,mut view)
+    if count!=info.frame_count || row.get(0)!=info.duration_ns {
+        fail bloodshot.err(.Io,"could not read the whole clock for $file")
+    }
+    let times:Vec<u64>=[]
+    for i in 0..count {times.push(row.get(i+1))}
+    move times
+}
+
+priv fn play() -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+    std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    let sources=Vec.new_linear<bloodshot.VideoSource>()
+    defer { for src in move sources {src.close()} }
+    let rig=Inspection {clips:[],starts:[],width:0,height:0}
+    let duration=0u64
+    for file in ["source.mov","mask.mov","result.mov"] {
+        let clip=bloodshot.VideoSource.open(file)?
+        let info=clip.info
+        rig.clips.push(clip.plate())
+        sources.push_linear(move clip)
+        let times=clock(file,info)?
+        if rig.starts.is_empty() {
+            rig.starts=move times
+            duration=info.duration_ns
+            rig.width=info.width
+            rig.height=info.height
+        } else if rig.starts!=times || duration!=info.duration_ns ||
+            rig.width!=info.width || rig.height!=info.height {
+            fail bloodshot.err(.Cli,"match the source clock and raster before inspection")
+        }
+    }
+    let seq=bloodshot.Seq.new()
+    let end=bloodshot.frame_to_ns(rig.starts.len(),bloodshot.Fps(RATE))
+    seq.seek(end)
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1200u32),
+        scale:.OneX,fps:bloodshot.Fps(RATE),shutter_samples:bloodshot.SubSamples(1u8),shutter_deg:bloodshot.ShutterDeg(0u16)}
+    let scene=bloodshot.Scene<Inspection> {title:"Mask inspection",spec,duration_ns:end,
+        tl:seq.compile_timeline()?,rig:move rig,cuts:[],audio:[],auto_glide:false}
+    bloodshot.run_cli(scene)
+}
+
+pub fn main() -> u8 {
+    provide {bloodshot.FilmHost} {
+        try { play()? } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}
+
+test "exposure labels preserve all digits" {
+    assert number(0)=="000" && number(72)=="072" && number(1024)=="1024"
+}

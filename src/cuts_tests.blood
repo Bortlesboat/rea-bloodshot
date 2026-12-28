@@ -146,3 +146,68 @@ test "cuts cover the full grid on odd dimensions" {
     assert frame.static_fraction == 0.0
     assert frame.thumbnail.len() == 48
 }
+
+test "local cuts distinguish a dark subject change from moving captions and a last-frame twitch" {
+    let a = Vec.filled(48*32*4,16u8)
+    let b = a.clone()
+    let title = a.clone()
+    for y in 0..32 {
+        for x in 0..48 {
+            let pos = (y*48+x)*4
+            for c in 0..3 {
+                b[pos+c] = if y>=8 && y<24 && x>=16 && x<32 {64} else {22}
+                if y<4 { title[pos+c] = if x%2 == 0 {250} else {30} }
+            }
+        }
+    }
+    let before=observe(a,48,32,a)
+    let after=observe(b,48,32,b)
+    let cut=observe(b,48,32,a)
+    let caption=observe(title,48,32,a)
+    assert cut.change<0.12 && cut.strong_fraction>0.1 && cut.static_fraction==0.0
+    assert shot_starts([before.clone(),cut.clone(),after.clone()],0.12,true)==[0,1]
+    assert shot_starts([before.clone(),cut.clone(),after.clone()],0.12,false)==[0]
+    assert shot_starts([before.clone(),caption,after.clone()],0.12,true)==[0]
+    assert shot_starts([before,after,cut],0.12,true)==[0]
+}
+
+test "dim changes need a broad footprint and a clear spike above motion" {
+    let hold=observe([0,0,0,255],1,1,[])
+    let dim=hold.clone()
+    dim.change=0.051
+    dim.strong_fraction=0.0625
+    dim.central_fraction=0.18
+    dim.static_fraction=0.7
+    let moving=hold.clone()
+    moving.change=0.015
+    let tight=dim.clone()
+    tight.static_fraction=0.9
+    let edge=dim.clone()
+    edge.central_fraction=0.06
+    let overlay=dim.clone()
+    overlay.strong_fraction=0.10
+    overlay.change=0.04
+    let jump:Vec<Observation>=[hold.clone(),hold.clone(),dim.clone(),hold.clone(),hold.clone()]
+    assert shot_starts(jump,0.12,true)==[0,2]
+    assert shot_starts(jump,0.12,false)==[0]
+    assert shot_starts([hold.clone(),tight,hold.clone()],0.12,true)==[0]
+    assert shot_starts([hold.clone(),edge,hold.clone()],0.12,true)==[0]
+    for candidate in [dim,overlay] {
+        let rapid:Vec<Observation>=[hold.clone(),moving.clone(),moving.clone(),candidate.clone(),moving.clone(),moving.clone()]
+        assert shot_starts(rapid,0.12,true)==[0]
+    }
+}
+
+test "one grid point of rounding near an eighth of the frame does not lose a cut" {
+    let hold = observe([0,0,0,255],1,1,[])
+    let motion = hold.clone()
+    motion.change = 0.016
+    for n in [191u64,192,193] {
+        let change = hold.clone()
+        change.strong_fraction = n.to_f64() / 1536.0
+        change.central_fraction = 0.38
+        change.static_fraction = 0.76
+        change.change = 0.046
+        assert shot_starts([hold.clone(),motion.clone(),change,motion.clone(),hold.clone()],0.12,true) == [0,2]
+    }
+}

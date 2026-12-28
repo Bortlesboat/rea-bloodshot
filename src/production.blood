@@ -1,0 +1,217 @@
+namespace rea
+
+/// Source-bound evidence for planners. Region IDs survive a reordering of
+/// shot labels. A different source or clock requires another review.
+@derive(std.Json)
+pub struct Beat {
+    pub id: str
+    pub start: u64
+    pub end: u64
+    pub key: u64
+    pub start_ns: u64
+    pub end_ns: u64
+    pub role_hint: str
+    pub boundary_hint: str
+    pub medium_hint: str
+    pub route: str
+    pub review: Vec<str> = []
+    pub onset_ns: Vec<u64> = []
+    pub captions: Vec<u64> = []
+    pub peak: u64
+    pub peak_change: f64
+    pub holds: u64
+    pub tracking_frame: Option<u64> = .None
+    pub tracking: Option<Motion> = .None
+    pub tracks: Vec<Performance> = []
+    pub changed_fraction: f64
+    pub base_exact: u64
+    pub detail_bytes: u64
+}
+
+@derive(std.Json)
+pub struct Production {
+    pub version: u64 = 1
+    pub decoder: str = "unrecorded"
+    pub source_sha256: str
+    pub clock_sha256: str
+    pub width: u64
+    pub height: u64
+    pub frames: u64
+    pub duration_ns: u64
+    pub shots: Vec<Beat> = []
+}
+
+// A sample without an observed change cannot establish a hold.
+pub fn survey_role(index:u64,count:u64,question:bool,peak:f64) -> str {
+    if count==1 && peak==0.0 && !question {"single shot"}
+    else {story_hint(index,count,question,peak,false)}
+}
+
+priv fn story_hint(index: u64, count: u64, question: bool, peak: f64, held: bool) -> str {
+    if question { return "question" }
+    if count == 1 { return if held { "hold" } else { "single action" } }
+    if index == 0 { return "opening" }
+    if index + 1 == count { return "ending" }
+    if held { return "pause" }
+    if peak >= 0.15 { return "change" }
+    "development"
+}
+
+priv fn visual_boundary(b: Breakdown, i: u64) -> str {
+    if i == 0 { return "start" }
+    let before = b.frames[i-1]
+    let after = b.frames[i]
+    let next=if i+1<b.frames.len() {b.frames[i+1].change} else {0.0}
+    boundary_hint(before.luma,after.luma,after.static_fraction,before.change,after.change,next)
+}
+
+pub fn boundary_hint(before:f64,after:f64,stationary:f64,prior:f64,change:f64,next:f64) -> str {
+    if before < 0.025 && after >= 0.1 { return "from dark" }
+    if after < 0.025 && before >= 0.1 { return "to dark" }
+    if stationary > 0.7 { return "local change" }
+    if prior > 0.02 && next > 0.02 && change < 0.18 { return "gradual change candidate" }
+    "cut candidate"
+}
+
+priv fn beat(p: Project,b: Breakdown,j: u64, cue_start: u64, onset_start: u64) -> Beat {
+    let shot = b.shots[j]
+    let count = shot.end-shot.start
+    let holds = 0u64
+    let exact = 0u64
+    let peak = shot.start
+    let high = 0.0
+    let anchor = shot.start
+    let travel = -1.0
+    for i in shot.start..shot.end {
+        if i > shot.start {
+            if b.frames[i].source_sha256 == b.frames[i-1].source_sha256 { holds+=1 }
+            if b.frames[i].change > high { peak=i; high=b.frames[i].change }
+        }
+        if b.frames[i].changed_pixels == 0 { exact+=1 }
+        let a = p.poses[i].motion
+        let amount = a.x.abs()+a.y.abs()+100.0*(a.zoom-1.0).abs()+a.angle.abs()
+        if a.inliers>0 && amount>travel { travel=amount; anchor=i }
+    }
+    let held = holds+1==count
+    let medium = if held { "still" } else if shot.frames_traced==count { "flat graphics" }
+        else if shot.frames_layered>0 || shot.frames_hybrid>0 { "mixed layers" } else { "unknown" }
+    let route = if shot.frames_traced==count { "shapes" }
+        else if shot.frames_layered>0 || shot.frames_hybrid>0 { "layers" }
+        else if travel>=0.0 { "tracked plate" } else { "plate" }
+    let cues: Vec<u64> = []
+    let question = false
+    for k in cue_start..b.cues.len() {
+        let cue = b.cues[k]
+        if cue.start_ns>=shot.end_ns { break }
+        if cue.end_ns>shot.start_ns {
+            cues.push(k)
+            if cue.text.contains("?") || cue.text.contains("？") { question=true }
+        }
+    }
+    let pixels = b.width.to_f64()*b.height.to_f64()*count.to_f64()
+    let result = Beat { id:"s${shot.start}",start:shot.start,end:shot.end,key:shot.key,
+        start_ns:shot.start_ns,end_ns:shot.end_ns,role_hint:story_hint(j,b.shots.len(),question,high,held),
+        boundary_hint:visual_boundary(b,shot.start),medium_hint:medium,route,
+        peak,peak_change:high,holds,captions:move cues,base_exact:exact,detail_bytes:shot.detail_bytes,
+        changed_fraction:shot.changed_pixels.to_f64()/pixels,tracks:performances(p.poses,shot.start,shot.end) }
+    if travel>=0.0 {
+        result.tracking_frame=.Some(anchor)
+        result.tracking=.Some(p.poses[anchor].motion)
+    }
+    if b.sound is .Some(signal) {
+        for k in onset_start..signal.events.len() {
+            let at = signal.events[k].to_i64()+b.audio_start_us*1000
+            if at>=shot.end_ns.to_i64() { break }
+            if at>=shot.start_ns.to_i64() { result.onset_ns.push(at.to_u64()) }
+        }
+    }
+    if result.changed_fraction>0.01 { result.review.push("Inspect the uncorrected shapes and plate before replacing a subject.") }
+    if result.medium_hint=="unknown" { result.review.push("Confirm source material and technique. Pixel evidence is inconclusive.") }
+    if result.boundary_hint=="local change" { result.review.push("Check whether this is an overlay change or a new scene.") }
+    for t in result.tracks {
+        if t.gaps>0 || t.ambiguous>0 {
+            result.review.push("Check identity through the crossing or gap in ${t.id}.")
+        }
+    }
+    move result
+}
+
+pub fn production(p: Project, b: Breakdown) -> Production {
+    let out = Production { decoder:b.decoder.clone(),source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        width:b.width,height:b.height,frames:b.frames.len(),duration_ns:b.duration_ns }
+    let cue = 0u64
+    let onset = 0u64
+    for j in 0..b.shots.len() {
+        let start = b.shots[j].start_ns
+        while cue<b.cues.len() && b.cues[cue].end_ns<=start { cue+=1 }
+        if b.sound is .Some(signal) {
+            while onset<signal.events.len() && signal.events[onset].to_i64()+b.audio_start_us*1000<start.to_i64() {
+                onset+=1
+            }
+        }
+        out.shots.push(beat(p,b,j,cue,onset))
+    }
+    move out
+}
+
+test "a caption question takes precedence over a structural guess" {
+    assert story_hint(0,3,true,0.0,true)=="question"
+    assert story_hint(1,3,false,0.3,false)=="change"
+    assert story_hint(0,1,false,0.0,true)=="hold"
+}
+
+// Resolve each existing still inside the take. An export must never follow
+// a substituted frame or frames directory into another private project.
+priv fn copy_still(root:str,from:str,to:str) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let path="$root/frames/$from.png"
+    if local_file(path)?!=path { fail bloodshot.err(.Io,"expected a local still at frames/$from.png") }
+    let _=std.sys.Fs.copy_file(path,to) catch {e=>fail bloodshot.err(.Io,"cannot export frames/$from.png")}
+}
+
+/// Rebuild a complete, standalone interchange package without reimporting.
+/// Reuse known frames, and render only newly selected interior pictures.
+pub fn index_take(dir:str,out:str,marks:str)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    fails {bloodshot.Error} {
+    let p=load_project(dir)?
+    let b=load_breakdown(dir)?
+    check_pair(p,b)?
+    let root=std.sys.Fs.resolve(dir) catch {e=>fail bloodshot.err(.Io,"cannot resolve take")}
+    let previous:Vec<u64>=[]
+    for shot in b.shots { previous.push(shot.key) }
+    if !marks.is_empty() {
+        let body=bloodshot.read_text_file(local_file(marks)?)?
+        let r=std.json.decode<Review>(body) catch {e=>fail bloodshot.err(.Cli,"review: ${e.format()}")}
+        if r.starts(b.source_sha256,b.frames.len())?!=p.cuts {
+            fail bloodshot.err(.Verify,"boundary edits need a new import with --review")
+        }
+        for i in 0..r.shots.len() {
+            b.shots[i].key=r.shots[i].key ?? b.shots[i].key
+            r.shots[i].key=.Some(b.shots[i].key)
+            b.shots[i].label=r.shots[i].label.clone()
+            b.shots[i].note=r.shots[i].note.clone()
+        }
+        b.review=r.clone()
+    }
+    let dst=prepare(out)?
+    errdefer {std.sys.Fs.remove_tree(dst) ?? ()}
+    for j in 0..b.shots.len() {
+        let n=j+1
+        let shot=b.shots[j]
+        for name in ["first","last"] {copy_still(root,"$n-$name","$dst/frames/$n-$name.png")?}
+        let key="$dst/frames/$n-key.png"
+        if shot.key==previous[j] {copy_still(root,"$n-key",key)?}
+        else if shot.key==shot.start {copy_still(root,"$n-first",key)?}
+        else if shot.key+1==shot.end {copy_still(root,"$n-last",key)?}
+        else {
+            if b.measure_only {fail bloodshot.err(.Verify,"a new interior key needs a recoverable take")}
+            let _=render(Render {dir:root.clone(),out:key.clone(),still:.Some(shot.key)})?
+        }
+    }
+    let data=production(p,b)
+    bloodshot.write_text_file("$dst/production.json",std.json.encode(data))?
+    bloodshot.write_text_file("$dst/review.json",std.json.encode_pretty(b.review))?
+    write_package(dst,b.source,b.source_sha256,b.shots,data.shots,b.cues) catch {
+        e=>fail bloodshot.err(.Io,"cannot regenerate VIDEO.md")
+    }
+}

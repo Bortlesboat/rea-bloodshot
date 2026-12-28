@@ -1,0 +1,157 @@
+namespace rea
+
+@derive(Copy, std.Json)
+pub struct Ink {
+    pub rgb: u32
+    pub tolerance: u64 = 0
+}
+
+pub fn read_ink(text:str) -> Ink fails {bloodshot.Error} {
+    let parts=std.text.ascii_lower_str(text).split(":")
+    let value=parts[0]
+    let tolerance=if parts.len()==2 {std.num.parse_u64(parts[1]) ?? 256} else {0u64}
+    if value.len()!=6 || !std.enc.is_lower_hex(value) || tolerance>255 || parts.len()>2 {
+        fail bloodshot.err(.Cli,"expected RRGGBB or RRGGBB:tolerance (0..255)")
+    }
+    let v=0u32
+    for i in 0..6u64 {
+        let d=value.byte(i).to_u32()
+        v=v*16+(if d<=57 {d-48} else {d-87})
+    }
+    Ink {rgb:v,tolerance}
+}
+
+@derive(std.Json)
+pub struct Localization {
+    pub frame: u64
+    pub bounds: Vec<u64> = []
+    pub source_area: u64 = 0
+    pub candidate_area: u64 = 0
+    pub intersection: u64 = 0
+    pub iou: Option<f64> = .None
+    pub dx: Option<f64> = .None
+    pub dy: Option<f64> = .None
+    pub advice: str = ""
+}
+
+@derive(std.Json)
+pub struct Repairs {
+    pub ink: Option<Ink>
+    pub first: Option<u64> = .None
+    pub missing: u64 = 0
+    pub extra: u64 = 0
+    pub overlap: Option<f64> = .None
+    pub lag: Option<i64> = .None
+    pub aligned_frames: u64 = 0
+    pub regions: Vec<Localization> = []
+}
+
+@inline priv fn selected(pixel:u32,ink:Ink) -> bool {
+    if (pixel >> 24)==0 {return false}
+    for j in 0..3u64 {
+        let a=((pixel.to_u64() >> (8*j)) & 255).to_i64()
+        let b=((ink.rgb.to_u64() >> (8*j)) & 255).to_i64()
+        if (a-b).unsigned_abs()>ink.tolerance {return false}
+    }
+    true
+}
+
+pub fn localize(mut r:Repairs,i:u64,w:u64,h:u64,x:[u8],y:[u8]) {
+    let item=Localization {frame:i}
+    let x0=w
+    let y0=h
+    let x1=0u64
+    let y1=0u64
+    let sx=0u64
+    let sy=0u64
+    let tx=0u64
+    let ty=0u64
+    for row in 0..h {
+        for col in 0..w {
+            let k=4*(row*w+col)
+            let a=x.load_u32_le(k)
+            let b=y.load_u32_le(k)
+            if a!=b {
+                x0=std.num.min(x0,col)
+                x1=std.num.max(x1,col+1)
+                y0=std.num.min(y0,row)
+                y1=std.num.max(y1,row+1)
+            }
+            if r.ink is .Some(ink) {
+                let p=selected(a,ink)
+                let q=selected(b,ink)
+                if p {item.source_area+=1; sx+=col; sy+=row}
+                if q {item.candidate_area+=1; tx+=col; ty+=row}
+                if p && q {item.intersection+=1}
+            }
+        }
+    }
+    if x1>x0 {
+        item.bounds=[x0,y0,x1,y1]
+        if r.first.is_none() {r.first=.Some(i)}
+    }
+    let union=item.source_area+item.candidate_area-item.intersection
+    if union>0 {
+        item.iou=.Some(item.intersection.to_f64()/union.to_f64())
+        if item.source_area==0 {
+            r.extra+=1
+            item.advice="Unexpected ink. Check the out point and foreground order."
+        } else if item.candidate_area==0 {
+            r.missing+=1
+            item.advice="Missing ink. Check visibility, crop and fill."
+        } else {
+            let dx=tx.to_f64()/item.candidate_area.to_f64()-sx.to_f64()/item.source_area.to_f64()
+            let dy=ty.to_f64()/item.candidate_area.to_f64()-sy.to_f64()/item.source_area.to_f64()
+            item.dx=.Some(dx)
+            item.dy=.Some(dy)
+            if dx.abs()>=0.5 || dy.abs()>=0.5 {
+                item.advice="Check timing first. The centroid offset is candidate minus reference in pixels."
+            } else if item.intersection!=union { item.advice="Check the silhouette, scale and occlusion." }
+        }
+    }
+    if !item.bounds.is_empty() || union>0 {r.regions.push(move item)}
+}
+
+// Positive lag means the candidate is late. Prefer exact timestamp order
+// on ties. Compare the same interior reference window for every offset,
+// refuse short or ambiguous evidence and do not silently retime anything.
+pub fn picture_lag(mut r:Repairs,a:Vec<str>,b:Vec<str>) {
+    let both=0u64
+    let total=0u64
+    for d in r.regions {
+        both+=d.intersection
+        total+=d.source_area+d.candidate_area-d.intersection
+    }
+    if total>0 {r.overlap=.Some(both.to_f64()/total.to_f64())}
+    let n=std.num.min(a.len(),b.len())
+    if n<8 {return}
+    let window=std.num.min(12u64,n/4)
+    let best=0u64
+    let second=0u64
+    let at=0u64
+    for shift in 0..=2*window {
+        let same=0u64
+        for j in window..(n-window) {
+            if a[j]==b[j-window+shift] {same+=1}
+        }
+        if same>best {second=best;best=same;at=shift}
+        else if same>second {second=same}
+    }
+    if best>second && best*2>=n-2*window {
+        r.lag=.Some(at.to_i64()-window.to_i64())
+        r.aligned_frames=best
+    }
+}
+
+test "repair evidence finds a one-pixel shift, missing fill and a two-frame delay" {
+    let r=Repairs {ink:.Some(read_ink("ff0000:2")?)}
+    let a:Vec<u8>=[0u8,0,255,255,0,0,0,255]
+    let b:Vec<u8>=[0u8,0,0,255,0,0,254,255]
+    localize(mut r,3,2,1,a,b)
+    assert r.regions[0].dx==.Some(1.0) && r.regions[0].iou==.Some(0.0)
+    localize(mut r,4,2,1,a,[0u8;8])
+    assert r.first==.Some(3) && r.missing==1
+    picture_lag(mut r,["a","b","c","d","e","f","g","h"],["a","a","a","b","c","d","e","f"])
+    assert r.lag==.Some(2) && r.overlap==.Some(0.0)
+    assert (try read_ink("ff3456:280")).is_err()
+}

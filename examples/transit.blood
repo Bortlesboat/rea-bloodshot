@@ -10,7 +10,7 @@ priv const GOLD: u32 = 0xffce35
 priv const BLUE: u32 = 0x2451cb
 
 priv fn bar(mut v: ui.View<bloodshot.PreviewMsg>, name: str, x: f32, y: f32, w: f32, h: f32, rgb: u32) {
-    let _ = bloodshot.draw_panel_spec(mut v, name, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec { fill: ui.Color.from_rgb(rgb, 1.0) })
+    let _ = bloodshot.draw_panel(mut v, name, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec { fill: ui.Color.from_rgb(rgb, 1.0) })
 }
 
 priv fn dot(mut v: ui.View<bloodshot.PreviewMsg>, name: str, x: f32, y: f32, radius: f32, rgb: u32) {
@@ -23,7 +23,7 @@ priv fn dot(mut v: ui.View<bloodshot.PreviewMsg>, name: str, x: f32, y: f32, rad
 
 priv fn type_line(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage,
     name: str, text: str, x: f32, y: f32, size: f32, rgb: u32) {
-    bloodshot.draw_text_spec(mut v, mut stage, name, text,
+    bloodshot.draw_text(mut v, mut stage, name, text,
         bloodshot.TextSpec { x, y, size_pt: size, face: ui.FACE_SEMIBOLD, ink: ui.Color.from_rgb(rgb, 1.0) })
 }
 

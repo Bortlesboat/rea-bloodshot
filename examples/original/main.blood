@@ -27,7 +27,7 @@ priv fn lift(ns: u64, at: u64) -> f32 {
 }
 
 priv fn capsule(mut v: ui.View<bloodshot.PreviewMsg>, id: str, x: f32, y: f32, w: f32, h: f32, rgb: u32) {
-    let _ = bloodshot.draw_panel_spec(mut v, id, ui.Rect.new(x, y, w, h),
+    let _ = bloodshot.draw_panel(mut v, id, ui.Rect.new(x, y, w, h),
         bloodshot.PanelSpec { radius: h/2.0, fill: ui.Color.from_rgb(rgb, 1.0) })
 }
 
@@ -42,7 +42,7 @@ impl bloodshot.Painter for Jar {
         let raise = 124.0*recap
         let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x10122d, 1.0)) })
         v.stack("root", ui.Box { style: paper, w: .Fill, h: .Fill }) { mut v =>
-            bloodshot.draw_text_spec(mut v, mut stage, "question", "How many landed?",
+            bloodshot.draw_text(mut v, mut stage, "question", "How many landed?",
                 bloodshot.TextSpec { x: 46.0, y: 64.0, size_pt: 27.0, face: ui.FACE_BOLD, ink: ui.Color.from_rgb(0xfff3dd, 1.0) })
             capsule(mut v, "tray", 26.0, 364.0-raise, 308.0, 123.0, 0x303469)
             for i in 0..COUNT {
@@ -61,17 +61,17 @@ impl bloodshot.Painter for Jar {
                 let u = bloodshot.ramp(ns, time(LAST+row*22), time(28))
                 let w = 5.0 + 247.0*bloodshot.ease_at(.QuadInOut, u)
                 let a = bloodshot.ease_at(.QuadInOut, std.num.min<f32>(1.0, u*4.0))
-                let _ = bloodshot.draw_panel_spec(mut v, "underline$row",
+                let _ = bloodshot.draw_panel(mut v, "underline$row",
                     ui.Rect.new(54.0,476.0-row.to_f32()*56.0-raise,w,5.0),
                     bloodshot.PanelSpec { radius: 2.5, fill: ui.Color.from_rgb(0x97ffea, a) })
             }
-            bloodshot.draw_text_spec(mut v, mut stage, "total", "$n / $COUNT",
+            bloodshot.draw_text(mut v, mut stage, "total", "$n / $COUNT",
                 bloodshot.TextSpec { x: 108.0, y: 521.0-raise, size_pt: 42.0, face: ui.FACE_BOLD, ink: ui.Color.from_rgb(0x97ffea, 1.0) })
         }
     }
 }
 
-priv fn jar() -> bloodshot.Scene<Jar> fails { bloodshot.Error } {
+pub fn build_scene() -> bloodshot.Scene<Jar> fails { bloodshot.Error } {
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Question")
     seq.seek(time(TURN))
@@ -91,7 +91,7 @@ priv fn jar() -> bloodshot.Scene<Jar> fails { bloodshot.Error } {
 
 pub fn main() -> u8 {
     provide { bloodshot.FilmHost } {
-        try { bloodshot.run_cli(jar()?) } catch { e => { std.sys.Stdio.eprintln(e.detail); 1u8 } }
+        try { bloodshot.run_cli(build_scene()?) } catch { e => { std.sys.Stdio.eprintln(e.detail); 1u8 } }
     }
 }
 

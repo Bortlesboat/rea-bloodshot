@@ -1,0 +1,250 @@
+# From a reference to an editable film
+
+Begin in the repository root on Linux x86-64. Use trusted local media and new destinations throughout. Run `./rea setup` and `./rea stack` first. Keep the source, cache, shot labels and generated movies private.
+
+## Start with a decision
+
+- For cut points and timing, run `./rea survey input.mp4 --marks-only -o marks`. No preview media is written. Omit `--marks-only` to inspect first, representative and last pictures. Survey reads the display stream without writing a lossless intermediate movie.
+- For a native film, use [direct authoring](../README.md#make-an-original-film) and the [Baku SDK](baku.md). Blood defines animation, fitting, composition, the clock and pixel checks. FFmpeg handles codecs and independent readback. No model account or Python environment is needed for this path.
+- For a fast decision on storage, `./rea decompose input.mp4 --measure-only -o probe-take` measures the compressed display corrections, saves the scene and supports a base render. It omits recovery files and native-plane corrections. Full analysis still uses a temporary normalized movie.
+- For the complete editorial workflow, install the optional host adapters. This uses a private, hash-pinned uv environment. The model command below explicitly fetches optional speech weights. Normal analysis runs offline. Tesseract is installed separately.
+
+```sh
+./rea setup-tools
+./rea setup-ocr
+./rea models
+./rea models --fetch-speech base.en
+```
+
+### Preserve a short final AAC packet
+
+When a film uses AAC, the final packet may play for fewer samples than the decoder returns. On a 61-second test the last packet played for 384 samples. The decoder returned 1,024. Copying all the samples to PCM extended the container by 640 samples at 48 kHz, or 13.33 ms. Both choices keep the decoded sound. Use the packet option to keep the declared audio endpoint, too.
+
+```sh
+./rea remake original.mp4 --copy-aac -o take
+./rea verify original.mp4 take/master.mov --aac
+./rea render take -o replay.mov
+./rea verify take replay.mov --aac
+```
+
+`--copy-aac` replaces `--sound` on `decompose`, `remake` and `study`. A compact study records this choice and requires the same flag for replay. Use local media you can copy. The first audio track must be AAC on its sample clock, with both streams aligned at zero. Rea saves `audio.wav` for analysis, plus `audio.m4a` for delivery. Replaying a take, exporting an editor and stitching shots carry the recorded packets. Use `--silent` to omit audio on replay.
+
+With `verify --aac`, Rea checks PCM24 and the packet evidence. That evidence includes the codec configuration, time base, track length, priming, payload digests, flags, timestamps and durations. A take imported with `--copy-aac` also requires its packet evidence during `verify TAKE OUTPUT --sound`. With a plain source video, `--sound` compares decoded samples, rate, channel count and offset only. Inspect `audio_matches` and `aac_packets_match` separately. Missing packet evidence or a changed packet fails the stricter check.
+
+The packet digest uses the compact output of the pinned FFprobe build. Unsupported clocks, shifted tracks and containers that cannot carry the original packets require `--sound` for PCM output. Changing the stored waveform does not edit an AAC bitstream. Reimport intentionally revised audio.
+
+### How a survey samples motion
+
+Blood picks the same stratified locations on every exposure and measures the color at each point and two neighboring edges. From 57,600 pixels upward it gives the decoder two integer coordinate maps for that exact set of BGRA pixels. This caps the transfer at 18,432 bytes per exposure. It reduces copies across the decoder pipe. Decoding still reads the whole picture. The final shot stills, lossless imports and pixel checks always use full resolution. The presentation clock comes from the source, including when frame durations vary.
+
+## Read the shot book
+
+```sh
+./rea survey input.mp4 -o first-look
+./rea survey input.mp4 --review first-look/review.json --title "First assembly" --sound --srt script.srt -o annotated
+```
+
+Open `first-look/notebook.html` offline. Set an optional `--title` for the book while keeping the filename and hash in the source record. The color strip follows shot order and duration. Pick a segment to see the opening, representative and last picture. The gray bars measure changes between consecutive samples **inside** this shot. They are scaled to its own peak. An orange mark gives the exposure to inspect. With sound enabled, blue marks show candidate attacks on the same clock. Check the sound itself to find the cause.
+
+The book is a static page written in Blood. It displays escaped reviewer notes and requires no script or server. Pictures use up to 24 MiB of inline base64 data. A larger book tells you to keep `frames/` beside the page. Full-resolution stills and the paginated contact sheets always stay in the package. These files can contain private material.
+
+- `survey.json` records the source digest, clock digest, selected pictures, absolute times relative to the first frame, color, lighting, strongest internal change, quiet pairs and suggested shot roles. Frame numbers and cue indices start at zero. End times are exclusive. Exact times are nanoseconds. The page truncates the time display to milliseconds.
+- `VIDEO.md` links to the ordered timeline, individual shot files, story notes, moments, rhythm and look. `review.json` remains the editable cut list. Editing a label or selecting a different key is safe to do before the next import. Keep the original hash.
+- `--srt` alone reads supplied subtitles. `--sound` inspects the source audio, writes a PCM copy when present and uses embedded text when no subtitle file was supplied. Both require the full survey. The default is visual only.
+- A quiet pair has identical measurements on the sampling grid. Check full images before calling it a hold. The survey does not fit shapes, track subjects or compute a reconstruction score. Use `decompose` for those tasks.
+
+### Reissue a book after editing a take
+
+```sh
+./rea index take -o revised --review notes.json
+./rea videomd revised --check
+```
+
+The first step runs entirely in the native workflow. It copies existing stills into the new folder. If you change a key to a new interior frame, Rea renders that picture from the take, with no original movie or exported master required. A measurement-only take can use its stored opening, closing and key pictures. A different cut list requires a new import. The second step uses the optional Studio validator installed by `setup-tools`. It checks both types of package, including shot ranges, keys and local files.
+
+## Rebuild a comparison
+
+Run these commands in a fresh directory. A project created by `remake` works too.
+
+```sh
+./rea decompose reference.mp4 -o take
+./rea report take -o first.html
+# Use “Review this shot” in first.html and save review.json.
+./rea report take --review review.json -o second.html
+```
+
+**Pair** shows two pictures, with the uncorrected Bloodshot render on the left and the source on the right. **Wipe** overlays the two views. Drag the divider or focus it and use the arrow keys. Choose **Diff ×6** to amplify the difference between the previews. The chart always reports full-resolution measurements. The frame numbers above it distinguish a displayed preview from an intervening frame under the pointer.
+
+Each fresh report replays the first, selected and last picture of each shot, the peak correction frame and a regular sample. Use `--frame N` to include a specific zero-based frame. Representative pictures get a larger share of the image budget. Rea checks the stored base and restored pixel hashes before embedding a preview and publishes the new file only on success. Report generation does not need the original video, a master or Studio. It will refuse a measurement-only take, a changed cut list or a review for another source.
+
+The report checks the sampled pictures. Other measurements come from the original import. To check a complete delivery, run `./rea verify take master.mov` with `--native` and `--sound` when applicable. Keep the HTML private. It contains pictures, input names, notes, timing and any included captions.
+
+## Reuse the authored timeline
+
+If you have the Bloodshot scene, read the editor’s decisions directly. These commands need the same trusted Blood source you use to render the film. The directory must provide `pub fn build_scene()` returning its Bloodshot scene. Running `direct` compiles and executes that code on your machine. The normal importer only reads JSON.
+
+```sh
+./rea direct examples/original --dev --shot-map > jar.json
+./rea direct films/llm/source --shot-map > lesson.json
+./rea survey lesson.mp4 --shot-map lesson.json --scrub -o cut-check
+./rea remake lesson.mp4 --review cut-check/review.json -o lesson-take
+```
+
+In this example `lesson.mp4` is the corresponding 4,693-frame clean lesson. You can also pass `--shot-map lesson.json` directly to `remake`, `decompose` or `study` on a new input. Choose one source for boundaries per run. Use `--review` for later edits. A compact study records the resolved import decisions for replay.
+
+Version 1 carries the scene title, integer fps, exposure count, duration, cut times and named beats in nanoseconds. Bloodshot maps cuts to the first exposure at or after each time. Only a cut opens a shot. A beat adds a frame-stamped note, and the first beat at a shot's start names that shot. The lesson has 18 internal cuts and 28 beats. A detector that splits every beat would invent edits.
+
+The importer checks the frame count and every presentation boundary, including the final exposure. Relative timestamps may differ by one container tick plus rounding, up to a quarter frame. It rejects cuts that resolve to the same exposure or leave the film. **A matching clock cannot identify the artwork.** Choose the correct render and confirm the board. Rea binds the resulting review to that input’s SHA-256. For another cut or a retimed export, use its own scene or survey it directly.
+
+## Edit the cuts
+
+Run `./rea survey input.mp4 --scrub -o trim`. Open `trim/cuts.html` in a local browser. It contains a silent preview of every presentation, including held frames. The color strip follows the source clock. The bars below it show picture change. A tall bar can also be motion, a flash or a subtitle.
+
+1. Select a shot to see the two pictures on either side of its start. Frame numbers start at zero. The first shot is anchored to frame zero.
+2. Step with the left and right arrows. The shot stays selected when you step across its boundary. Use **Move cut to cursor** or the **−1** and **+1** controls. Dragging the timeline selects the shot at the cursor. Use the up and down arrows to select neighboring shots.
+3. Split a long shot, merge adjacent shots, set a key picture or write notes. A merge keeps both names and notes. When a trim strands a key picture, Rea chooses a new one at the temporal midpoint. Undo and redo keep up to 100 edits in the tab.
+4. Choose **Download cuts** before closing the tab. The folder button opens a previous `review.json` for this exact movie. Rea checks the source hash and every range again during import.
+
+```sh
+./rea survey input.mp4 --review review.json --marks-only -o checked
+./rea remake input.mp4 --review checked/review.json -o edited
+```
+
+The browser changes shot boundaries and keys for the next import. It keeps every frame of the original film. The HTML contains private JPEG previews, the original filename and all shot notes. Its longest preview side is 512 pixels up to 4,000 frames, 320 up to 12,000 and 192 beyond that. Consecutive identical previews share picture data. Encoded preview data is capped at 256 MiB. For larger inputs use the normal survey or work on a shorter source. The photo size has no effect on delivery resolution.
+
+## One command for the review
+
+```sh
+./rea study input.mp4 --title "Rough cut" --sound --srt script.srt \
+  --asr --audio-previews --ocr eng -o first
+./rea verify input.mp4 first/take/master.mov --sound
+./rea videomd first --check
+```
+
+Use only the switches you need. Sound defaults to off. A silent, local book can be as simple as `./rea study input.mp4 -o first`. Supply `--review marks/review.json` at import to reuse edited shot starts. Use `--without-master` to retain the recoverable take and skip delivery. Use `--compact` to retain the book, evidence and replay settings only. Use `--no-pdf` for HTML only. A folder supplied in place of a video reuses the existing take without modifying it. The book has the following parts.
+
+| File | What to inspect |
+| --- | --- |
+| `report.html` | Open locally in a browser. Use the arrow keys to move between shots. Open a picture to switch between In, Key and Out at actual pixel size. Word timing, sound and OCR appear where measured. |
+| `shotbook.pdf` | Printable contact sheets with the director's actions and cited frames. Use `--font` for a local fallback font and `--dpi` to control image resolution. |
+| `VIDEO.md` and `video/` | Machine-readable overview, timeline and per-shot records. |
+| `production.json` | Source and clock digests, zero-based frame ranges, timing, measured rendering costs, identity suggestions and stable tracks. |
+| `import.json`, `decisions.json` and `review_tasks.json` | Cut decisions, review history and outstanding questions. A shot ID such as `s95` means that shot starts at frame 95. Stop frames are exclusive. |
+| `story/` and `packaging/` | Key actions, captions, peaks and optional evidence. Audio excerpts are parts of the mix. |
+| `plan/` | A local shot plan. An exact build still requires a recoverable take. |
+| `proof/` | A separate text-free, media-free summary with digests and measurement counts. Timing and source identifiers remain visible. |
+
+Restore a compact review using exactly the same source and original `--sound` setting. Reuse of the supplied script, speech evidence and editorial decisions is checked against source and clock digests. Request OCR and audio excerpts again when you need them in the new book. A reviewed key may require the original take to regenerate a new picture.
+
+```sh
+./rea study input.mp4 --sound --compact --srt script.srt -o compact
+./rea study input.mp4 --sound --from-study compact -o restored
+./rea verify input.mp4 restored/take/master.mov --sound --native
+```
+
+The last command is for a take with saved native planes. On a display-only take use `--bgra`. A compact book cannot restore missing footage. The full book contains source pictures, potentially dialogue, and private review notes. Share only the minimum evidence authorized for the recipient.
+
+## Direct the shot
+
+```sh
+./rea remake input.mp4 --sound --srt script.srt -o take
+./rea review take --reader pictures -o round-one
+# Open round-one/report.html and export the changed answers to a new file.
+./rea apply-review take answers.json --reviewed round-one --by editor -o reviewed
+./rea correct take s0 --reviewed reviewed --set 'label=Opening' --set 'role=Question' -o round-two
+./rea moments take --reviewed round-two --pictures -o moments
+./rea pdf take --reviewed round-two --title "Director copy" -o director.pdf
+./rea videomd take --reviewed round-two --check -o handoff
+./rea clean-paths take -o measures
+```
+
+Use `--reader text` to omit pictures, `pictures` for local stills or `video` for a local proxy with available sound. Answer only what you can support. Cite a contact, gaze change, hold, occlusion or payoff at its visible frame. Title, key, story role, camera, method, origin and certainty are editable. No editor name is inferred. The browser keeps edits in memory until you export. A change carries the revision of the affected shot. Reusing an out-of-date answer, merging contradictory answers or editing the saved history by hand fails.
+
+Change shot boundaries by editing the import review and reimporting. Start at zero, increase each subsequent start, and place keys inside their shot. Removing a key asks Rea to choose a representative. After a recut, verify previous judgments again. To keep preferences local use `./rea prefs --workspace production reader pictures` and pass the same workspace to review or planning. Use `./rea memory take --reviewed reviewed` to inspect the history for that take.
+
+## Separate measurements from editorial judgment
+
+```sh
+./rea asr take --model base.en --align script.srt --speakers 1 -o speech
+./rea study take --reviewed reviewed --speech speech --audio-previews -o dialogue
+./rea stems take --voice isolated.wav -o stems
+./rea study take --source input.mp4 --ocr eng --ocr-band 80,1270,852,160 --ocr-min 70 -o lettering
+```
+
+- Speech recognition runs locally with cached weights. A different language can use a suitable local multilingual model and `--language`. For known speaker boundaries pass `--turns` with a JSON list of `start_ns`, `end_ns` and `speaker` records. Acoustic groups from `--speakers` are provisional. Inspect word errors, unaligned tokens and pauses. A detected onset with no duration stays marked as an onset.
+- With `asr --align script.srt`, review `alignment.json` and `proposed.srt`. Coverage counts the script words that aligned. Extra recognized speech can coexist with full coverage. The differences list gives zero-based cue and word indices, a time range and its clock. An ambiguous repeated word lists both candidates under `review_indices`. The browser, story and PDF flag those words. Check the recording before accepting a correction. The raw transcript is preserved and disputed cues keep the supplied timing.
+- The supplied stem must match the timeline and channel layout. Without it, Rea estimates a centered voice and assigns the remainder to a residual file. A successful sum check establishes signal retention. Verify isolation by listening. The optional previews extend 80 ms before and 320 ms after each detected rise. When an aligned transcript flags a word, the review also offers up to 250 ms before and 1.1 s after its onset. Nearby disputed words in one shot share a clip. These are excerpts of the authorized mix. Omit `--audio-previews` to keep all sound out of the review package.
+- Without a band, OCR samples first, key and last pictures with a default confidence of 75. A user-defined `x,y,width,height` band follows a single line of bright outlined type on every picture. The example coordinates belong to a 1080 × 1920 portrait. Select a band for your own shot. `--tessdata` accepts a directory of local traineddata files. Use `estimated.srt` to inspect observations. `aligned.srt` exists only when all normalized characters agree with the supplied script at whole-word boundaries. Its times still come from the pictures. Keep both for review.
+- To examine capture and encoder tags, use `./rea provenance input.mp4`. Metadata is a clue only. To calibrate a local reader create a private challenge with `./rea sight -o challenge`. Score the reported order and number of pulses using `./rea sight --test challenge --order circle,square,line --beeps 2 -o answer`. The challenge is randomized.
+
+## Follow a character
+
+These commands use the compiled Blood program. Use a single shot for each path. The numbers and colors here illustrate one selection on a portrait frame. Choose them from your actual footage.
+
+```sh
+./rea track take --shot s0 --roi 91,411,642,532 -o camera
+./rea track take --shot s0 --guide camera/track.json --largest \
+  --ink ffaec9 --background 141f46 --hue-range 37 --min-value 160 -o skin
+./rea drive take --path skin/track.json --hue 008cff --strict -o blue
+./rea verify take/master.mov blue/master.mov --patch blue/patch.mov
+```
+
+A textured selection follows a group of corners using Bloodshot's similarity transform. A unique translation of a sufficiently textured patch can lock to the original at whole-pixel precision. If a subject is lost, inspect the footage and restart at explicit anchors. Pass `--anchors anchors.json` alongside `--roi`. Example content is `{"30":[115,6,65,45]}`. Coordinates are left, top, width and height in source pixels on the zero-based, absolute frame. A box alone is enough to pin a graphic with `--pin --art badge.mov`. Replacement on a textured background needs a checked matte and a clean plate for the area exposed behind the subject.
+
+For flat-color subjects, `--ink` without a guide follows connected components. It estimates motion from full observations, keeps visible fragments around a crossing object and flags ambiguity. Use `--tolerance N` for per-channel differences. The hue option compares angles on the color wheel inside a guide and excludes shadows and neutral colors. `--min-value` sets a floor on the brightest RGB channel. For this selection a floor of 160 protects the dark outline while the wider hue window keeps the lit cheek. If the selected region touches a guide edge, check the flagged frame and enlarge or reseed the guide. A single hue can still cover several different objects. Inspect `mask.mov` before committing the edit. Black protects, gray permits new art and white removes old ink. `focus.mov` follows the selection for inspection. Only the focus roll changes speed with `--slowdown`.
+
+When a take already has fitted tracks in `production.json` you can go directly to an edit. Inspect the proposed poses before rendering.
+
+```sh
+./rea drive take --track f0-l0 --art poses.mov --poses holds.json --dry-run -o placement
+./rea drive take --track f0-l0 --art poses.mov --poses holds.json --strict -o replaced
+./rea verify take/master.mov replaced/master.mov --patch replaced/patch.mov
+```
+
+Use straight alpha for the artwork. A pose file such as `{"0":0,"12":1,"27":0}` holds each zero-based sprite index until the next key. The default size comes from the median observation. Use `--fit box` to follow the measured span, `--level` to ignore rotation and `--dx`, `--dy` or `--scale` for a correction. Repeat `--track` for non-overlapping appearances. With the optional host tools, `--reviewed reviewed --actor NAME` resolves approved track IDs from the review history before executing the same Blood edit.
+
+A matching patch proof establishes pixel coverage and clock agreement. A poor matte can still yield a valid proof. Inspect the original, the matte and the proposed result together using the [Bloodshot comparison film](../examples/inspect/README.md). Recheck integrated captions and sound after any later edits. `--strict` rejects flagged paths or empty mattes. To fix them, choose more reliable evidence and retrack.
+
+## Diagnose a difference
+
+```sh
+./rea compare input.mp4 delivery.mov --ink 0a64ff:8 -o diff
+./rea diagnose input.mp4 delivery.mov --project take --track f0-l0 \
+  --reference-srt script.srt --candidate-srt delivery.srt --sound -o diagnosis
+./rea frames take --times 0,0.041,0.042,3.99 -o sampled
+./rea tiles take --start 1.2 --end 1.6 --every 0.1 --grid -o contact
+./rea face-clip take --shot s0 --slowdown 6 -o faces
+```
+
+Use `--source input.mp4` with a take that has no master for sampling or tracking. `frames --all` includes pictures whose exposure intersects the requested interval. `tiles --grid` adds tenths to the contact sheet only. Face detection is a local candidate search with an optional YuNet model. Check the chosen subject before trusting face motion. The diagnostics rank differences and possible causes from observed color, timing, overlap and caption boundaries. Use the first failing frame to reproduce the issue. A likely cause remains a hypothesis until an edit and rerender confirm it.
+
+## Rebuild only dependent shots
+
+```sh
+./rea plan take --reviewed reviewed -o plan
+./rea remake-run take plan --dry-run
+./rea remake-run take plan --workers 2 --cache cache --no-assemble -o first-pass
+./rea assemble take first-pass -o assembled.mov
+./rea verify take assembled.mov --sound
+./rea remake-plan take --mode edit --burn-captions -o type
+./rea remake-run take type --workers 2 --cache cache -o type-pass
+```
+
+`plan` and `remake-plan` create the same local job format. The three modes are `exact` for source checks, `edit` for intentional changes and `base` for examining the underlying reconstruction. Supply the same `--patch` during planning and execution if painting a timed layer. After a change generate a fresh plan and use the same cache. The cache includes inputs to each shot. A change to a caption invalidates shots using that cue. Cross-shot dependencies may require more work. Use `--shots s0,s24` to select missing renders, `--resume first-pass` to reuse a completed build or `--results approved` to supply approved silent `sFRAME.mov` parts on their original exposure clocks in edit mode. Inspect the resulting `assembly.json` and verification before release. Keep all private cache, work, review and output folders secure. `assemble` writes one new MOV.
+
+To inspect a source-bound code remake, `./rea code-remake take -o comparison` writes an editable Bloodshot timeline, `base.mov` and `quality.json`. An exact result can require large residuals. Always inspect the uncorrected base and the number of editable shapes before quoting redraw accuracy.
+
+## Exchange and evaluate
+
+```sh
+./rea capsule take -o analysis.json
+./rea capsule-draft take --name trial -o draft
+./tests/corpus -o signals
+./rea benchmark signals/cases.json -o measured --strict
+```
+
+Open `measured/evaluation.html` offline to sort by correction area or import time, separate development and held-out cases and inspect each clip. The blue graph shows the fraction of display pixels needing correction on each frame. For clips over 256 frames it shows the highest value in each consecutive group, including the exact frame number of the first peak. The final group can be shorter. Use the slider or arrow keys to investigate one span. The chart never averages a brief error away. An exact delivery can still rely on substantial correction data.
+
+The same folder contains a text report and the full evaluation JSON. The browser file embeds those measurements, case identifiers and input hashes. It contains no video, audio or preview stills. Keep the reports private if the labels reveal sensitive information.
+
+The local Capsule adapters export analysis and a draft interchange package. Keeping original text is opt-in with `--keep-source-text`. Check evidence and source permissions before sharing a package. Nothing here starts a hosted generation job. The evaluation commands use labeled JSON or YAML. Use `eval` for existing takes and `benchmark` for imports. Check misses by group, time and storage as well as aggregate scores. The generated fixtures are regression tests. A held-out evaluation needs independent source material and labels supplied before running the detector. See [coverage](coverage.md) and [recorded checks](verification.md).

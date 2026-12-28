@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run the optional local-tool contract on original signals. No external assets.
+set -Eeuo pipefail
+umask 077
+root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+. "$root/scripts/environment"
+"$root/rea" --help >/dev/null
+if [[ ! -x "$root/target/studio/bin/python" ]]; then
+    echo "Run ./rea setup-tools first" >&2
+    exit 1
+fi
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+exec uv run --no-config --offline --no-project --no-python-downloads --python "$root/target/studio/bin/python" \
+    python -IB "$root/tests/studio.py" "$@"

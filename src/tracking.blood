@@ -1,0 +1,204 @@
+namespace rea
+
+/// A path never links identities across an edit. Each shot can be tracked
+/// independently, then attached to a reviewed character in a separate pass.
+priv const TRACK_HELP:str="""
+    rea track PROJECT (--roi X,Y,W,H | --ink RRGGBB) -o OUT
+        [--shot sFRAME] [--source VIDEO] [--min-area PX] [--slowdown 1..32]
+
+    --roi               seed a textured patch or limit the initial ink match
+    --anchors FILE      reseed on specified pictures {"30":[x,y,width,height]}
+    --analysis-edge N   target long edge for Bloodshot tracking, 720, 0 for native
+    --ink RRGGBB        follow connected ink, protecting occluding pixels
+    --background RGB    permit new art on this surface, defaults to the edge median
+    --tolerance N       per-channel deviation, 0..255
+    --guide FILE        restrict ink sampling to boxes in a reviewed track.json
+    --hue-range N       select guided hues within 1..90 degrees of --ink
+    --min-value N       minimum peak channel for hue selection, 32..255
+    --largest           keep the largest connected patch inside each guide box
+
+    Inspect track.json and focus.mov. Only the focus roll uses --slowdown.
+    The mask uses original presentation times and covers the entire source.
+    """
+
+@derive(std.Json)
+priv struct InkSelection {
+    ink:str=""
+    background:Option<str>=.None
+    tolerance:u64=0
+    hue_range:Option<u64>=.None
+    min_value:u64=32
+    largest:bool=false
+}
+
+priv struct Selection {
+    output:str=""
+    source:str=""
+    shot:str=""
+    guide:str=""
+    anchors:str=""
+    roi:str=""
+    ink:str=""
+    surface:str=""
+    tolerance:u64=0
+    degrees:u64=0
+    value_floor:Option<u64>=.None
+    largest:bool=false
+    min_area:u64=12
+    edge:u64=720
+    slowdown:u64=1
+}
+
+@derive(Copy)
+priv struct Window { x:u64, y:u64, w:u64, h:u64 }
+
+@derive(Copy)
+priv struct RangeOfFrames { first:u64, stop:u64 }
+
+priv fn track_options(args:Vec<str>) -> Selection fails {bloodshot.Error} {
+    let o=Selection {}
+    let i=2u64
+    while i<args.len() {
+        let key=args[i]
+        i+=1
+        if key=="--largest" {o.largest=true;continue}
+        if i==args.len() || args[i].is_empty() {fail usage("missing value for $key")}
+        let value=args[i]
+        i+=1
+        match key {
+            "-o" | "--output"=> o.output=value.clone()
+            "--source"=> o.source=value.clone()
+            "--shot"=> o.shot=value.clone()
+            "--guide"=> o.guide=value.clone()
+            "--anchors"=> o.anchors=value.clone()
+            "--roi"=> o.roi=value.clone()
+            "--ink"=> o.ink=value.clone()
+            "--background"=> o.surface=value.clone()
+            "--slowdown"=> o.slowdown=std.num.parse_u64(value) ?? 0
+            "--min-area"=> o.min_area=std.num.parse_u64(value) ?? 0
+            "--analysis-edge"=> o.edge=std.num.parse_u64(value) ?? 32769
+            "--tolerance"=> o.tolerance=std.num.parse_u64(value) ?? 256
+            "--min-value"=> o.value_floor=.Some(std.num.parse_u64(value) ?? 0)
+            "--hue-range"=> {
+                o.degrees=std.num.parse_u64(value) ?? 0
+                if o.degrees==0 || o.degrees>90 || o.tolerance!=0 {fail usage("use --hue-range 1..90 without an RGB tolerance")}
+            }
+            _=>fail usage("unknown track option '$key'")
+        }
+    }
+    if o.output.is_empty() || (o.roi.is_empty() && o.ink.is_empty()) {fail usage(TRACK_HELP)}
+    if o.min_area==0 || o.slowdown==0 || o.slowdown>32 || o.edge>32768 || o.tolerance>255 {
+        fail usage("invalid area, slowdown, analysis edge or tolerance")
+    }
+    if o.ink.is_empty() && (!o.guide.is_empty() || !o.surface.is_empty() || o.tolerance!=0) {fail usage("these options require --ink")}
+    if !o.ink.is_empty() && !o.anchors.is_empty() {fail usage("use --anchors when tracking the guide")}
+    if !o.guide.is_empty() && !o.roi.is_empty() {fail usage("use a moving guide or a static seed")}
+    if o.guide.is_empty() && (o.largest || o.degrees>0) {fail usage("--largest and --hue-range require --guide")}
+    if o.value_floor is .Some(v) && (o.degrees==0 || v<32 || v>255) {
+        fail usage("--min-value requires --hue-range and a level of 32..255")
+    }
+    if o.degrees>0 && o.tolerance>0 {fail usage("hue and RGB selection are mutually exclusive")}
+    move o
+}
+
+priv fn checked_window(values:Vec<u64>,c:Clock) -> Window fails {bloodshot.Error} {
+    if values.len()!=4 || values[0]>=c.width || values[1]>=c.height || values[2]==0 || values[3]==0 ||
+        values[2]>c.width-values[0] || values[3]>c.height-values[1] {fail usage("expected x,y,width,height within the source")}
+    Window {x:values[0],y:values[1],w:values[2],h:values[3]}
+}
+
+priv fn window_of(spec:str,c:Clock) -> Window fails {bloodshot.Error} {
+    if spec.is_empty() {return Window {x:0,y:0,w:c.width,h:c.height}}
+    let values:Vec<u64>=[]
+    for part in spec.split(",") {
+        values.push(std.num.parse_u64(part.trim()) catch {e=>fail usage("invalid rectangle")})
+    }
+    checked_window(values,c)?
+}
+
+priv fn selected_shot(b:Breakdown,id:str) -> RangeOfFrames fails {bloodshot.Error} {
+    for s in b.shots {
+        if (id.is_empty() && b.shots.len()==1) || id=="s${s.start}" {
+            return RangeOfFrames {first:s.start,stop:s.end}
+        }
+    }
+    fail usage("select one --shot by ID, such as s0")
+}
+
+priv fn mark_issue(mut data:Detections,i:u64,reason:str) fails {bloodshot.Error} {
+    let text="{\"frame\":$i,\"reason\":${std.json.encode(reason)}}"
+    data.issues.push(std.json.decode<std.json.Value>(text) catch {e=>fail usage("invalid issue")})
+}
+
+priv fn clamp_origin(x:f64,limit:u64) -> u64 {
+    std.num.max(0i64,std.num.min(even_pixel(x),limit.to_i64())).to_u64()
+}
+
+/// Move the smallest fixed crop that contains each observation with 25%
+/// margins. On a missing frame, hold the last crop, never invent a detection.
+priv fn focus_subject(root:str,source:str,o:Selection,c:Clock,span:RangeOfFrames,data:Detections)
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {bloodshot.Error} {
+    let w=0u64
+    let h=0u64
+    for p in data.positions {
+        w=std.num.max(w,p.width)
+        h=std.num.max(h,p.height)
+    }
+    w=std.num.min(c.width,(3*w+1)/2)
+    h=std.num.min(c.height,(3*h+1)/2)
+    let crop=CropRoll {source_sha256:data.source_sha256.clone(),clock_sha256:data.clock_sha256.clone(),
+        first:span.first,stop:.Some(span.stop),slowdown:o.slowdown,width:w,height:h,origins:[]}
+    let j=0u64
+    for i in span.first..span.stop {
+        if j+1<data.positions.len() && data.positions[j+1].frame==i {j+=1}
+        let p=data.positions[j]
+        let x=clamp_origin(p.x.to_f64()+(p.width.to_f64()-w.to_f64())*0.5,c.width-w)
+        let y=clamp_origin(p.y.to_f64()+(p.height.to_f64()-h.to_f64())*0.5,c.height-h)
+        crop.origins.push([x,y])
+    }
+    let recipe="${o.output}/crop.json"
+    bloodshot.write_text_file(recipe,std.json.encode(crop))?
+    let verdict=reframe(WindowJob {dir:root.clone(),media:source.clone(),recipe,out:"${o.output}/focus.mov"})?
+    bloodshot.write_text_file("${o.output}/verification.json",std.json.encode(verdict))?
+}
+
+priv fn track_subject(args:Vec<str>)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc} fails {bloodshot.Error} {
+    if args[1]=="--help" || args[1]=="-h" {bloodshot.measure_stdout("$TRACK_HELP\n")?;return}
+    let root=args[1]
+    let o=track_options(args)?
+    let p=load_project(root)?
+    let b=load_breakdown(root)?
+    check_pair(p,b)?
+    let span=selected_shot(b,o.shot)?
+    let seed=window_of(o.roi,p.clock)?
+    if o.min_area>b.width*b.height {fail usage("minimum area exceeds the picture")}
+    let source=local_file(if o.source.is_empty() {"$root/master.mov"} else {o.source})?
+    require_alignment(p.clock,probe(source)?,"source")?
+    let texture=o.ink.is_empty()
+    let method=if texture {"Bloodshot anchor"} else if o.guide.is_empty() {"connected ink"} else {"guided ink"}
+    let data=Detections {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),requires_matte:texture}
+    let out=o.output
+    let _=output_parent(out)?
+    std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new output '$out'")}
+    errdefer {std.sys.Fs.remove_tree(out) ?? ()}
+    data.method=method.clone()
+    let input_hash=file_digest(source)?
+    if texture {
+        if !o.anchors.is_empty() {data.anchors_sha256=.Some(file_digest(local_file(o.anchors)?)?)}
+        track_texture(p.clock,span,seed,source,o,mut data)?
+    } else {
+        if !o.guide.is_empty() {data.guide_sha256=.Some(file_digest(local_file(o.guide)?)?)}
+        track_ink(p.clock,span,seed,source,o,mut data)?
+    }
+    if input_hash!=file_digest(source)? ||
+        (!o.guide.is_empty() && data.guide_sha256!=.Some(file_digest(o.guide)?)) ||
+        (!o.anchors.is_empty() && data.anchors_sha256!=.Some(file_digest(o.anchors)?)) {
+        fail bloodshot.err(.Verify,"tracking inputs changed")
+    }
+    if data.positions.is_empty() {fail usage("no subject found")}
+    focus_subject(root,source,o,p.clock,span,data)?
+    bloodshot.write_text_file("$out/track.json",std.json.encode(data))?
+    let matte=if texture {"supply a reviewed matte"} else {"mask.mov"}
+    bloodshot.measure_stdout("{\"method\":\"$method\",\"observations\":${data.positions.len()},\"flags\":${data.issues.len()},\"matte\":\"$matte\"}\n")?
+}

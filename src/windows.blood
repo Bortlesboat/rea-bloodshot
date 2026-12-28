@@ -1,0 +1,128 @@
+namespace rea
+
+/// Fixed raster, moving origin. No resampling, magic frame rate or padding.
+/// Manual origins are legal only inside the source frame.
+@derive(std.Json)
+pub struct CropRoll {
+    pub version:u64 = 1
+    pub source_sha256:str
+    pub clock_sha256:str
+    pub width:u64
+    pub height:u64
+    pub origins:Vec<Vec<u64>>
+    pub first:u64 = 0
+    pub stop:Option<u64> = .None
+    pub slowdown:u64 = 1
+}
+
+priv fn check_crop(b:Breakdown,c:CropRoll) fails {bloodshot.Error} {
+    let end=c.stop ?? b.frames.len()
+    if c.first>=end || end>b.frames.len() || c.slowdown==0 || c.slowdown>32 ||
+        c.source_sha256!=b.source_sha256 || c.clock_sha256!=b.clock_sha256 ||
+        c.version!=1 || c.width==0 || c.height==0 || c.width>b.width || c.height>b.height ||
+        c.origins.len()!=end-c.first {
+        fail bloodshot.err(.Verify,"crop roll differs from the take")
+    }
+    for pair in c.origins {
+        if pair.len()!=2 || pair[0]>b.width-c.width || pair[1]>b.height-c.height {
+            fail bloodshot.err(.Cli,"crop outside the source")
+        }
+    }
+}
+
+priv fn cut_pixels(frame:Vec<u8>,w:u64,h:u64,x:u64,y:u64,stride:u64) -> Vec<u8> {
+    let area=Vec.filled(w*h*4,0u8)
+    for row in 0..h {
+        area.items.copy_from_slice(4*row*w,frame.view_of(),4*((row+y)*stride+x),4*w)
+    }
+    move area
+}
+
+pub struct WindowJob {
+    pub dir:str
+    pub media:str
+    pub recipe:str
+    pub out:str
+}
+
+// An explicit ordinal import is for synthetic masks with one sample per
+// picture. Source crops always verify their original clock and frame hashes.
+pub fn reframe(job:WindowJob) -> Verdict
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {bloodshot.Error} {
+    let dir=job.dir
+    let media=job.media
+    let recipe=job.recipe
+    let out=job.out
+    if !out.ends_with(".mov") {fail bloodshot.err(.Cli,"reframe requires a .mov destination")}
+    let p=load_project(dir)?
+    let b=load_breakdown(dir)?
+    check_pair(p,b)?
+    let c=p.clock.clone()
+    let input=local_file(media)?
+    let original=probe(input)?
+    checked_clock(original)?
+    if original.width!=c.width || original.height!=c.height || original.pts.len()!=c.pts.len() {
+        fail bloodshot.err(.Verify,"expected one full-size sample per picture")
+    }
+    let crop:Option<CropRoll> = .None
+    let first=0u64
+    let stop=b.frames.len()
+    if !recipe.is_empty() {
+        require_alignment(c,original,"source")?
+        let body=bloodshot.read_text_file(local_file(recipe)?)?
+        let r=std.json.decode<CropRoll>(body) catch {e=>fail bloodshot.err(.Cli,"crop: ${e.format()}")}
+        check_crop(b,r)?
+        first=r.first
+        stop=r.stop ?? b.frames.len()
+        c=span_clock(p.clock,first,stop)?
+        c.num*=r.slowdown
+        c.width=r.width
+        c.height=r.height
+        checked_clock(c)?
+        crop=.Some(move r)
+    }
+    let tmp=scratch(output_parent(out)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let file="$tmp/roll.mov"
+    let proof=Fingerprints {width:c.width,height:c.height,hashes:[]}
+    let n=b.width*b.height*4
+    let pipe=plane_reader(input,"bgra",false)?
+    try {
+        let movie=Movie.new(c.width,c.height,c.den)?
+        movie.display(c)
+        let fd=std.sys.Fs.open(file,.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd,movie.start())?
+        let buffer=std.bytes.Bytes.with_capacity(n)
+        for i in 0..b.frames.len() {
+            let pixels=read_planes(mut pipe,mut buffer,n)?
+            if crop is .Some(r) {
+                if digest(pixels)!=b.frames[i].source_sha256 {
+                    fail bloodshot.err(.Verify,"crop source differs at frame $i")
+                }
+                if i<first || i>=stop {continue}
+                pixels=cut_pixels(pixels,c.width,c.height,r.origins[i-first][0],r.origins[i-first][1],b.width)
+            }
+            proof.hashes.push(digest(pixels))
+            let encoded=png(pixels,c.width,c.height)
+            std.sys.Fs.write_all(fd,movie.packet(encoded.len(),exposure(c,i-first)?)?)?
+            std.sys.Fs.write_all(fd,encoded)?
+        }
+        check_reader(mut pipe,mut buffer)?
+        std.sys.Fs.write_all(fd,movie.finish()?)?
+    } catch {
+        MovieError {detail} => {pipe.abort();fail bloodshot.err(.Encode,detail)}
+        std.sys.IoError {..} => {pipe.abort();fail bloodshot.err(.Io,"cannot write reframed movie")}
+        bloodshot.Error {kind,detail} => {pipe.abort();fail bloodshot.err(kind,detail)}
+    }
+    finish_reader(move pipe)?
+    let verdict=compare(c,proof,probe(file)?,fingerprints(file)?)?
+    insist(verdict)?
+    publish(file,out)?
+    move verdict
+}
+
+test "a focus crop retains its original row stride and hidden pixels" {
+    let f:Vec<u8>=[1u8,2,3,4, 5,6,7,0, 9,10,11,12, 13,14,15,16]
+    assert cut_pixels(f,1,2,1,0,2)==[5u8,6,7,0,13,14,15,16]
+}

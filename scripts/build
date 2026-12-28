@@ -13,7 +13,7 @@ if command -v flock >/dev/null; then
     exec 9>"$target/build.lock"
     flock 9
 fi
-if [[ "$mode" == setup && -z "${REA_NATIVE:-}" && ! -d "$native" ]]; then
+if [[ "$mode" == setup && -z "${REA_NATIVE:-}" ]]; then
     "$root/scripts/native-linux"
     . "$root/scripts/environment"
 fi
@@ -55,6 +55,10 @@ done
 {
     printf 'namespace rea\n\npub const TEMPLATE: str = r##"'
     cat "$root/src/report.html"
+    printf '"##\n\npub const CUT_EDITOR: str = r##"'
+    cat "$root/src/cuts.html"
+    printf '"##\n\npub const NOTEBOOK_STYLE: str = r##"'
+    cat "$root/src/notebook.css"
     printf '"##\n'
 } >"$ws/template.tmp"
 if ! cmp -s "$ws/template.tmp" "$ws/rea/template.blood"; then

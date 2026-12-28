@@ -55,7 +55,7 @@ pub fn compare_flash_flags(frames: u64, reference_spans: Vec<bloodshot.FlashSpan
 test "flash comparison counts each position once and keeps small warnings separate" {
     let a = bloodshot.FlashSpan { kind: .General, scope: .FullFrame, start_frame: 0, end_frame: 3,
         peak_flashes_per_s: 5u32, peak_area_frac: 0.43, bbox: bloodshot.QaBounds { x: 0u32, y: 0u32,
-        w: 16u32, h: 16u32 }, warning: false }
+        width: 16u32, height: 16u32 }, warning: false }
     let other = bloodshot.FlashSpan { kind: .SaturatedRed, start_frame: 2, end_frame: 5, ..a }
     let soft = bloodshot.FlashSpan { warning: true, start_frame: 6, end_frame: 9, ..a }
     let c = bloodshot.FlashSpan { start_frame: 3, end_frame: 6, ..a }

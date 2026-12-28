@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Offline cut editing keeps one address for every displayed frame, including holds.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+mkdir -p "$root/target"
+tmp="$(mktemp -d "$root/target/scrub.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+
+survey() { "$root/rea" survey "$@" >>log; }
+ff() { ffmpeg -v error -xerror -nostdin -n "$@"; }
+extract() { sed -n "s@^<script type=\"application/json\" id=\"$1\">\\(.*\\)</script>\$@\\1@p" "$2/cuts.html"; }
+
+ff -f lavfi -i 'color=blue:s=64x48:r=25:d=0.48' \
+    -vf "drawbox=w=64:h=48:color=red:t=fill:enable='gte(n,8)',settb=1/1000,setpts='40*N+if(gte(N,8),400,0)'" \
+    -enc_time_base 1/1000 -video_track_timescale 1000 -fps_mode passthrough -threads 1 -c:v png 'a & b.mov'
+survey 'a & b.mov' --marks-only --cuts 0,8 -o marks
+jq '.shots[1].label="A < B & Ω" | .shots[1].note="</script><script>throw 7</script>"' marks/review.json >annotated.json
+survey 'a & b.mov' --scrub --review annotated.json -o 'review %d'
+cmp marks/cadence.json 'review %d/cadence.json'
+test ! -e 'review %d/storyboard.png'
+! grep -Fq '</script><script>throw 7' 'review %d/cuts.html' || exit 1
+extract index 'review %d' >embedded.json
+jq -e --slurpfile original annotated.json '
+  .review==$original[0] and .reel.title=="a & b.mov"
+  and (.reel.ns == [0,40000000,80000000,120000000,160000000,200000000,240000000,280000000,
+                    720000000,760000000,800000000,840000000,880000000])
+  and (.reel.change|length)==12 and (.reel.colors|length)==12
+' embedded.json >/dev/null
+extract pictures 'review %d' >pictures.json
+jq -e 'length==12 and (map(select(.!=null))|length)==2 and .[0]!=.[8] and .[8]!=null' pictures.json >/dev/null
+for i in 0 8; do
+    jq -r --argjson i "$i" '.[$i]' pictures.json | base64 -d >"$i.jpg"
+    ff -i "$i.jpg" -vf 'scale=1:1' -f rawvideo -pix_fmt rgb24 "$i.rgb"
+done
+read -r r g b < <(od -An -tu1 0.rgb)
+(( b > 220 && r < 10 && g < 10 ))
+read -r r g b < <(od -An -tu1 8.rgb)
+(( r > 220 && b < 10 && g < 10 ))
+jq '.review | .shots[1].start=7 | .shots[0].key=6' embedded.json >changed.json
+survey 'a & b.mov' --marks-only --review changed.json -o edited
+diff -u <(jq -S . changed.json) <(jq -S . edited/review.json)
+
+ff -f lavfi -i 'color=gray:s=24x32:r=1' -frames:v 1 -threads 1 -c:v png one.mov
+survey one.mov --scrub -o one
+extract index one | jq -e '.reel.ns==[0,1000000000] and .review.shots[0].key==0' >/dev/null
+extract pictures one | jq -e 'length==1 and (.[0]|startswith("/9j/"))' >/dev/null
+if survey one.mov --scrub --marks-only -o conflict 2>error; then exit 1; fi
+grep -q 'choose --marks-only or --scrub' error
+if survey one.mov --scrub --review changed.json -o wrong 2>error; then exit 1; fi
+grep -q 'different source' error
+test ! -e wrong && test ! -e conflict
+echo 'PASS  per-frame editor, variable timestamps, held exposures, single picture, escaped text and reviewed cuts'
+
+# The sparse decoder must preserve the exact stratified points used by
+# a full import, including channel order and frames straddling a long hold.
+for format in bgra yuv420p10le yuv420p; do
+    ff -f lavfi -i 'testsrc2=s=426x240:r=25' -frames:v 8 \
+        -vf "settb=1/1000,setpts='40*N+if(gte(N,5),400,0)'" \
+        -enc_time_base 1/1000 -fps_mode passthrough -threads 1 -pix_fmt "$format" -c:v ffv1 "$format.mkv"
+    survey "$format.mkv" --scrub -o "grid-$format"
+    "$root/rea" decompose "$format.mkv" --measure-only -o "full-$format" >>log
+    cmp "grid-$format/review.json" "full-$format/review.json"
+    cmp "grid-$format/cadence.json" "full-$format/cadence.json"
+    extract index "grid-$format" | jq -e --slurpfile measured "full-$format/breakdown.json" '
+        $measured[0].frames as $all | (.reel.colors == [$all[].color]) and
+        (.reel.ns == ([$all[].time_ns] + [$measured[0].duration_ns])) and
+        (.reel.change == [$all[]|(.change*10000|round)]) and .reel.ns[5]==600000000
+    ' >/dev/null
+done
+echo 'PASS  decoder grid matches full-frame survey evidence in RGB and 8/10-bit YUV with holds'

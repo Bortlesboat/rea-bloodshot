@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# No user pictures. Change only the input clock after a successful readback.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+mkdir -p "$root/target"
+tmp="$(mktemp -d "$root/target/inspect.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+"$root/rea" direct "$root/examples/inspect" --check
+"$root/rea" direct "$root/examples/inspect" --lint
+"$root/rea" direct "$root/examples/inspect" --test
+"$root/rea" direct "$root/examples/inspect" --dev --build-to "$tmp/inspect"
+for file in source mask result; do
+    shade=white
+    [[ $file != mask ]] || shade=black
+    ffmpeg -nostdin -v error -f lavfi -i "color=$shade:size=128x64:rate=60" \
+        -frames:v 9 -threads 1 -c:v png -pix_fmt rgb24 "$file.mov"
+done
+./inspect --lint --json >scene.json
+jq -e '.clean and .frames==9' scene.json >/dev/null
+./inspect --still proof.png --at f5
+test -s proof.png
+mv mask.mov synced.mov
+ffmpeg -nostdin -v error -f lavfi -i color=black:size=128x64:rate=30 \
+    -frames:v 9 -threads 1 -c:v png -pix_fmt rgb24 mask.mov
+if ./inspect --lint --json >wrong.json 2>err; then
+    echo 'An inspection accepted a mask at the wrong speed.' >&2
+    exit 1
+fi
+grep -q 'match the source clock and raster' err
+echo 'PASS  native mask inspection, picture count and refusal of retimed samples'

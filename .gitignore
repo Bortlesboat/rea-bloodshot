@@ -13,3 +13,6 @@
 # Original production recordings and effects for this editable example.
 !/films/llm/audio/*.wav
 !/films/llm/endings/*.wav
+
+__pycache__/
+*.pyc

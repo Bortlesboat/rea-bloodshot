@@ -8,6 +8,7 @@ pub struct Native {
     pub bytes: u64
     pub hashes: Vec<str>
     pub detail_bytes: Vec<u64>
+    pub decoder: str = "unrecorded"
 }
 
 /// FFV1 may choose a planar layout even for a packed input. This mapping
@@ -115,12 +116,18 @@ pub fn finish_reader(move pipe: std.sys.IoChild) needs { std.sys.Process } fails
     if !(exit.status is .Code { code: 0u8 }) { fail bloodshot.err(.Verify, "native video decoding failed") }
 }
 
+pub fn decoder_version() -> str needs {std.sys.Process} fails {bloodshot.Error} {
+    let text=std.text.from_utf8(tool("ffmpeg",["-version"],65536)?) ?? ""
+    let fields=text.split(" ")
+    fields.get_cloned(2) ?? "unrecorded"
+}
+
 pub fn collect_native(dir: str, original: str, conform_path: str, clock: Clock) -> Native
     needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
     let fmt = clock.format
     if !supported(fmt) { fail bloodshot.err(.Cli, "FFV1 cannot preserve '$fmt' in this build. Use --bgra for the display render") }
     let n = planes_size(original, fmt)?
-    let track = Native { format: fmt.clone(), bytes: n, hashes: [], detail_bytes: [] }
+    let track = Native { format: fmt.clone(), bytes: n, hashes: [], detail_bytes: [], decoder:decoder_version()? }
     let src = plane_reader(original, fmt, false)?
     let guess = plane_reader(conform_path, fmt, true) catch { e => { src.abort(); fail e } }
     try {
@@ -142,7 +149,7 @@ pub fn collect_native(dir: str, original: str, conform_path: str, clock: Clock) 
     move track
 }
 
-priv fn recover_planes(dir: str, i: u64, track: Native, mut pixels: Vec<u8>) needs { std.sys.Fs } fails { bloodshot.Error } {
+priv fn recover_planes(dir: str, i: u64, track: Native, mut pixels: Vec<u8>) needs { std.sys.Fs,std.sys.Process } fails { bloodshot.Error } {
     let n = track.bytes
     let size = track.detail_bytes[i]
     if size > 0 {
@@ -156,7 +163,8 @@ priv fn recover_planes(dir: str, i: u64, track: Native, mut pixels: Vec<u8>) nee
         restore(mut dst, bytes) catch { e => fail bloodshot.err(.Verify, "native frame $i: ${e.detail}") }
     }
     if digest(pixels.view_of()[0..n]) != track.hashes[i] {
-        fail bloodshot.err(.Verify, "native plane mismatch at frame $i")
+        let decoder=decoder_version()?
+        fail bloodshot.err(.Verify, "native plane mismatch at frame $i. Check detail files and FFmpeg (import: ${track.decoder}, current: $decoder). Use the original decoder or reimport the source with ./rea")
     }
 }
 
@@ -230,8 +238,11 @@ priv fn repack(source: str, destination: str, clock: Clock)
     }
 }
 
-pub fn native_master(dir: str, temp: str, movie: str, c: Clock, track: Native) -> str
+// Consume only image.mov made in this operation's private scratch directory.
+// The source, reusable parts and delivery are never removal targets.
+pub fn finish_native(dir: str, temp: str, c: Clock, track: Native) -> str
     needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+    let movie = "$temp/image.mov"
     let encoded = "$temp/encoded.mov"
     let dest = "$temp/native.mov"
     if !supported(track.format) || track.format != c.format || track.bytes < 1 || track.bytes > c.width * c.height * 12 ||
@@ -254,6 +265,10 @@ pub fn native_master(dir: str, temp: str, movie: str, c: Clock, track: Native) -
     if !(result.status is .Code { code: 0u8 }) {
         fail bloodshot.err(.Encode, "FFV1 encode failed: ${result.stderr}")
     }
+    // Release each full-length intermediate before the next copy. The caller
+    // still removes the entire scratch folder on failure.
+    std.sys.Fs.remove(movie) catch { e => fail bloodshot.err(.Io, "cannot release temporary display track") }
     repack(encoded, dest, c)?
+    std.sys.Fs.remove(encoded) catch { e => fail bloodshot.err(.Io, "cannot release temporary FFV1 packets") }
     dest
 }

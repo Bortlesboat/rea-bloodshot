@@ -34,7 +34,7 @@ test "review treats hostile names and notes as data" {
         note: "one\n![tracker](https://example.invalid)" }
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("out")?
-        write_videomd("out", "test", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", [shot])?
+        write_package("out", "test", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", [shot], [], [])?
         let body = std.sys.Fs.read_text("out/video/shots/01.md")?
         assert !body.contains("</script>") && !body.contains("![tracker]")
     }

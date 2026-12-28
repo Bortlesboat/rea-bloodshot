@@ -50,8 +50,11 @@ priv fn visualize(dir: str, w: u64, h: u64, a: [u8], b: [u8]) needs { std.sys.Fs
 }
 
 priv fn differences(dir: str, mut a: std.sys.IoChild, mut b: std.sys.IoChild, w: u64, h: u64,
-    mut result: Comparison) needs { std.sys.Fs } fails { bloodshot.Error } {
+    mut result: Comparison, ink: Option<Ink>) needs { std.sys.Fs } fails { bloodshot.Error } {
     let raw: Vec<Difference> = []
+    let fixes=Repairs {ink}
+    let original:Vec<str>=[]
+    let candidate:Vec<str>=[]
     let best_a: Vec<u8> = []
     let best_b: Vec<u8> = []
     let n = w * h * 4
@@ -66,6 +69,10 @@ priv fn differences(dir: str, mut a: std.sys.IoChild, mut b: std.sys.IoChild, w:
         let x = read_planes(mut a, mut first, n)?
         let y = read_planes(mut b, mut second, n)?
         let stats = delta_stats(x, y, false) catch { e => fail bloodshot.err(.Verify, e.detail) }
+        if stats.changed_pixels>0 || fixes.ink.is_some() {localize(mut fixes,i,w,h,x,y)}
+        let fingerprint=digest(x)
+        candidate.push(if stats.changed_pixels==0 {fingerprint.clone()} else {digest(y)})
+        original.push(move fingerprint)
         let d = Difference { frame: i, changed_pixels: stats.changed_pixels, max_error: stats.max_error,
             mae: stats.mae, sampled_ssim: if stats.changed_pixels == 0 { 1.0 } else { similarity(x,y,w,h) } }
         let worse = if result.worst is .Some(old) {
@@ -81,14 +88,16 @@ priv fn differences(dir: str, mut a: std.sys.IoChild, mut b: std.sys.IoChild, w:
     check_reader(mut a, mut first)?
     check_reader(mut b, mut second)?
     bloodshot.write_text_file("$dir/frames.json", std.json.encode(raw))?
+    picture_lag(mut fixes,original,candidate)
+    bloodshot.write_text_file("$dir/repairs.json",std.json.encode(fixes))?
     if scored > 0 { visualize(dir, w,h, best_a, best_b)? }
     result.compared = scored
 }
 
 /// Diagnose an export or a deliberate edit by ordinal. The strict verdict
 /// remains independent of the visual metrics and includes sync and color.
-pub fn inspect_difference(first: str, second: str, output: str) -> Comparison
-    needs { std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
+pub fn inspect_difference(first: str, second: str, output: str, ink: Option<Ink>) -> Comparison
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
     let x = local_file(first)?
     let y = local_file(second)?
     let c = probe(x)?
@@ -99,7 +108,7 @@ pub fn inspect_difference(first: str, second: str, output: str) -> Comparison
     if result.verdict.dimensions_match {
         let a = plane_reader(x, "bgra", false)?
         let b = plane_reader(y, "bgra", false) catch { e => { a.abort(); fail e } }
-        differences(dir, mut a, mut b, c.width, c.height, mut result) catch {
+        differences(dir, mut a, mut b, c.width, c.height, mut result,ink) catch {
             e => { a.abort(); b.abort(); fail e }
         }
         finish_reader(move a) catch { e => { b.abort(); fail e } }

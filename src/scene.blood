@@ -148,7 +148,7 @@ priv fn shape(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, 
         v.stack(key, ui.Box { style, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } }) { mut _v => }
         v.end(move group)
     } else {
-        let _ = bloodshot.draw_panel_spec(mut v, key, r, bloodshot.PanelSpec { fill })
+        let _ = bloodshot.draw_panel(mut v, key, r, bloodshot.PanelSpec { fill })
     }
 }
 
@@ -171,7 +171,7 @@ priv fn overlays(rig: Rig, frame: u64, mut stage: bloodshot.Stage, mut v: ui.Vie
         let ink = ui.Color.from_rgb(o.rgb, o.opacity.to_f32())
         if o.kind == "text" {
             stage.bleed_begin(v)
-            bloodshot.draw_text_spec(mut v, mut stage, "text$i", o.text,
+            bloodshot.draw_text(mut v, mut stage, "text$i", o.text,
                 bloodshot.TextSpec { x, y, size_pt: o.size.to_f32(), face: ui.FACE_MEDIUM, ink })
             stage.bleed_end(v)
         } else {
@@ -333,7 +333,7 @@ pub fn viewport(film: bloodshot.Scene<Rig>) -> bloodshot.CanvasSpec fails { bloo
 
 pub fn render_pose(mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>, frame: u64,
     mut buffer: std.bytes.Bytes, mut pixels: Vec<u8>) needs { bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
-    let blur = bloodshot.BlurConfig.recovery(film.spec.shutter_samples)
+    let blur = bloodshot.BlurConfig {mode:.Fixed {samples:film.spec.shutter_samples},kernel:.Box,dither:false}
     let w = film.rig.project.clock.width
     let h = film.rig.project.clock.height
     for k in 0..film.rig.windows.len() {
@@ -358,4 +358,49 @@ test "the Vulkan grid covers a tall frame including its short final edge" {
     let out = Vec.filled(3*2*4,0u8)
     tile.blit(b"one_two_tri_four",3,2,mut out)
     assert out[20]==111 && out[23]==95 && out[19]==0
+}
+
+/// A static plate is a deterministic Bloodshot draw. Reuse only its
+/// *rendered* pixels. Decoder output is not an interchangeable substitute
+/// because the GPU may round or filter the source when placing the image.
+pub struct PlateCache {
+    priv key:Option<u64>=.None
+    priv image:Vec<u8>=[]
+}
+
+priv fn reusable_key(pose:Pose) -> Option<u64> {
+    let m=pose.motion
+    if pose.separated || pose.drawing.is_some() || m.x!=0.0 || m.y!=0.0 || m.zoom!=1.0 || m.angle!=0.0 {
+        return .None
+    }
+    pose.plate
+}
+
+pub fn PlateCache.read(mut cache:PlateCache,mut reader:bloodshot.SceneReader,mut film:bloodshot.Scene<Rig>,
+    i:u64,mut work:std.bytes.Bytes,mut base:Vec<u8>) needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let key:Option<u64>=if film.rig.show_overlays || film.rig.matte.is_some() {.None}
+        else {reusable_key(film.rig.project.poses[i])}
+    if key.is_some() && key==cache.key {
+        base.items.copy_from_slice(0,cache.image.view_of(),0,base.len())
+        return
+    }
+    render_pose(mut reader,mut film,i,mut work,mut base)?
+    if key.is_some() {
+        cache.key=key
+        cache.image=base.clone()
+    }
+}
+
+test "only unmodified static plates qualify for a reused render" {
+    let a=Pose {plate:.Some(5)}
+    assert reusable_key(a)==.Some(5)
+    a.separated=true
+    assert reusable_key(a).is_none()
+    a.separated=false
+    a.motion.x=0.01
+    assert reusable_key(a).is_none()
+    a.motion=Motion {angle:1.0}
+    assert reusable_key(a).is_none()
+    a.motion=Motion {zoom:1.1}
+    assert reusable_key(a).is_none()
 }

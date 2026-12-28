@@ -28,7 +28,7 @@ The [animation process walkthrough](https://www.youtube.com/watch?v=BmPheKM-Jgc)
 
 ## Build the test into the story
 
-In [The Last Light](https://github.com/blooplabsai/bloop-clips), a courier buys a map and turns it over. The apparent mistake predicts the learning strategy. Two pilots demonstrate familiarity. The courier commits to a wrong answer, consults the map, then corrects the drawing. Fog turns the same puzzle into a choice for the audience. The fork holds both options steady until the decision. A final question removes both cues. That extra time comes out of exposition.
+In [The Last Light](https://github.com/blooplabs-ai/bloop-clips), a courier buys a map and turns it over. The apparent mistake predicts the learning strategy. Two pilots demonstrate familiarity. The courier commits to a wrong answer, consults the map, then corrects the drawing. Fog turns the same puzzle into a choice for the audience. The fork holds both options steady until the decision. A final question removes both cues. That extra time comes out of exposition.
 
 Use `./rea direct DIRECTORY --check`, compiler and scene lint, tests, an out-of-order still pass, a sound draft and a production-scale proof of the hardest scene. Keep geometry deterministic at arbitrary sample times. Build with `--build-to FILE` for long jobs. Keep the inputs with the run. Use a clean export directory and preserve failed attempts for diagnosis.
 

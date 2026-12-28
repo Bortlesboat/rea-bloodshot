@@ -10,6 +10,8 @@ pub struct Observation {
     pub color: str,
     pub static_fraction: f64,
     pub thumbnail: Vec<u8> = [],
+    pub strong_fraction: f64 = 0.0,
+    pub central_fraction: f64 = 0.0,
 }
 
 @derive(Copy)
@@ -37,26 +39,44 @@ priv fn cut_distance(a: [u8], i: u64, b: [u8], j: u64) -> u64 {
     x + y + z + 3 * std.num.max(x, std.num.max(y, z))
 }
 
+// Deterministic offsets within strata avoid locking onto periodic textures.
+// Use exactly the same integer coordinates with both decoder transports.
+pub fn survey_point(row:u64, col:u64, width:u64, height:u64) -> (u64,u64) {
+    if width==0 || height==0 { return (0,0) }
+    let rows = std.num.min(height, 32)
+    let cols = std.num.min(width, 48)
+    let y = (32 * row + row * 13 % 32) * height / (32 * rows)
+    let x = (32 * col + (17 * row + 11 * col) % 32) * width / (32 * cols)
+    (x,y)
+}
+
 /// Sample at most 48 x 32 locations in tightly packed BGRA8, ignoring alpha.
 /// No usable predecessor means zero change and a fully static frame.
 pub fn observe(pixels: [u8], width: u64, height: u64, previous: [u8]) -> Observation {
     if height == 0 || width == 0 || width > pixels.len() / 4 / height {
         return Observation { change: 0.0, luma: 0.0, edge: 0.0, color: "#000000", static_fraction: 1.0 }
     }
-    let compare = previous.len() >= width * height * 4
+    observe_grid(pixels[0..width*height*4],width,height,previous,false)
+}
+
+// The small raster carries a triplet per point. The neighbor of interest
+// is in the next column, even if it originally came from the next row.
+pub fn observe_grid(pixels:[u8], width:u64, height:u64, previous:[u8], compact:bool) -> Observation {
+    let compare = previous.len() >= pixels.len()
     let cols = std.num.min(width, 48)
     let rows = std.num.min(height, 32)
     let cells: [CutCell; 16] = [CutCell {}; 16]
     let delta: u64 = 0
     let still: u64 = 0
+    let strong = 0u64
+    let core = 0u64
+    let central = 0u64
     let edges: u64 = 0
     let pairs: u64 = 0
-    // Deterministic offsets within strata avoid locking onto periodic textures.
     for row in 0..rows {
-        let y = (32 * row + row * 13 % 32) * height / (32 * rows)
         for col in 0..cols {
-            let x = (32 * col + (17 * row + 11 * col) % 32) * width / (32 * cols)
-            let i = (y * width + x) * 4
+            let (x,y) = survey_point(row,col,width,height)
+            let i = if compact { (row * cols + col) * 12 } else { (y * width + x) * 4 }
             let k = (row * 4 / rows) * 4 + col * 4 / cols
             cells[k].red += pixels[i + 2].to_u64()
             cells[k].green += pixels[i + 1].to_u64()
@@ -65,12 +85,20 @@ pub fn observe(pixels: [u8], width: u64, height: u64, previous: [u8]) -> Observa
             let d = if compare { cut_distance(pixels, i, previous, i) } else { 0 }
             delta += d
             if d <= 6 * 5 { still += 1 }
+            // Count points whose own change reaches 12 percent. Codec noise and
+            // low-contrast background gradients can otherwise dominate the area.
+            let inside = row >= rows/4 && row < rows-rows/4 && col >= cols/4 && col < cols-cols/4
+            if inside { core += 1 }
+            if d * 25 >= 3 * 1530 {
+                strong += 1
+                if inside { central += 1 }
+            }
             if x + 1 < width {
                 edges += cut_distance(pixels, i, pixels, i + 4)
                 pairs += 1
             }
             if y + 1 < height {
-                edges += cut_distance(pixels, i, pixels, i + 4 * width)
+                edges += cut_distance(pixels, i, pixels, i + if compact { 8u64 } else { 4 * width })
                 pairs += 1
             }
         }
@@ -93,6 +121,8 @@ pub fn observe(pixels: [u8], width: u64, height: u64, previous: [u8]) -> Observa
         edge: edges.to_f64() / (1530.0 * std.num.max(pairs, 1).to_f64()),
         color: "#${std.enc.hex_str(total.rgb())}",
         static_fraction: still.to_f64() / n,
+        strong_fraction: strong.to_f64() / n,
+        central_fraction: central.to_f64() / core.to_f64(),
         thumbnail: move thumbnail,
     }
 }
@@ -143,8 +173,19 @@ priv fn cut_motion(frames: Vec<Observation>, i: u64) -> f64 {
 // change inside it. A text blink, global fade or sustained pan is insufficient.
 priv fn local_jump(frame: Observation, threshold: f64) -> bool {
     let active = 1.0 - frame.static_fraction
-    active >= 1.0 / 12.0 && active <= 0.65 &&
-        frame.change >= threshold * std.num.max(1.0 / 6.0, 1.5 * active)
+    let strong = frame.strong_fraction
+    // A dim subject can switch camera angles while less than a twelfth
+    // of the picture clears the per-point threshold. Require broad lower
+    // contrast evidence as well as a concentrated change in the center.
+    if strong < 1.0/12.0 {
+        return strong>=1.0/20.0 && active>=1.0/6.0 && frame.change>=threshold/4.0 &&
+            frame.central_fraction>=1.5*strong
+    }
+    if active < 1.0/12.0 || frame.change < threshold/6.0 {return false}
+    // A hard-edged inset can sit anywhere. For a soft transition, look for
+    // support across the canvas or concentrated on the central subject.
+    let inset = active <= 0.65 && strong >= 0.8*active && frame.change >= threshold*1.5*active
+    inset || strong >= 1.0/6.0 || frame.central_fraction >= 1.5*strong
 }
 
 /// An explicit threshold disables adaptive, local changes.
@@ -155,14 +196,23 @@ pub fn shot_starts(observations: Vec<Observation>, threshold: f64, adaptive: boo
     let i: u64 = 1
     while i < observations.len() {
         let d = observations[i].change
-        let partial = adaptive && d < threshold && local_jump(observations[i], threshold)
+        // A single last exposure cannot establish a new local layout.
+        let partial = adaptive && i + 1 < observations.len() && d < threshold &&
+            local_jump(observations[i], threshold)
         if d > 0.0 && (partial || d >= 0.65 * threshold) && i + 1 < observations.len() &&
             cut_flash(observations[i - 1], observations[i], observations[i + 1]) {
             i += 2
             continue
         }
         if d > 0.0 && (d >= threshold || partial) {
-            let factor = if partial { 3.0 } else { 1.8 }
+            // A small area needs a sharper spike above the surrounding
+            // motion. This keeps an overlay on a moving actor in its shot.
+            // Interpolate between 3x and 2.5x for ordinary insets.
+            // One point crossing the 1/8 boundary after color conversion
+            // should not change the motion test by half a unit.
+            let area = observations[i].strong_fraction
+            let factor = if !partial { 1.8 } else if area < 1.0/12.0 { 4.0 }
+                else { 2.5 + 12.0 * std.num.max(0.0,1.0/8.0-area) }
             if d >= factor * cut_motion(observations, i) { starts.push(i) }
         }
         i += 1

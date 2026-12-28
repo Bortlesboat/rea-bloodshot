@@ -1,0 +1,434 @@
+namespace rea
+
+/// Input and output geometry are separate. A new pose can extend beyond
+/// the old silhouette. Negative destinations allow entrances and exits.
+@derive(std.Json)
+pub struct Placement {
+    pub frame: u64
+    pub x: u64
+    pub y: u64
+    pub width: u64
+    pub height: u64
+    pub rgb: u32
+    pub background: u32
+    pub left: i64
+    pub top: i64
+    pub w: u64
+    pub h: u64
+    pub angle: f64 = 0.0
+    pub sprite: Option<u64> = .None
+}
+
+@derive(std.Json)
+pub struct Binding {
+    pub version: u64 = 1
+    pub source_sha256: str
+    pub clock_sha256: str
+    pub source: str
+    pub art: str = ""
+    pub clean: str = ""
+    pub mask: str = ""
+    pub paint: Option<u32> = .None
+    pub pin: bool = false
+    pub tint: bool = false
+    pub hue: bool = false
+    pub tolerance: u64 = 0
+    pub padding: u64 = 2
+    pub positions: Vec<Placement>
+}
+
+@derive(std.Json)
+pub struct CastReceipt {
+    pub frames: u64 = 0
+    pub posed: u64 = 0
+    pub removed: u64 = 0
+    pub painted: u64 = 0
+    pub protected: u64 = 0
+    pub empty_mattes: Vec<u64> = []
+}
+
+priv fn check_binding(job: Binding,b: Breakdown) fails { bloodshot.Error } {
+    if job.version!=1 || job.source_sha256!=b.source_sha256 || job.clock_sha256!=b.clock_sha256 {
+        fail bloodshot.err(.Verify,"binding belongs to a different take")
+    }
+    if job.positions.is_empty() || job.art.is_empty()!=job.paint.is_some() || job.tolerance>255 ||
+        job.padding>128 || (job.paint ?? 0)>0xffffffu32 {
+        fail bloodshot.err(.Cli,"expected poses, one art source or fill, and valid matte limits")
+    }
+    if (job.pin && (job.art.is_empty() || !job.clean.is_empty())) ||
+        ((job.hue || job.tint) && job.paint.is_none()) || (job.paint.is_some() && !job.clean.is_empty()) ||
+        (job.hue && (job.tint || ink_range(job.paint ?? 0)==0)) {
+        fail bloodshot.err(.Cli, "pin requires art, hue requires chromatic paint, and clean is for replacements")
+    }
+    let next = 0u64
+    for p in job.positions {
+        if p.frame<next || p.frame>=b.frames.len() || p.width==0 || p.height==0 || p.x>=b.width || p.y>=b.height ||
+            p.width>b.width-p.x || p.height>b.height-p.y || p.rgb>0xffffffu32 || p.background>0xffffffu32 ||
+            p.left < -262144 || p.left>262144 || p.top < -262144 || p.top>262144 ||
+            !std.f64.is_finite(p.angle) || p.angle.abs()>36000.0 || p.w==0 || p.h==0 || p.w>262144 || p.h>262144 {
+            fail bloodshot.err(.Cli,"invalid or unordered binding at frame ${p.frame}")
+        }
+        next = p.frame+1
+    }
+}
+
+@inline priv fn near_ink(px:[u8], k:u64, rgb:u32, distance:u64) -> bool {
+    for channel in 0..3u64 {
+        let expected = (rgb.to_u64() >> (8*channel)) & 255
+        if (px[k+channel].to_i64()-expected.to_i64()).unsigned_abs()>distance { return false }
+    }
+    true
+}
+
+@inline priv fn fill_ink(mut px:Vec<u8>,k:u64,rgb:u32) {
+    for j in 0..3u64 { px[k+j]=((rgb.to_u64() >> (8*j)) & 255).to_u8() }
+    px[k+3]=255
+}
+
+// Translate each channel by its displacement from the reference ink. This
+// keeps low-contrast shading and compression detail within the selected fill.
+priv fn tint_ink(mut px:Vec<u8>,src:[u8],k:u64,old:u32,rgb:u32) {
+    for j in 0..3u64 {
+        let base=((old.to_u64() >> (8*j)) & 255).to_i64()
+        let target=((rgb.to_u64() >> (8*j)) & 255).to_i64()
+        let value=target+src[k+j].to_i64()-base
+        px[k+j]=std.num.min(255i64,std.num.max(0i64,value)).to_u8()
+    }
+    px[k+3]=255
+}
+
+priv fn ink_range(rgb:u32) -> u64 {
+    let a=(rgb >> 16) & 255
+    let b=(rgb >> 8) & 255
+    let c=rgb & 255
+    (std.num.max(std.num.max(a,b),c)-std.num.min(std.num.min(a,b),c)).to_u64()
+}
+
+// Set the hue but preserve the high and low channel of the original pixel.
+// Unlike translating a fill this preserves both white reflections and
+// darker outlines even on an animation flattened through chroma subsampling.
+priv fn hue_ink(mut px:Vec<u8>,src:[u8],k:u64,rgb:u32) {
+    let low=std.num.min(src[k],std.num.min(src[k+1],src[k+2])).to_u64()
+    let high=std.num.max(src[k],std.num.max(src[k+1],src[k+2])).to_u64()
+    let floor=std.num.min((rgb >> 16) & 255,std.num.min((rgb >> 8) & 255,rgb & 255)).to_u64()
+    let range=ink_range(rgb)
+    for j in 0..3u64 {
+        let target=(rgb.to_u64() >> (8*j)) & 255
+        px[k+j]=(low+((high-low)*(target-floor)+range/2)/range).to_u8()
+    }
+    px[k+3]=255
+}
+
+priv struct Sprite {
+    w: u64 = 0
+    h: u64 = 0
+    pixels: Vec<u8> = []
+    index: Option<u64> = .None
+    reduction: [u64;2] = [1u64,1]
+}
+
+// Prefilter large pose sheets before the four final taps. Accumulate in
+// premultiplied space, so an invisible pixel cannot tint a thin outline.
+// Cache the filtered pose until its source cell or scale band changes.
+priv fn downsample(mut s:Sprite,rx:u64,ry:u64) {
+    if rx==1 && ry==1 {return}
+    let width=(s.w+rx-1)/rx
+    let height=(s.h+ry-1)/ry
+    let out=Vec.filled(4*width*height,0u8)
+    for y in 0..height {
+        let y1=std.num.min(s.h,(y+1)*ry)
+        for x in 0..width {
+            let x1=std.num.min(s.w,(x+1)*rx)
+            let n=(y1-y*ry)*(x1-x*rx)
+            let ink:[u64;3]=[0u64;3]
+            let alpha=0u64
+            for j in (y*ry)..y1 {
+                for i in (x*rx)..x1 {
+                    let k=4*(j*s.w+i)
+                    let a=s.pixels[k+3].to_u64()
+                    alpha+=a
+                    for t in 0..3u64 {ink[t]+=a*s.pixels[k+t].to_u64()}
+                }
+            }
+            if alpha>0 {
+                let k=4*(y*width+x)
+                out[k+3]=((alpha+n/2)/n).to_u8()
+                for t in 0..3u64 {out[k+t]=((ink[t]+alpha/2)/alpha).to_u8()}
+            }
+        }
+    }
+    s.pixels=move out
+    s.w=width
+    s.h=height
+    s.reduction=[rx,ry]
+}
+
+// Four taps in premultiplied space. Hidden RGB in a clear sprite pixel
+// cannot darken its neighbour. A removed ink pixel has an opaque clean base.
+priv fn paint_sprite(mut patch:Vec<u8>,k:u64,s:Sprite,p:Placement,x:f64,y:f64) -> bool {
+    if x<0.0 || y<0.0 || x>=p.w.to_f64() || y>=p.h.to_f64() { return false }
+    let u=std.num.max(0.0,x*s.w.to_f64()/p.w.to_f64()-0.5)
+    let v=std.num.max(0.0,y*s.h.to_f64()/p.h.to_f64()-0.5)
+    let ix=u.to_u64()
+    let iy=v.to_u64()
+    let fx=u-ix.to_f64()
+    let fy=v-iy.to_f64()
+    let a=0.0
+    let ink:[f64;3]=[0.0;3]
+    for dy in 0..2u64 {
+        let wy=if dy==0 {1.0-fy} else {fy}
+        for dx in 0..2u64 {
+            let weight=wy * if dx==0 {1.0-fx} else {fx}
+            let i=4*(std.num.min(s.h-1,iy+dy)*s.w+std.num.min(s.w-1,ix+dx))
+            let alpha=s.pixels[i+3].to_f64()*weight
+            a+=alpha
+            for j in 0..3u64 { ink[j]+=s.pixels[i+j].to_f64()*alpha }
+        }
+    }
+    if a<0.5 { return false }
+    let under=patch[k+3].to_f64()*(1.0-a/255.0)
+    let sum=a+under
+    for j in 0..3u64 {
+        patch[k+j]=std.num.min(255.0,((ink[j]+patch[k+j].to_f64()*under)/sum).round()).to_u8()
+    }
+    patch[k+3]=std.num.min(255.0,sum.round()).to_u8()
+    true
+}
+
+priv fn patch_pose(mut patch:Vec<u8>,src:[u8],matte:[u8],ground:[u8],sprite:Sprite,job:Binding,
+    p:Placement,w:u64,h:u64,mut receipt:CastReceipt) fails { bloodshot.Error } {
+    let low_x=p.x-std.num.min(p.x,job.padding)
+    let low_y=p.y-std.num.min(p.y,job.padding)
+    let high_x=std.num.min(w,p.x+p.width+job.padding)
+    let high_y=std.num.min(h,p.y+p.height+job.padding)
+    let theta=p.angle*(std.f64.PI/180.0)
+    let cos=std.f64.cos(theta)
+    let sin=std.f64.sin(theta)
+    let cx=p.w.to_f64()*0.5
+    let cy=p.h.to_f64()*0.5
+    let pad_x=if p.angle==0.0 {0i64} else {(p.h/2+1).to_i64()}
+    let pad_y=if p.angle==0.0 {0i64} else {(p.w/2+1).to_i64()}
+    let left=std.num.min(low_x,std.num.max(0i64,p.left-pad_x).to_u64())
+    let top=std.num.min(low_y,std.num.max(0i64,p.top-pad_y).to_u64())
+    let right=std.num.min(w,std.num.max(high_x,std.num.max(0i64,p.left+p.w.to_i64()+pad_x).to_u64()))
+    let bottom=std.num.min(h,std.num.max(high_y,std.num.max(0i64,p.top+p.h.to_i64()+pad_y).to_u64()))
+    let old=receipt.removed
+    let painted=receipt.painted
+    for y in top..bottom {
+        for x in left..right {
+            let k=4*(y*w+x)
+            // A supplied matte has three labels: black protects, middle grey
+            // allows new paint, white also removes an old foreground pixel.
+            let inside=x>=low_x && x<high_x && y>=low_y && y<high_y
+            let remove=!job.pin && inside && if matte.is_empty() {
+                near_ink(src,k,p.rgb,job.tolerance)
+            } else { matte[k+2]>=192 }
+            if remove {
+                receipt.removed+=1
+                if job.paint is .Some(rgb) {
+                    if job.hue {hue_ink(mut patch,src,k,rgb)}
+                    else if job.tint {tint_ink(mut patch,src,k,p.rgb,rgb)}
+                    else {fill_ink(mut patch,k,rgb)}
+                    receipt.painted+=1
+                    continue
+                }
+                if ground.is_empty() { fill_ink(mut patch,k,p.background) }
+                else {
+                    if ground[k+3]!=255 { fail bloodshot.err(.Verify,"repair requires an opaque clean surface") }
+                    for j in 0..4u64 { patch[k+j]=ground[k+j] }
+                }
+            } else {
+                let allowed=if job.pin {matte.is_empty() || matte[k+2]>=64}
+                    else if matte.is_empty() { near_ink(src,k,p.background,job.tolerance) }
+                    else { matte[k+2]>=64 && matte[k+2]<192 }
+                if !allowed { receipt.protected+=1; continue }
+            }
+            // Inverse-map pixel centres. A clockwise screen angle follows the
+            // measured similarity transform without a second filtering pass.
+            let dx=(x.to_i64()-p.left).to_f64()+0.5-cx
+            let dy=(y.to_i64()-p.top).to_f64()+0.5-cy
+            if job.paint.is_none() && paint_sprite(mut patch,k,sprite,p,cos*dx+sin*dy+cx,cos*dy-sin*dx+cy) {
+                receipt.painted+=1
+            }
+        }
+    }
+    receipt.posed+=1
+    if (!job.pin && receipt.removed==old) || receipt.painted==painted { receipt.empty_mattes.push(p.frame) }
+}
+
+priv fn media_roll(path:str,tmp:str,c:Clock,full:bool,allow_reel:bool) -> bloodshot.VideoSource
+    needs { std.sys.Fs,std.sys.Process,bloodshot.Host } fails { bloodshot.Error } {
+    let file=local_file(path)?
+    conform(file,tmp)?
+    let src=bloodshot.VideoSource.open(tmp)?
+    let frames=src.info.frame_count
+    if (full && (src.info.width.to_u64()!=c.width || src.info.height.to_u64()!=c.height)) ||
+        frames==0 || (frames!=1 && !allow_reel && frames!=c.pts.len()) {
+        src.close()
+        fail bloodshot.err(.Verify,"binding input dimensions or frame count differ")
+    }
+    if frames>1 && !allow_reel {
+        let original=probe(file) catch { e=>{src.close();fail e} }
+        if full && original.aspect_x.to_u64()*c.aspect_y.to_u64()!=original.aspect_y.to_u64()*c.aspect_x.to_u64() {
+            src.close()
+            fail bloodshot.err(.Verify,"matte, clean plate or source pixel aspect differs")
+        }
+        // An animated sprite can be smaller than the display. Require exact
+        // visible intervals independent of its own raster and sample aspect.
+        original.width=c.width
+        original.height=c.height
+        original.aspect_x=c.aspect_x
+        original.aspect_y=c.aspect_y
+        require_alignment(c,original,"binding input") catch { e=>{src.close();fail e} }
+    }
+    move src
+}
+
+priv fn fetch_pose(mut rolls:Vec<bloodshot.VideoSource>,slot:u64,frame:u64,key:Option<u64>,size:[u64;2],mut s:Sprite)
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    if slot>=rolls.len() { return }
+    let count=rolls[slot].info.frame_count
+    let index=key ?? (if count==1 {0u64} else {frame})
+    if index>=count {fail bloodshot.err(.Cli,"pose index outside the art reel")}
+    let width=rolls[slot].info.width.to_u64()
+    let height=rolls[slot].info.height.to_u64()
+    let rx=if size[0]==0 {1u64} else {std.num.max(1u64,width/size[0])}
+    let ry=if size[1]==0 {1u64} else {std.num.max(1u64,height/size[1])}
+    if s.index==.Some(index) && s.reduction==[rx,ry] {return}
+    s.w=width
+    s.h=height
+    s.index=.Some(index)
+    s.reduction=[1u64,1]
+    if s.pixels.len()!=4*s.w*s.h { s.pixels=Vec.filled(4*s.w*s.h,0u8) }
+    let dst=s.pixels.items.slice_mut(0,s.pixels.len())
+    read_frame(mut rolls[slot],index,mut dst)?
+    downsample(mut s,rx,ry)
+}
+
+priv fn cast_frames(path:str,job:Binding,b:Breakdown,c:Clock,mut rolls:Vec<bloodshot.VideoSource>,slots:[u64;3])
+    -> CastReceipt needs {std.sys.Fs,bloodshot.Host} fails {bloodshot.Error} {
+    let receipt=CastReceipt {}
+    let cursor=0u64
+    let src=Sprite {}
+    let art=Sprite {}
+    let clean=Sprite {}
+    let mask=Sprite {}
+    let patch=Vec.filled(4*c.width*c.height,0u8)
+    let empty=png(patch,c.width,c.height)
+    try {
+        let movie=Movie.new(c.width,c.height,c.den)?
+        movie.display(c)
+        let fd=std.sys.Fs.open(path,.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd,movie.start())?
+        for i in 0..b.frames.len() {
+            receipt.frames+=1
+            let ticks=exposure(c,i)?
+            if cursor>=job.positions.len() || job.positions[cursor].frame!=i {
+                std.sys.Fs.write_all(fd,movie.packet(empty.len(),ticks)?)?
+                std.sys.Fs.write_all(fd,empty)?
+                continue
+            }
+            let p=job.positions[cursor]
+            cursor+=1
+            fetch_pose(mut rolls,0,i,.None,[0u64,0],mut src)?
+            if digest(src.pixels)!=b.frames[i].source_sha256 {
+                fail bloodshot.err(.Verify,"binding source changed at frame $i")
+            }
+            fetch_pose(mut rolls,slots[0],i,p.sprite,[p.w,p.h],mut art)?
+            fetch_pose(mut rolls,slots[1],i,.None,[0u64,0],mut clean)?
+            fetch_pose(mut rolls,slots[2],i,.None,[0u64,0],mut mask)?
+            for k in 0..patch.len() { patch[k]=0 }
+            patch_pose(mut patch,src.pixels,mask.pixels,clean.pixels,art,job,p,c.width,c.height,mut receipt)?
+            let bytes=png(patch,c.width,c.height)
+            std.sys.Fs.write_all(fd,movie.packet(bytes.len(),ticks)?)?
+            std.sys.Fs.write_all(fd,bytes)?
+        }
+        std.sys.Fs.write_all(fd,movie.finish()?)?
+    } catch {
+        MovieError {detail} => fail bloodshot.err(.Encode,detail)
+        std.sys.IoError {..} => fail bloodshot.err(.Io,"cannot write replacement roll")
+        bloodshot.Error {kind,detail} => fail bloodshot.err(kind,detail)
+    }
+    if (!job.pin && receipt.removed==0) || receipt.painted==0 {fail bloodshot.err(.Verify,"empty subject or invisible replacement")}
+    move receipt
+}
+
+/// Construct a timed patch from a reviewed path. Final rendering and the
+/// independent proof use the ordinary Bloodshot patch pipeline.
+pub fn bind_actor(dir:str,recipe:str,path:str) -> CastReceipt
+    needs {std.os.Libc,std.sys.Process,std.sys.Fs,bloodshot.Host} fails {bloodshot.Error} {
+    let b=load_breakdown(dir)?
+    let project=load_project(dir)?
+    check_pair(project,b)?
+    let input=bloodshot.read_text_file(local_file(recipe)?)?
+    let job=std.json.decode<Binding>(input) catch { e=>fail bloodshot.err(.Cli,"binding: ${e.format()}") }
+    perform_binding(b,project.clock,job,path)?
+}
+
+priv fn perform_binding(b:Breakdown,c:Clock,job:Binding,path:str) -> CastReceipt
+    needs {std.os.Libc,std.sys.Process,std.sys.Fs,bloodshot.Host} fails {bloodshot.Error} {
+    check_binding(job,b)?
+    let tmp=scratch(output_parent(path)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let rolls=Vec.new_linear<bloodshot.VideoSource>()
+    defer close_sources(move rolls)
+    rolls.push_linear(media_roll(job.source,"$tmp/source.mov",c,true,false)?)
+    if rolls[0].info.frame_count!=c.pts.len() {fail bloodshot.err(.Verify,"short source roll")}
+    let slots:[u64;3]=[4u64;3]
+    let paths=[job.art.clone(),job.clean.clone(),job.mask.clone()]
+    let reel=for p in job.positions {if p.sprite.is_none() {break false}} else {true}
+    for i in 0..3u64 {
+        if paths[i].is_empty() {continue}
+        slots[i]=rolls.len()
+        rolls.push_linear(media_roll(paths[i],"$tmp/asset-$i.mov",c,i!=0,i==0 && reel)?)
+    }
+    let out="$tmp/patch.mov"
+    let receipt=cast_frames(out,job,b,c,mut rolls,slots)?
+    check_patch(c,probe(out)?)?
+    publish(out,path)?
+    move receipt
+}
+
+test "sprite interpolation uses premultiplied colors over a removed subject" {
+    let sprite=Sprite {w:2,h:1,pixels:[255u8,0,0,0, 0,0,255,255]}
+    let p=Placement {frame:0,x:0,y:0,width:1,height:1,rgb:0,background:0,left:0,top:0,w:1,h:1}
+    let px:Vec<u8>=[255u8,255,255,255]
+    assert paint_sprite(mut px,0,sprite,p,0.5,0.5)
+    assert px[0]==128 && px[1]==128 && px[2]==255 && px[3]==255
+}
+
+test "the pose prefilter preserves a thin opaque red line and ignores transparent blue" {
+    let s=Sprite {w:3,h:1,pixels:[255u8,0,0,0, 0,0,255,255, 255,0,0,0]}
+    downsample(mut s,3,1)
+    assert s.w==1 && s.h==1 && s.pixels==[0u8,0,255,85]
+}
+
+test "tint carries the selected shading and clamps highlights without overflow" {
+    let src:Vec<u8>=[150u8,97,50,255]
+    let px=Vec.filled(4,0u8)
+    tint_ink(mut px,src,0,0x646464u32,0x1616e0u32)
+    assert px==[255u8,19,0,255]
+}
+
+test "pin rotates a narrow prop around its centre and respects a protected pixel" {
+    let sprite=Sprite {w:3,h:1,pixels:[9u8,0,0,255, 8,0,0,255, 7,0,0,255]}
+    let p=Placement {frame:0,x:0,y:0,width:3,height:3,rgb:0,background:0,left:0,top:1,w:3,h:1,angle:90.0}
+    let px=Vec.filled(36,0u8)
+    let mask=Vec.filled(36,128u8)
+    mask[18]=0
+    let job=Binding {source_sha256:"",clock_sha256:"",source:"",positions:[p.clone()],pin:true,art:"prop"}
+    let r=CastReceipt {}
+    patch_pose(mut px,[],mask,[],sprite,job,p,3,3,mut r)?
+    assert r.removed==0 && r.painted==2 && r.empty_mattes.is_empty()
+    assert px[4]==9 && px[16]==0 && px[28]==7
+}
+
+test "a hue key preserves highlight intensity and the original channel spread" {
+    let original:Vec<u8>=[203u8,174,255,255, 191,191,191,255]
+    let px=Vec.filled(8,0u8)
+    hue_ink(mut px,original,0,0x0080ffu32)
+    hue_ink(mut px,original,4,0x0080ffu32)
+    assert px==[255u8,215,174,255,191,191,191,255]
+    assert ink_range(0xbbbbbbu32)==0
+}

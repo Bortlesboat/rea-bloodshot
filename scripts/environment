@@ -36,6 +36,13 @@ if [[ -d "$native/host/usr" ]]; then
         export XDG_DATA_HOME="$host/share"
     fi
     export PATH="$native/ffmpeg/bin:$host/bin:$native/gpu/ubuntu/usr/bin:$PATH"
+    # The engine checks its optional movie inspector with pkg-config.
+    # Only advertise the staged SDKs when present. The compiler wrapper
+    # also sources this file after Blood strips environment include paths.
+    export PKG_CONFIG_PATH="$native/ffmpeg/lib/pkgconfig:$host/lib/x86_64-linux-gnu/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    if [[ -f "$host/include/ImageMagick-6/wand/MagickWand.h" ]]; then
+        export CPATH="$host/include/ImageMagick-6:$host/include/x86_64-linux-gnu/ImageMagick-6${CPATH:+:$CPATH}"
+    fi
     export BLOOD_CC="$root/scripts/clang-linux" CC="$root/scripts/clang-linux"
     export CPATH="$host/include:$host/include/x86_64-linux-gnu:$host/include/fribidi:$host/include/freetype2:$host/include/harfbuzz:$native/ffmpeg/include${CPATH:+:$CPATH}"
     export LIBRARY_PATH="$host/lib/x86_64-linux-gnu:$native/ffmpeg/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"

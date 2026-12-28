@@ -3,8 +3,20 @@
 set -eu
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 . "$root/scripts/environment"
+# Blood queries the target with -v and no input files. Adding -Wl here
+# starts a linker that opens a.out in the source directory. Bloodshot then
+# correctly refuses to publish a binary over a changing workspace.
+probe=()
+for option in "$@"; do
+    case "$option" in
+        -L*) ;;
+        -v|--target=*) probe+=("$option") ;;
+        *) probe=(); break ;;
+    esac
+done
+if [[ " ${probe[*]} " == *' -v '* ]]; then exec "$host/bin/clang-20" "${probe[@]}"; fi
 case " $* " in
-  *' -c '*|*' -E '*|*' --version '*|*' -S '*|*' -fsyntax-only '*) ;;
+  *' -c '*|*' -E '*|*' --version '*|*' -S '*|*' -fsyntax-only '*|*' -MM '*|*' -M '*) ;;
   *) set -- "$@" "-L$host/lib/x86_64-linux-gnu" "-L$native/ffmpeg/lib" "-L$WGPU_HOME/lib" "-L$baku_host/lib" \
        "-Wl,--disable-new-dtags,-rpath,$host/lib/x86_64-linux-gnu:$native/ffmpeg/lib:$WGPU_HOME/lib:$baku_host/lib" ;;
 esac

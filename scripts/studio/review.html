@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Rea • Shot review</title>
+<style>
+*{box-sizing:border-box}body{--ink:#172337;--accent:#1752de;--rule:#dae1e9;margin:0;background:#f7f8fa;color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:18px;padding:16px 4vw;border-bottom:1px solid var(--rule);background:white}
+header strong{font-size:21px;letter-spacing:-1px}header strong i{display:inline-block;transform:skew(-14deg);height:17px;width:7px;background:var(--accent);box-shadow:9px 0 #69b8ff;margin-right:17px}
+small,.muted{color:#5a697e}.meta,figcaption,.stamp{font:12px/1.6 ui-monospace,monospace}.meta{color:var(--accent);font-weight:600}
+#state{margin-left:auto}button,select,input,textarea{color:inherit;font:inherit;background:white;border:1px solid #b7c3d1;border-radius:7px;padding:8px 10px;min-width:0}
+button,select{cursor:pointer}select{appearance:auto;padding-right:12px}button.primary:disabled{background:#e1e7ef;border-color:#e1e7ef;color:#526479;cursor:default}button:hover{background:#ecf2ff}button:disabled{cursor:default;color:#8a97ac}button.primary{background:var(--accent);border-color:var(--accent);color:white;font-weight:600;padding-inline:18px}
+button.primary:enabled:hover{background:#103caa}button:focus-visible,:focus-visible{outline:3px solid #70b9ff;outline-offset:2px}
+main{max-width:1720px;margin:0 auto;display:grid;grid-template-columns:185px minmax(0,1fr) minmax(295px,24vw);gap:30px;padding:28px 4vw 80px}
+nav{position:sticky;top:18px;align-self:start;max-height:calc(100vh - 36px);overflow-y:auto}
+nav button{display:block;text-align:left;border:0;background:transparent;width:100%;padding:10px 12px;margin-bottom:3px;border-radius:8px}
+nav button b{display:block}nav button[aria-current=true]{background:#e1ebff;color:#123fbc}nav button.changed b:after{content:" •";color:#00a484}
+article,aside{min-width:0}h1{font-size:clamp(24px,3vw,42px);line-height:1.12;letter-spacing:-1.3px;margin:12px 0;overflow-wrap:anywhere}h2{font-size:16px;margin:0 0 13px;letter-spacing:-.3px}
+h3{font-size:13px;letter-spacing:.4px;margin:19px 0 5px}p{margin:6px 0 13px;overflow-wrap:anywhere}section,aside{background:white;border:1px solid var(--rule);border-radius:14px;padding:19px}section{margin:18px 0}aside{align-self:start}
+#stills{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:22px 0 12px}figure{margin:0;min-width:0}figure img,video{display:block;max-height:55vh;object-fit:contain;width:100%;background:#121c2b;border-radius:9px}figcaption{margin:5px 0;color:#51657b}
+#numbers{display:flex;gap:20px;flex-wrap:wrap;border-top:1px solid var(--rule);padding-top:14px}#numbers b{display:block;font-weight:600;font-variant-numeric:tabular-nums;font-size:20px}
+#events{max-height:410px;overflow-y:auto}.event{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;border-top:1px solid #edf0f5;padding:9px 0;overflow-wrap:anywhere}
+.stamp{color:#315293}.flag{padding:8px 12px;margin:8px 0;background:#fff4d6;color:#745014;border-left:3px solid #e0a108}
+label{display:block;font-size:13px;color:#485a70;font-weight:600;margin-top:11px}select,input,textarea{display:block;margin:4px 0;width:100%;color:var(--ink);font-weight:400}textarea{resize:vertical;min-height:70px}
+details{margin-top:16px;border-top:1px solid var(--rule);padding:12px 0 0}summary{font-weight:600;cursor:pointer}
+.evidence-audio{display:block;max-width:100%;width:17rem;height:32px;margin:6px 0}.event details{margin:2px 0 0}.event summary{font-size:12px;font-weight:500}.event .stamp{display:block}
+#marks .citation{display:grid;grid-template-columns:72px minmax(0,1fr) auto;align-items:start;gap:5px;margin-top:9px}
+#marks .citation>*{margin:0}#marks button{font-size:13px;padding:8px}#marks input{padding:8px 4px}
+#marks .citation textarea{min-height:62px}
+.actions{display:flex;gap:8px;align-items:center}.actions .meta{margin-right:auto}[hidden]{display:none!important}
+@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) minmax(285px,32vw);gap:18px}nav{grid-column:1/-1;display:flex;position:static;overflow:auto}nav button{min-width:135px}}
+@media(max-width:760px){main{display:block;padding-top:15px}header{display:grid;grid-template-columns:1fr auto;gap:0 10px;padding:12px 4vw}header strong{line-height:1.2}#state{grid-area:2/1;margin-left:0}#save{grid-area:1/2/3/3;padding-inline:13px}header .muted{display:none}nav{margin-bottom:20px}aside{margin-top:20px}.event{grid-template-columns:90px minmax(0,1fr)}#numbers{gap:10px}#state{font-size:12px}figcaption{font-size:10px}}
+#book-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:48vw}
+#stills button{padding:0;display:block;width:100%;border:0;border-radius:9px;cursor:zoom-in}
+#stills button:hover{outline:3px solid #85b6ff}#stills:empty{display:none}
+dialog{border:0;border-radius:12px;color:white;background:#111c2e;width:min(1240px,96vw);max-width:96vw;padding:0;overflow:hidden}
+dialog::backdrop{background:rgb(9 18 35/.84)}
+#tray{display:flex;align-items:center;gap:9px;padding:10px 16px;flex-wrap:wrap}
+#tray button{background:#23344f;border-color:#42536d;padding:6px 12px}
+#tray button[aria-pressed=true]{background:#f4f8ff;color:var(--ink)}
+#focus-name{margin-right:auto;font-size:13px}#focus-box{display:grid;overflow:auto;max-height:74vh;background:#0b121d;overscroll-behavior:contain}
+#focus-image{display:block;max-width:100%;max-height:74vh;object-fit:contain;margin:auto;cursor:zoom-in}
+#focus-box.native #focus-image{max-width:none;max-height:none;cursor:zoom-out}
+@media(max-width:640px){#tray{padding:10px;gap:5px}#tray button{font-size:12px;padding:5px 9px}#focus-name{width:100%}}
+</style>
+<header><strong><i></i>Rea</strong><span class="muted" id="book-title">Shot review</span><span id="state" aria-live="polite"></span><button class="primary" id="save">Export answers</button></header>
+<main>
+<nav id="shots" aria-label="Shots"></nav>
+<article>
+<div class="actions"><span class="meta" id="interval"></span><button id="prev" aria-label="Previous shot">←</button><button id="next" aria-label="Next shot">→</button></div>
+<h1 id="headline"></h1><div id="hint" class="muted"></div>
+<div id="stills"></div><video hidden id="video" controls playsinline preload="metadata"></video>
+<section><h2>Picture evidence</h2><div id="observations"></div><div id="numbers"></div></section>
+<section><h2>On the clock</h2><div id="events"></div></section>
+<section id="paths"><h2>Tracked subjects</h2><div id="tracks"></div></section>
+</article>
+<aside><h2>Direction</h2><p class="muted">Check the evidence before accepting a suggestion. Edits stay in this page until you export.</p><div id="form"></div><h3>Key actions</h3><p class="muted">Cite the frame where each action happens.</p><div id="marks"></div><button id="cite">Add action</button></aside>
+</main>
+<dialog aria-labelledby="focus-name" id="inspector">
+<div id="tray"><strong id="focus-name"></strong><button id="in">In</button><button id="key">Key</button><button id="out">Out</button><button id="scale" aria-label="Toggle actual size">1:1</button><button id="close" aria-label="Close inspector">Close</button></div>
+<div id="focus-box" tabindex="0"><img id="focus-image" alt=""></div>
+</dialog>
+<script id="payload" type="application/json">@@PAYLOAD@@</script>
+<script>
+"use strict"
+const $=id=>document.getElementById(id),data=JSON.parse($("payload").textContent)
+$("book-title").textContent=data.title
+document.title=data.title+" · Rea"
+let current=0,inspected=0
+function inspect(j){
+ const wasOpen=$("inspector").open
+ const picture=$("stills").children[j]
+ const image=picture.querySelector("img")
+ inspected=j
+ $("focus-image").src=image.src
+ $("focus-image").alt=image.alt
+ $("focus-name").textContent="Shot "+pad(current+1)+"   /   "+picture.querySelector("figcaption").textContent
+ ;["in","key","out"].forEach((id,k)=>$(id).setAttribute("aria-pressed",String(j===k)))
+ if(!wasOpen){
+ $("focus-box").classList.remove("native")
+ $("scale").textContent="1:1"
+ $("inspector").showModal()
+ $("close").focus()
+ }
+}
+;["in","key","out"].forEach((id,j)=>$(id).onclick=()=>inspect(j))
+$("close").onclick=()=>$("inspector").close()
+$("focus-image").onclick=$("scale").onclick=()=>{
+ const area=$("focus-box"),actual=area.classList.toggle("native")
+ $("scale").textContent=actual?"Fit":"1:1"
+ area.scrollTo(Math.max(0,(area.scrollWidth-area.clientWidth)/2),Math.max(0,(area.scrollHeight-area.clientHeight)/2))
+}
+document.addEventListener("keydown",e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!["ArrowRight","ArrowLeft"].includes(e.key))return
+ if(e.target.closest("input,textarea,select,audio,video,[contenteditable=true]"))return
+ const delta=e.key==="ArrowRight"?1:-1
+ if($("inspector").open){
+ if(e.target===$("focus-box")&&$("focus-box").classList.contains("native"))return
+ inspect((inspected+delta+3)%3)
+ }else{
+ const i=current+delta
+ if(i<0||i>=data.tasks.length)return
+ show(i)
+ }
+ e.preventDefault()
+})
+const edits=data.tasks.map(()=>({})), secs=x=>(x/1e9).toFixed(3)+"s", pad=n=>String(n).padStart(2,"0")
+function add(root,type,value,cls){
+ const a=document.createElement(type)
+ if(value!==undefined)a.textContent=value
+ if(cls)a.className=cls
+ root.append(a)
+ return a
+}
+const titles={label:"Shot title",key:"Key frame",role:"Story beat",action:"Visible action",gaze:"Gaze",pose:"Pose",contact:"Contact",occlusion:"Occlusion",spoken:"Speech",note:"Notes",origin:"How it was made",alternative:"Other explanation",reason:"Evidence",camera:"Camera motion",transition:"Transition",medium:"Visual medium",route:"Build with",certainty:"Confidence"}
+function sync(){
+ let n=0
+ edits.forEach((e,i)=>{let changed=Object.keys(e).length>0
+ $("shots").children[i].classList.toggle("changed",changed)
+ if(changed)n++})
+ const count=data.tasks.length+(data.tasks.length===1?" shot":" shots")
+ $("state").textContent=n? n+" edited · "+count:count
+ $("save").disabled=!n
+}
+data.tasks.forEach((s,i)=>{
+ const btn=add($("shots"),"button")
+ add(btn,"b","Shot "+pad(i+1))
+ add(btn,"span",secs(s.start_ns)+" – "+secs(s.end_ns),"stamp")
+ btn.onclick=()=>show(i)
+})
+function show(i){
+ current=i
+ const s=data.tasks[i],e=edits[i],a=s.decisions
+ Array.from($("shots").children).forEach((el,j)=>el.setAttribute("aria-current",String(i===j)))
+ if(innerWidth<=1100){
+ const bar=$("shots"),target=bar.children[i]
+ bar.scrollTo({left:target.offsetLeft-bar.offsetLeft-12,behavior:"instant"})
+ }
+ if(innerWidth>1100){
+ const bar=$("shots"),active=bar.children[i]
+ if(active.offsetTop<bar.scrollTop)bar.scrollTop=active.offsetTop
+ if(active.offsetTop+active.offsetHeight>bar.scrollTop+bar.clientHeight)bar.scrollTop=active.offsetTop+active.offsetHeight-bar.clientHeight
+ }
+ document.querySelectorAll("#events audio").forEach(a=>a.pause())
+ $("prev").disabled=i===0
+ $("next").disabled=i+1===data.tasks.length
+ $("interval").textContent="SHOT "+pad(i+1)+"   /   "+secs(s.start_ns)+" – "+secs(s.end_ns)
+ $("headline").textContent=e.label||a.label||("Shot "+pad(i+1))
+ const beat=e.role||a.role||("Suggested beat · "+s.role_hint)
+ const medium=e.medium||a.medium||a.origin||(s.medium_hint!=="unknown"?s.medium_hint:"")
+ $("hint").textContent=[beat,e.transition||s.boundary_hint,medium].filter(Boolean).join("   /   ")
+ const photo=$("stills")
+ photo.replaceChildren()
+ s.pictures.forEach((path,j)=>{
+ const fig=add(photo,"figure"),button=add(fig,"button"),img=add(button,"img")
+ button.setAttribute("aria-label","Inspect "+["first","key","last"][j]+" frame")
+ button.onclick=()=>inspect(j)
+ img.src=path
+ img.alt=["First","Key","Last"][j]+" frame of "+s.id
+ add(fig,"figcaption",["IN","KEY","OUT"][j]+" · F"+[s.start,s.key,s.end-1][j])
+ })
+ if(data.reader==="video"){
+ const v=$("video")
+ v.hidden=false
+ if(!v.hasAttribute("src"))v.src="review.mp4"
+ v.pause()
+ v.currentTime=s.start_ns/1e9
+ }
+ const panel=$("observations")
+ panel.replaceChildren()
+ for(const line of [s.motion,s.lighting,s.evidence]) add(panel,"p",line)
+ if(!a.certainty||a.certainty!=="confirmed")for(const issue of s.review)add(panel,"p",issue,"flag")
+ if(a.action)add(panel,"p",a.action)
+ if(s.extras?.reading.length){
+ const block=add(panel,"details")
+ add(block,"summary","Text estimates · local OCR")
+ for(const sample of s.extras.reading){
+ add(block,"p","F"+sample.frame+"   "+sample.words.map(w=>w.text).join(" "))
+ }
+ }
+ $("numbers").replaceChildren()
+ for(const [title,value] of [["Uncorrected match",s.base_exact+"/"+(s.end-s.start)],["Need correction",(100*s.changed_fraction).toFixed(2)+"%"],["Holds",s.holds],["Tracks",s.tracks.length]]){
+ const div=add($("numbers"),"div")
+ add(div,"small",title)
+ add(div,"b",value)
+ }
+ $("events").replaceChildren()
+ for(const m of s.events){
+ const line=add($("events"),"div",undefined,"event")
+ add(line,"span",secs(m.time_ns)+" · F"+m.frame,"stamp")
+ const detail=add(line,"div",[m.kind,m.action||m.text,m.duration_ns?secs(m.duration_ns):""].filter(Boolean).join(" · "))
+ if(m.words?.length){
+ if(m.script_note)add(detail,"p",m.script_note,"flag")
+ if(m.anchors)add(detail,"p","Onset only for "+m.words.filter(w=>w.anchor_only).map(w=>w.text).join(" / "),"flag")
+ const words=add(detail,"details")
+ add(words,"summary","Word timing")
+ for(const w of m.words)add(words,"span","F"+w.frame+"  "+secs(w.start_ns)+(w.anchor_only?"":(" – "+secs(w.end_ns)))+"  "+w.text,w.check_script?"stamp flag":"stamp")
+ }
+ if(m.kind==="sound attack"||m.script_note){
+ const word=m.words?.find(w=>w.check_script)
+ const audio=s.extras?.previews.find(v=>word?v.word_onsets?.includes(word.start_ns):v.kind!=="script"&&v.time_ns===m.time_ns)
+ if(audio&&/^packaging\/audio\/a[0-9]+\.wav$/.test(audio.file)){
+ const player=add(detail,"audio",undefined,"evidence-audio")
+ player.setAttribute("aria-label","Audio excerpt near frame "+(word?.frame??m.frame))
+ player.controls=true
+ player.preload="none"
+ player.src=audio.file
+ }
+ }
+ }
+ const form=$("form")
+ form.replaceChildren()
+ function field(root,key,options,hint){
+ const label=add(root,"label",titles[key])
+ const el=add(label,options?"select":["note","reason","spoken","action"].includes(key)?"textarea":"input")
+ if(options){
+ for(const [id,name] of [["","Unspecified"],...options.map(x=>[x,x])])add(el,"option",name).value=id
+ }
+ const initial=a[key]??(key==="key"?s.key:"")
+ if(key==="key"){el.type="number";el.min=s.start;el.max=s.end-1;el.required=true}
+ el.value=e[key]??initial
+ el.placeholder=hint||""
+ el.oninput=()=>{
+ const val=key==="key"?(el.value.length?Number(el.value):null):el.value
+ if(val===initial||options&&!val)delete e[key]
+ else e[key]=val
+ if(key==="label")$("headline").textContent=val||("Shot "+pad(i+1))
+ sync()
+ }
+ }
+ field(form,"label")
+ field(form,"key")
+ field(form,"role",null,s.role_hint)
+ field(form,"action")
+ field(form,"route",data.routes,s.route)
+ field(form,"note")
+ for(const [title,keys] of [["Acting & speech",["spoken","pose","gaze","contact","occlusion"]],["Camera & method",["camera","transition","medium","origin","alternative","certainty","reason"]]]){
+ const detail=add(form,"details")
+ add(detail,"summary",title)
+ keys.forEach(k=>field(detail,k,k==="certainty"?data.certainty:null))
+ }
+ const marks=$("marks")
+ function markFields(){
+ marks.replaceChildren()
+ const values=(e.moments??a.moments??[]).map(m=>({...m}))
+ const save=()=>{
+ if(JSON.stringify(values)===JSON.stringify(a.moments??[]))delete e.moments
+ else e.moments=values
+ sync()
+ }
+ values.forEach((v,k)=>{
+ const div=add(marks,"div",undefined,"citation")
+ const when=add(div,"input"),what=add(div,"textarea"),remove=add(div,"button","×")
+ when.type="number";when.min=s.start;when.max=s.end-1;when.value=v.frame??"";when.required=true
+ when.setAttribute("aria-label","Action frame "+(k+1))
+ what.setAttribute("aria-label","Action "+(k+1))
+ what.placeholder="What changes?";what.value=v.action;what.required=true
+ remove.setAttribute("aria-label","Remove action "+(k+1))
+ when.oninput=()=>{v.frame=when.value.length?Number(when.value):null;save()}
+ what.oninput=()=>{v.action=what.value;save()}
+ remove.onclick=()=>{values.splice(k,1);save();markFields()}
+ })
+ $("cite").onclick=()=>{
+ values.push({frame:e.key??a.key??s.key,action:""})
+ save();markFields();marks.lastElementChild.querySelector("textarea").focus()
+ }
+ }
+ markFields()
+ $("paths").hidden=!s.tracks.length
+ $("tracks").replaceChildren()
+ s.tracks.forEach(t=>{
+ const info=t.kind+" · "+t.travel_px.toFixed(1)+" px · "+t.gaps+" gaps · "+t.ambiguous+" uncertain matches"
+ const label=add($("tracks"),"label",t.id+"   /   "+info)
+ const el=add(label,"input")
+ el.placeholder="Actor or prop name"
+ el.value=(e.cast??a.cast??{})[t.id]??""
+ el.oninput=()=>{
+ const cast={...(e.cast??a.cast??{})}
+ if(el.value.trim())cast[t.id]=el.value.trim()
+ else delete cast[t.id]
+ if(JSON.stringify(cast)===JSON.stringify(a.cast??{}))delete e.cast
+ else e.cast=cast
+ sync()
+ }
+ })
+ sync()
+}
+$("prev").onclick=()=>show(current-1)
+$("next").onclick=()=>show(current+1)
+$("save").onclick=()=>{
+ const {version,source_sha256,clock_sha256}=data
+ const answers=data.tasks.map(({id,revision},i)=>({id,revision,changes:edits[i]})).filter(x=>Object.keys(x.changes).length)
+ for(const [i,e] of edits.entries()){
+ const s=data.tasks[i]
+ if("key" in e&&(!Number.isInteger(e.key)||e.key<s.start||e.key>=s.end)){
+ show(i)
+ $("form").querySelector("input[type=number]").reportValidity()
+ return
+ }
+ for(const [k,m] of (e.moments??[]).entries()){
+ const frame=Number.isInteger(m.frame)&&m.frame>=s.start&&m.frame<s.end
+ if(!frame||!m.action.trim()||new TextEncoder().encode(m.action).length>512){
+ show(i)
+ const el=$("marks").children[k].querySelector(frame?"textarea":"input")
+ if(frame)el.setCustomValidity("Describe the action using 1–512 bytes.")
+ el.reportValidity()
+ el.setCustomValidity("")
+ return
+ }
+ }
+ }
+ const blob=new Blob([JSON.stringify({version,source_sha256,clock_sha256,answers},null,2)],{type:"application/json"})
+ const a=document.createElement("a")
+ a.href=URL.createObjectURL(blob)
+ a.download="review_answers.json"
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+ $("state").textContent="Answers exported"
+}
+show(0)
+</script>
+</html>

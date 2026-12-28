@@ -3,6 +3,10 @@
 set -euo pipefail
 umask 077
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+if [[ ${1:-} == setup-tools ]]; then
+    shift
+    exec "$root/scripts/studio/setup" "$@"
+fi
 if [[ ${1:-} == baku ]]; then
     shift
     exec "$root/baku/host" "$@"
@@ -31,10 +35,27 @@ case "${1:-}" in
         exec "$root/tests/e2e" "$@" ;;
 esac
 if [[ ! -x "$root/target/rea" ]] ||
-   [[ -n "$(find "$root/src" "$root/scripts" "$root/baku/rea3d" "$root/baku/revision" -newer "$root/target/rea" -print -quit)" ]]; then
+   [[ -n "$(find "$root/src" "$root/scripts" "$root/baku/rea3d" "$root/baku/revision" -path "$root/scripts/studio" -prune -o -newer "$root/target/rea" -print -quit)" ]]; then
     "$root/scripts/build" build >&2
 fi
 if [[ ${1:-} == stack ]]; then
     "$root/scripts/verify-stack"
 fi
+if [[ ${1:-} == drive ]]; then
+    reviewed_actor=
+    for option in "$@"; do
+        case "$option" in
+            --actor|--reviewed|--actor=*|--reviewed=*) reviewed_actor=1 ;;
+        esac
+    done
+    if [[ -z ${reviewed_actor:-} ]]; then exec "$root/target/rea" "$@"; fi
+fi
+case "${1:-}" in
+    study|drive|face-clip|review|apply-review|correct|prefs|memory|moments|sight|pdf|clean-paths|videomd|provenance|asr|stems|plan|models|remake-plan|remake-run|assemble|capsule|capsule-draft|eval|diagnose|benchmark)
+        interpreter="$root/target/studio/bin/python"
+        [[ -x "$interpreter" ]] || interpreter=3.11
+        command -v uv >/dev/null || { echo 'Install Astral uv to use the optional host tools.' >&2; exit 1; }
+        exec uv run --offline --no-config --no-project --no-python-downloads --python "$interpreter" \
+            python -IB "$root/scripts/studio/cli.py" "$@" ;;
+esac
 exec "$root/target/rea" "$@"

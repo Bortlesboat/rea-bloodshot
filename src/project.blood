@@ -3,15 +3,22 @@ namespace rea
 pub struct Import {
     pub threshold: f64 = 0.12
     pub adaptive: bool = true
+    pub marks_only: bool = false
+    pub book_title: str = ""
+    pub scrub: bool = false
+    pub measure_only: bool = false
     pub cuts: Vec<u64> = []
     pub sound: bool = false
+    pub copy_aac: bool = false
     pub review: str = ""
+    pub shot_map: str = ""
     pub subtitle: str = ""
     pub native: Option<bool> = .None
 }
 
 @derive(std.Json)
 pub struct Summary {
+    pub measure_only: bool = false
     pub frames: u64
     pub shots: u64
     pub traced: u64
@@ -29,6 +36,7 @@ pub struct Summary {
     pub height: u64
     pub duration_ns: u64
     pub audio_included: bool
+    pub aac_packets: u64 = 0
     pub captions: u64
 }
 
@@ -54,47 +62,84 @@ pub fn summarize(p: Project, b: Breakdown) -> Summary {
     }
     for shot in b.shots { traced += shot.frames_traced; hybrid += shot.frames_hybrid; layered+=shot.frames_layered }
     Summary {
-        frames: b.frames.len(), shots: b.shots.len(), traced, hybrid, plates: p.plates.len(),
+        measure_only: b.measure_only, frames: b.frames.len(), shots: b.shots.len(), traced, hybrid, plates: p.plates.len(),
         exact_before_detail: exact, detail_bytes: bytes, native_detail_bytes: native_bytes, native_format,
         width: b.width, height: b.height, duration_ns: b.duration_ns,
         audio_included: b.audio_included, captions: b.cues.len(),
+        aac_packets: if b.aac is .Some(a) {a.packets} else {0},
         layered,pieces:p.pieces.len(),with_shapes,rejected_motion:b.rejected_motion
     }
 }
 
+// Keep the video handle on the caller's thread. The independent decoder can
+// fingerprint the original while Bloodshot scans the lossless conform.
+priv fn read_input(src:str,take:str,move clock:Clock,options:Import,hash:str)
+    -> (Scan,Review) needs {std.sys.Process,std.sys.Fs,bloodshot.Host} fails {bloodshot.Error} {
+    conform(src,take)?
+    let video=bloodshot.VideoSource.open(take)?
+    defer video.close()
+    reviewed_scan(mut video,move clock,options,hash)?
+}
+
 priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
-    -> Study needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    -> Study needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let hash = file_digest(src)?
+    let aac: Option<AacCopy> = if options.copy_aac {
+        let proof = aac_copy(src)?
+        retain_aac(src, dir, proof)?
+        .Some(move proof)
+    } else { .None }
     let filename = std.path.file_name(src) ?? "input"
     let n = clock.pts.len()
     let tmp = scratch(dir)?
     defer { std.sys.Fs.remove_tree(tmp) ?? () }
     let take = "$tmp/conform.mov"
     std.sys.Stdio.eprintln("Reading $n frames")
-    conform(src, take)?
+    let (input,proof)=scope {
+        let checking=fork {try fingerprints(src)}
+        let input=try read_input(src,take,move clock,options,hash)
+        (move input,std.tasks.Task.join_ok(move checking))
+    }
+    let (result,review)=match move input {
+        .Ok(value)=>move value
+        .Err(e)=>fail e
+    }
+    let independent=match move proof {
+        .Ok(value)=>move value
+        .Err(e)=>fail e
+    }
     let video = bloodshot.VideoSource.open(take)?
     defer video.close()
-    let (result, review) = reviewed_scan(mut video, move clock, options, hash, false)?
     let Scan { project, samples, hashes } = move result
     let base = Fingerprints { width: project.clock.width, height: project.clock.height, hashes: hashes.clone() }
-    let check = compare(project.clock, base, project.clock, fingerprints(src)?)?
+    let check = compare(project.clock, base, project.clock, independent)?
     insist(check)?
+    // A verified scroll can introduce held toolbar artwork.
+    bake_plates(mut project, mut video, dir)?
     std.sys.Stdio.eprintln("${project.cuts.len()} shots, ${project.plates.len()} key pictures, ${project.pieces.len()} graphic layers")
     bake_art(project,mut video,dir)?
-    bake_plates(mut project, mut video, dir)?
     project.validate()?
     let report = Breakdown {
-        source: filename.clone(), source_sha256: hash.clone(), clock_sha256: time_digest(project.clock),
+        measure_only: options.measure_only, decoder: decoder_version()?, source: filename.clone(), source_sha256: hash.clone(), clock_sha256: time_digest(project.clock),
         width: project.clock.width, height: project.clock.height, duration_ns: project.clock.ns(n),
         variable: project.clock.variable, shots: [], frames: [], looks: [], threshold: options.threshold, review: review.clone(),
-        adaptive_cuts: options.adaptive && options.review.is_empty() && options.cuts.is_empty()
+        adaptive_cuts: options.adaptive && options.review.is_empty() && options.shot_map.is_empty() && options.cuts.is_empty()
     }
-    if options.native ?? preserve_planes(project.clock.format) {
+    if !options.measure_only && (options.native ?? preserve_planes(project.clock.format)) {
         std.sys.Stdio.eprintln("Preserving native ${project.clock.format} samples")
         report.native = .Some(collect_native(dir, src, take, project.clock)?)
     }
     inspect_tracks(src, dir, options.sound, options.subtitle, mut report)?
+    if options.copy_aac {
+        if !report.audio_included || report.audio_start_us != 0 {
+            fail bloodshot.err(.Audio, "AAC packet copy requires an aligned track. Use --sound for signed offsets")
+        }
+        if audio_proof("$dir/audio.m4a")?.audio_sha256 != report.audio_sha256 {
+            fail bloodshot.err(.Audio, "AAC packet copy changed the decoded samples")
+        }
+        report.aac = move aac
+    }
     std.sys.Stdio.eprintln("Checking Bloodshot geometry and measuring per-frame detail")
     let previews: Vec<Preview> = []
     let aspect = project.clock.aspect_x.to_f64() / project.clock.aspect_y.to_f64()
@@ -107,14 +152,16 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
     bloodshot.write_text_file("$dir/cadence.json", std.json.encode_pretty(timing))?
     if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during import") }
     bloodshot.write_text_file("$dir/breakdown.json", std.json.encode(report))?
-    write_videomd(dir, filename, hash, report.shots) catch {
+    let book = production(film.rig.project,report)
+    bloodshot.write_text_file("$dir/production.json",std.json.encode(book))?
+    write_package(dir, filename, hash, report.shots, book.shots, report.cues) catch {
         e => fail bloodshot.err(.Io, "could not write VIDEO.md package")
     }
     Study { summary, evidence: move report, previews: move previews, aspect }
 }
 
 pub fn decompose(path: str, output: str, options: Import)
-    -> Study needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    -> Study needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let src = local_file(path)?
     let clock = probe(src)?

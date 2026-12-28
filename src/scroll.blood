@@ -1,0 +1,98 @@
+namespace rea
+
+/// Fixed rows around a moving viewport. Only used when the full set of
+/// overlaps and every stationary pixel can be checked against the source.
+@derive(Copy)
+pub struct Borders {
+    pub top: u64 = 0
+    pub bottom: u64 = 0
+}
+
+pub fn same_row(a:[u8], b:[u8], i:u64, j:u64, w:u64) -> bool {
+    let left=i*w*4
+    let right=j*w*4
+    for x in 0..w {
+        if a.load_u32_le(left+x*4)!=b.load_u32_le(right+x*4) {return false}
+    }
+    true
+}
+
+// Require a unique vertical displacement in the middle half of the
+// picture. Flat or repeating views with multiple answers cannot define
+// a trajectory. Reject candidates early with a few evenly spaced rows.
+priv fn scroll_distance(a:[u8],b:[u8],w:u64,h:u64) -> Option<i64> {
+    let answer:Option<i64> = .None
+    for k in 0..33u64 {
+        let ok=for i in 0..13u64 {
+            let y=h/4+(h/2-1)*i/12
+            if !same_row(a,b,y,y+k-16,w) {break false}
+        } else {true}
+        if ok {
+            if answer.is_some() {return .None}
+            answer=.Some(k.to_i64()-16)
+        }
+    }
+    answer
+}
+
+pub fn screen_motion(a:[u8], b:[u8], w:u64, h:u64, mut edge:Borders) -> Option<Motion> {
+    if h<96 || w<64 || w>4096 ||
+        (!same_row(a,b,0,0,w) && !same_row(a,b,h-1,h-1,w)) {return .None}
+    let .Some(delta)=scroll_distance(a,b,w,h) else {return .None}
+    let up=if delta<0 {(-delta).to_u64()} else {0u64}
+    let down=if delta>0 {delta.to_u64()} else {0u64}
+    let overlap=h-up-down
+    // Work in coordinates of the earlier row of each pair. The innermost
+    // disagreement on either edge establishes a minimum stationary band.
+    for i in 0..h/4 {
+        let j=h/4-1-i
+        if j<edge.top {break}
+        if !same_row(a,b,j+up,j+down,w) {edge.top=j+1;break}
+    }
+    for i in 0..h/4 {
+        let j=h/4-1-i
+        if j<edge.bottom {break}
+        let row=overlap-1-j
+        if !same_row(a,b,row+up,row+down,w) {edge.bottom=j+1;break}
+    }
+    .Some(Motion {y:delta.to_f64(),confidence:1.0,inliers:13})
+}
+
+/// Keep the toolbar in its own editable graphic track. Roll indices refer
+/// to held pictures, so pauses and long scrolls cost one sample per plate.
+pub fn fixed_graphics(mut p:Project,k:u64,edge:Borders,roll:u64) {
+    if edge.top+edge.bottom==0 {return}
+    let start=p.plates[k]
+    let stop=start
+    while stop<p.poses.len() && p.poses[stop].plate==.Some(k) {
+        p.poses[stop].separated=true
+        stop+=1
+    }
+    if roll==p.rolls.len() {p.rolls.push(Roll {width:padded_size(p.clock.width)})}
+    for i in 0..2u64 {
+        let height=if i==0 {edge.top} else {edge.bottom}
+        if height==0 {continue}
+        let y=if i==0 {0u64} else {p.clock.height-height}
+        let index=p.rolls[roll].frames
+        p.rolls[roll].frames+=1
+        p.rolls[roll].height=std.num.max(p.rolls[roll].height,padded_size(height))
+        p.pieces.push(Piece {start,end:stop,hold:true,sample:start,lane:14+i,kind:"graphic",
+            x:0,y,width:p.clock.width,height,roll,index})
+    }
+}
+
+test "translation under a toolbar and a footer is reversible without inferring a move on a blank page" {
+    let a=Vec.filled(128*96*4,0u8)
+    let b=Vec.filled(128*96*4,0u8)
+    let edge=Borders {}
+    assert screen_motion(a.view_of(),b.view_of(),128,96,mut edge).is_none()
+    for y in 15..88u64 {
+        a[y*128*4]=y.to_u8()
+        b[y*128*4]=(y+4).to_u8()
+    }
+    let forward=screen_motion(a.view_of(),b.view_of(),128,96,mut edge) ?? Motion {}
+    assert forward.y == -4.0 && edge.top==15 && edge.bottom==8
+    let other=Borders {}
+    let back=screen_motion(b.view_of(),a.view_of(),128,96,mut other) ?? Motion {}
+    assert back.y==4.0 && other.top==15 && other.bottom==8
+}

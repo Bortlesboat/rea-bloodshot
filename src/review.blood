@@ -54,26 +54,42 @@ priv fn representative(c: Clock, samples: Vec<Observation>, start: u64, end: u64
     best
 }
 
-pub fn reviewed_scan(mut source: bloodshot.VideoSource, move clock: Clock, options: Import, hash: str, quick: bool)
-    -> (Scan, Review) needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
-    let review = Review { source_sha256: hash.clone() }
-    let manual = options.cuts.clone()
+pub fn read_review(path:str) -> Review needs {std.sys.Fs} fails {bloodshot.Error} {
+    let text=bloodshot.read_text_file(local_file(path)?)?
+    std.json.decode<Review>(text) catch { e => fail bloodshot.err(.Cli,"review.json: ${e.format()}") }
+}
+
+priv fn review_inputs(options:Import,hash:str,clock:Clock) -> (Review,Vec<u64>)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let review=Review {source_sha256:hash.clone()}
+    let manual=options.cuts.clone()
     if !options.review.is_empty() {
-        let text = bloodshot.read_text_file(local_file(options.review)?)?
-        review = std.json.decode<Review>(text) catch { e => fail bloodshot.err(.Cli, "review.json: ${e.format()}") }
-        manual = review.starts(hash, clock.pts.len())?
+        review=read_review(options.review)?
+        manual=review.starts(hash,clock.pts.len())?
+    } else if !options.shot_map.is_empty() {
+        review=load_shot_map(options.shot_map,clock,hash)?
+        manual=review.starts(hash,clock.pts.len())?
     }
-    let result = scan(mut source, move clock, options, manual, quick)?
-    let p = result.project
-    for j in 0..p.cuts.len() {
-        let start = p.cuts[j]
-        let end = p.cuts.get_cloned(j + 1) ?? result.samples.len()
-        if j == review.shots.len() { review.shots.push(Mark { start }) }
+    (move review,move manual)
+}
+
+priv fn choose_keys(mut review:Review,c:Clock,starts:Vec<u64>,samples:Vec<Observation>) {
+    for j in 0..starts.len() {
+        let start=starts[j]
+        let end=starts.get_cloned(j+1) ?? samples.len()
+        if j==review.shots.len() {review.shots.push(Mark {start})}
         if review.shots[j].key.is_none() {
-            review.shots[j].key = .Some(representative(p.clock, result.samples, start, end))
+            review.shots[j].key=.Some(representative(c,samples,start,end))
         }
     }
-    (move result, move review)
+}
+
+pub fn reviewed_scan(mut source: bloodshot.VideoSource, move clock: Clock, options: Import, hash: str)
+    -> (Scan, Review) needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let (review,manual)=review_inputs(options,hash,clock)?
+    let result=scan(mut source,move clock,options,manual)?
+    choose_keys(mut review,result.project.clock,result.project.cuts,result.samples)
+    (move result,move review)
 }
 
 pub fn still(dir: str, number: u64, role: str, w: u64, h: u64, raw: [u8]) needs { std.sys.Fs } fails { bloodshot.Error } {
@@ -82,6 +98,15 @@ pub fn still(dir: str, number: u64, role: str, w: u64, h: u64, raw: [u8]) needs 
 
 /// One row per shot. Fit both portrait and landscape images without stretching.
 pub fn storyboard(dir: str, review: Review, c: Clock) needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let _=boards(dir,review,c,false)?
+}
+
+// The survey can reuse the scaled images already drawn for the contact sheets.
+// Bound inline data for long films; remaining images use local frame links.
+priv fn boards(dir:str,review:Review,c:Clock,inline:bool) -> Vec<str>
+    needs {std.sys.Fs,bloodshot.Host} fails {bloodshot.Error} {
+    let images:Vec<str>=[]
+    let budget=if inline {25165824u64} else {0u64}
     bloodshot.write_text_file("$dir/review.json", std.json.encode_pretty(review))?
     let aspect = c.width.to_f64() * c.aspect_x.to_f64() / (c.height.to_f64() * c.aspect_y.to_f64())
     let tw = std.num.max(1u32, std.num.min(384.0, aspect * 384.0).to_u32())
@@ -103,52 +128,155 @@ pub fn storyboard(dir: str, review: Review, c: Clock) needs { std.sys.Fs, bloods
                 let x = col.to_u32() * pitch + 14 + (pitch - 14 - tw) / 2
                 let ink = if col == 1 { 120u8 } else { 224u8 }
                 let label = "${j+1}  ${labels[col]}  F${frames[col]}"
-                bloodshot.measure.draw_text(mut sheet, (14 + col.to_u32() * pitch).to_i64(), y.to_i64(),
-                    2, label, ink, 235u8, 242u8)
+                bloodshot.measure.draw_text(mut sheet, label, bloodshot.measure.BitmapTextSpec {
+                    x:(14 + col.to_u32() * pitch).to_i64(), y:y.to_i64(), scale:2,
+                    color:bloodshot.measure.Rgb8 {r:ink, g:235u8, b:242u8}
+                })
                 let raw = bloodshot.load_rgb_image("$dir/frames/${j+1}-${names[col]}.png")?
                 let tile = bloodshot.measure.resize_rgb(raw, tw, th)
                 bloodshot.measure.blit(mut sheet, tile, x, y + 23)
+                if budget>0 {
+                    let bytes=bloodshot.measure.encode_png_rgb(tile.width,tile.height,tile.rgb.view_of())
+                    let encoded=std.enc.base64_str(bytes,.Standard)
+                    if encoded.len()>budget {budget=0}
+                    else {
+                        budget-=encoded.len()
+                        images.push(move encoded)
+                    }
+                }
             }
         }
         let suffix = if page == 0 { "" } else { "-${page/12 + 1}" }
         bloodshot.save_rgb_png("$dir/storyboard$suffix.png", sheet)?
         page += rows
     }
+    move images
 }
 
-/// A survey uses the same normalized inputs and cut algorithm, with no GPU
-/// scene, tracking, full-resolution detail archive or master export.
-pub fn survey(path: str, output: str, options: Import) -> Review
-    needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
-    let src = local_file(path)?
-    let clock = probe(src)?
-    checked_clock(clock)?
-    let hash = file_digest(src)?
-    let dir = prepare(output)?
-    errdefer { std.sys.Fs.remove_tree(dir) ?? () }
-    let tmp = scratch(dir)?
-    defer { std.sys.Fs.remove_tree(tmp) ?? () }
-    let take = "$tmp/conform.mov"
-    conform(src, take)?
-    let video = bloodshot.VideoSource.open(take)?
-    defer video.close()
-    let (result, review) = reviewed_scan(mut video, move clock, options, hash, true)?
-    let c = result.project.clock
-    let pixels = std.bytes.Bytes.zeroed(video.info.frame_bytes())
-    for j in 0..review.shots.len() {
-        let shot = review.shots[j]
-        let end = result.project.cuts.get_cloned(j+1) ?? c.pts.len()
-        let frames = [shot.start, shot.key ?? shot.start, end-1]
-        let roles = ["first", "key", "last"]
-        for col in 0..3u64 {
-            let raw = pixels.slice_mut(0, pixels.len())
-            read_frame(mut video, frames[col], mut raw)?
-            still(dir, j+1, roles[col], c.width, c.height, raw)?
+// The decoder only supplies bytes. Survey uses exactly the detector, frame
+// coordinates, time base and shot representatives used during full import.
+// Two adjacent frames suffice. Do not create a full-size intermediate movie.
+priv fn survey_samples(dir:str,src:str,c:Clock) -> Vec<Observation>
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let tmp=scratch(dir)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let compact=c.width*c.height>=57600
+    let n=if compact {std.num.min(c.width,48)*std.num.min(c.height,32)*12} else {c.width*c.height*4}
+    let pending=std.bytes.Bytes.with_capacity(n*2)
+    let samples=Vec.with_capacity<Observation>(c.pts.len())
+    let reader=if compact {grid_reader(tmp,src,c)?} else {plane_reader(src,"bgra",false)?}
+    try {
+        for i in 0..c.pts.len() {
+            let before=if i>0 {n} else {0u64}
+            while pending.len()<n+before {
+                let got=reader.read_stdout_some(mut pending) catch {
+                    e=>fail bloodshot.err(.Io,"cannot decode survey at frame $i")
+                }
+                if got==0 {fail bloodshot.err(.Verify,"incomplete survey at frame $i")}
+            }
+            let bytes=pending.view_of()
+            samples.push(observe_grid(bytes[before..before+n],c.width,c.height,bytes[0..before],compact))
+            pending.consume(before)
         }
+        pending.consume(n)
+        check_reader(mut reader,mut pending)?
+    } catch {e=>{reader.abort();fail e}}
+    finish_reader(move reader)?
+    move samples
+}
+
+priv fn selections(review:Review,frames:u64) -> Vec<u64> {
+    let want:Vec<u64>=[]
+    for i in 0..review.shots.len() {
+        let mark=review.shots[i]
+        let end=if i+1<review.shots.len() {review.shots[i+1].start} else {frames}
+        want.push(mark.start)
+        want.push(mark.key ?? mark.start)
+        want.push(end-1)
     }
-    storyboard(dir, review, c)?
-    let timing = cadence(result.samples, result.project.cuts, hash)
-    bloodshot.write_text_file("$dir/cadence.json", std.json.encode_pretty(timing))?
-    if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during survey") }
+    move want
+}
+
+// Emit each distinct source ordinal at most once. Bound the filter size
+// on dense edits, then read sequentially if the selection would be large.
+priv fn survey_reader(src:str,want:Vec<u64>,subset:bool) -> std.sys.IoChild
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    if !subset {return plane_reader(src,"bgra",false)?}
+    let terms:Vec<str>=[]
+    for i in 0..want.len() {
+        if i==0 || want[i]!=want[i-1] {terms.push("eq(n,${want[i]})")}
+    }
+    let choose=std.text.join(terms,"+")
+    let cmd=std.sys.command("ffmpeg")
+    cmd.args=["-nostdin","-v","error","-xerror","-filter_threads","1","-protocol_whitelist","file",
+        "-i",src.clone(),"-map","0:v:0","-an","-sn","-dn","-vf","select='$choose',format=bgra",
+        "-fps_mode","passthrough","-threads:v","1","-pix_fmt","bgra","-f","rawvideo","-"]
+    std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {
+        e=>fail bloodshot.err(.Io,"cannot start the storyboard decoder")
+    }
+}
+
+priv fn survey_stills(dir:str,src:str,review:Review,c:Clock) -> Vec<Appearance>
+    needs {std.sys.Process,std.sys.Fs} fails {bloodshot.Error} {
+    let looks=Vec.with_capacity<Appearance>(review.shots.len())
+    let want=selections(review,c.pts.len())
+    let subset=want.len()<=768 && want.len()<c.pts.len()
+    let n=c.width*c.height*4
+    let pending=std.bytes.Bytes.with_capacity(n)
+    let roles=["first","key","last"]
+    let reader=survey_reader(src,want,subset)?
+    let next=0u64
+    try {
+        for i in 0..c.pts.len() {
+            if subset && (next==want.len() || want[next]!=i) {continue}
+            while pending.len()<n {
+                let got=reader.read_stdout_some(mut pending) catch {
+                    e=>fail bloodshot.err(.Io,"cannot decode storyboard at frame $i")
+                }
+                if got==0 {fail bloodshot.err(.Verify,"missing storyboard frame $i")}
+            }
+            while next<want.len() && want[next]==i {
+                let pixels=pending.view_of()[0..n]
+                if next%3==1 {looks.push(appearance(pixels,c.width,c.height))}
+                still(dir,next/3+1,roles[next%3],c.width,c.height,pixels)?
+                next+=1
+            }
+            pending.consume(n)
+        }
+        if next!=want.len() {fail bloodshot.err(.Verify,"missing storyboard samples")}
+        check_reader(mut reader,mut pending)?
+    } catch {e=>{reader.abort();fail e}}
+    finish_reader(move reader)?
+    move looks
+}
+
+pub fn survey(path:str,output:str,options:Import) -> Review
+    needs {std.sys.Fs,std.sys.Process,bloodshot.Host} fails {bloodshot.Error} {
+    let src=local_file(path)?
+    let clock=probe(src)?
+    checked_clock(clock)?
+    let hash=file_digest(src)?
+    let (review,manual)=review_inputs(options,hash,clock)?
+    let dir=prepare(output)?
+    errdefer {std.sys.Fs.remove_tree(dir) ?? ()}
+    let samples=survey_samples(dir,src,clock)?
+    let starts=choose_starts(samples,options,manual)?
+    choose_keys(mut review,clock,starts,samples)
+    if options.marks_only || options.scrub {
+        bloodshot.write_text_file("$dir/review.json", std.json.encode_pretty(review))?
+        if options.scrub {write_cut_editor(dir,src,review,clock,samples)?}
+    } else {
+        let looks=survey_stills(dir,src,review,clock)?
+        let images=boards(dir,review,clock,true)?
+        notebook(dir,src,clock,review,samples,looks,images,options)?
+    }
+    let timing=cadence(samples,starts,hash)
+    bloodshot.write_text_file("$dir/cadence.json",std.json.encode_pretty(timing))?
+    if file_digest(src)?!=hash {fail bloodshot.err(.Verify,"source changed during survey")}
     move review
+}
+
+test "one-frame shots and duplicate keys share the same decoded picture" {
+    let marks=Review {source_sha256:"film",shots:[Mark {start:0},Mark {start:1,key:.Some(3)},Mark {start:4}]}
+    assert selections(marks,5)==[0u64,0,0,1,3,3,4,4,4]
 }

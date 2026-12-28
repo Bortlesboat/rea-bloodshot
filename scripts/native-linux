@@ -4,7 +4,22 @@ set -euo pipefail
 umask 077
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 dest="$root/target/native"
-[[ ! -d "$dest" ]] || exit 0
+# Upgrade an older user-local install without replacing its driver, compiler
+# or codecs. The engine's standalone movie inspector is opt-in.
+fonts=host/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf
+extras=()
+if [[ -d "$dest" ]]; then
+    [[ -s "$dest/$fonts" ]] || extras+=(fonts-droid-fallback)
+    if [[ ${1:-} == --frames && ! -s "$dest/host/usr/include/ImageMagick-6/wand/MagickWand.h" ]]; then
+        extras+=(libmagickcore-6-arch-config libmagickcore-6-headers libmagickwand-6-headers
+                 libmagickcore-6.q16-dev libmagickwand-6.q16-dev
+                 libmagickcore-6.q16-7t64 libmagickwand-6.q16-7t64)
+    fi
+    if (( ${#extras[@]} == 0 )); then exit 0; fi
+elif [[ ${1:-} == --frames ]]; then
+    echo "Run ./rea setup first." >&2
+    exit 1
+fi
 if [[ "$(uname -sm)" != "Linux x86_64" || ! -x /usr/bin/apt-get ]]; then
     echo "Install Bloodshot's host dependencies first, then run ./rea build. See README.md." >&2
     exit 1
@@ -16,6 +31,19 @@ mkdir -p "$root/target"
 stage="$(mktemp -d "$root/target/.setup-XXXXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage"/{debs,native/host,native/ffmpeg,native/gpu/wgpu-29.0.1.1}
+
+if (( ${#extras[@]} )); then
+    (
+        cd "$stage/debs"
+        apt-get download "${extras[@]}"
+        for pkg in *.deb; do dpkg-deb -x "$pkg" "$stage/native/host"; done
+    )
+    # Publish individual missing files only. Preserve existing install paths,
+    # including versioned runtime links supplied by the host.
+    cp -R --update=none -- "$stage/native/host/." "$dest/host/"
+    test -s "$dest/$fonts"
+    exit
+fi
 
 fetch() {
     local target=$1 url=$2 digest=$3 override=$4
@@ -42,7 +70,7 @@ tar -xJf "$stage/ffmpeg.tar.xz" --strip-components=1 -C "$stage/native/ffmpeg"
         libexif-dev libexif12 libglu1-mesa-dev libglu1-mesa libopengl-dev libopengl0 libgl-dev libglx-dev \
         libglvnd-core-dev libwayland-dev libwayland-client0 libvulkan-dev libx11-xcb-dev libxkbcommon-dev \
         libxkbcommon-x11-dev libxkbcommon-x11-0 libxcb-xkb-dev libxcb-xkb1 glslc libshaderc1 \
-        fonts-noto-core fonts-liberation2 fonts-dejavu-core libfribidi-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev libcairo2-dev libpng-dev zlib1g-dev
+        fonts-noto-core fonts-droid-fallback fonts-liberation2 fonts-dejavu-core libfribidi-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev libcairo2-dev libpng-dev zlib1g-dev
     for pkg in *.deb; do dpkg-deb -x "$pkg" "$stage/native/host"; done
 )
 # A -dev package may link to a runtime already supplied by the base OS.

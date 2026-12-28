@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Exercise the authored-timeline interchange with real Bloodshot code and a
+# second, synthetic render on the same clock. No source parsing or ASR.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+mkdir -p "$root/target"
+tmp="$(mktemp -d "$root/target/shot-map.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+
+reject() {
+    local message=$1
+    shift
+    if "$root/rea" survey fixture.mkv --marks-only -o rejected "$@" 2>err; then
+        echo 'Invalid timeline accepted' >&2
+        exit 1
+    fi
+    grep -Fq "$message" err || { cat err >&2; exit 1; }
+    test ! -e rejected
+}
+
+sha256sum "$root"/examples/original/*.blood >before
+"$root/rea" direct "$root/examples/original" --dev --shot-map >film.json
+jq -e '.version==1 and .title=="Into the jar" and .fps==60 and .frames==180 and
+    .duration_ns==3000000000 and .cuts==[] and (.beats|length)==4 and
+    .beats[0]=={"at_ns":0,"name":"Question"}' film.json >/dev/null
+"$root/rea" direct "$root/examples/original" --check
+sha256sum -c before >/dev/null
+ffmpeg -nostdin -v error -xerror -f lavfi -i "testsrc2=s=96x64:r=60" \
+    -frames:v 180 -pix_fmt yuv420p -threads 1 -c:v ffv1 fixture.mkv
+"$root/rea" survey fixture.mkv --marks-only --shot-map film.json -o marked >review.json
+jq -e --arg hash "$(sha256sum fixture.mkv | cut -d ' ' -f 1)" '
+    .source_sha256==$hash and (.shots|length)==1 and .shots[0].label=="Question" and
+    .shots[0].note=="F0 — Question\nF30 — Release\nF63 — First landing\nF117 — Last landing"
+' review.json >/dev/null
+jq '.cuts=[500000000,1050000001]' film.json >split.json
+"$root/rea" decompose fixture.mkv --measure-only --shot-map split.json -o split >log
+jq -e '([.shots[].start]==[0,30,64]) and .shots[1].label=="Release" and
+    .shots[1].note=="F30 — Release\nF63 — First landing" and
+    .shots[2].label=="" and .shots[2].note=="F117 — Last landing"' split/review.json >/dev/null
+"$root/rea" remake fixture.mkv --shot-map split.json -o rendered >>log
+cmp split/review.json rendered/review.json
+test -s rendered/verification.json
+for flag in "--cuts 0" "--review review.json" "--threshold 0.12"; do
+    reject 'supplies the cuts' --shot-map film.json "${flag% *}" "${flag#* }"
+done
+jq '.frames=179' film.json >bad.json
+reject 'frame count' --shot-map bad.json
+jq '.cuts=[1,2]' film.json >bad.json
+reject 'distinct' --shot-map bad.json
+jq '.beats|=reverse' film.json >bad.json
+reject 'ordered' --shot-map bad.json
+printf '%s\n' 'PASS  authored cuts, named beats, subframe mapping and incompatible timelines'

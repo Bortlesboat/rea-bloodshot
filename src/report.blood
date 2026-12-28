@@ -14,30 +14,24 @@ pub struct Study {
     pub previews: Vec<Preview>
     pub aspect: f64
     pub verdict: Option<Verdict> = .None
+    pub replayed: bool = false
 }
 
-priv fn sample_png(bytes: [u8], width: u64, height: u64, step: u64) -> str {
-    let w = (width + step - 1) / step
-    let h = (height + step - 1) / step
-    if step == 1 { return std.enc.base64_str(png(bytes, w, h), .Standard) }
-    let sample = Vec.with_capacity<u8>(w * h * 4)
-    for row in 0..h {
-        let y = std.num.min(row * step + step / 2, height - 1)
-        for col in 0..w {
-            let x = std.num.min(col * step + step / 2, width - 1)
-            let i = 4 * (y * width + x)
-            for j in 0..4u64 { sample.push(bytes[i + j]) }
-        }
-    }
-    std.enc.base64_str(png(sample, w, h), .Standard)
+/// Both views share one area filter. A hairline between the centers of
+/// neighboring output pixels should still contribute to the preview.
+pub fn preview_png(bytes:[u8],width:u64,height:u64,w:u64,h:u64) -> str {
+    if w==width && h==height {return std.enc.base64_str(png(bytes,w,h),.Standard)}
+    let sample=filtered_tile(bytes,width,height,w,h)
+    std.enc.base64_str(png(sample,w,h),.Standard)
+}
+
+pub fn schedule_preview(n:u64,i:u64,boundary:bool) -> bool {
+    boundary || i%((n+95)/96)==0
 }
 
 /// Bound the preview budget independently of film length. Every shot retains
 /// both boundary pictures. Full-resolution evidence stays in the project.
-pub fn capture_preview(mut items: Vec<Preview>, c: Clock, shots: u64, frame: Frame, i: u64, boundary: bool,
-    raw: [u8], base: [u8]) {
-    let step = (c.pts.len() + 95) / 96
-    if !boundary && i % step != 0 { return }
+pub fn preview_size(c:Clock,shots:u64) -> (u64,u64) {
     let estimate = std.num.min(c.pts.len(), 96 + shots * 3)
     let scale = (std.num.max(c.width, c.height) + 799) / 800
     // Keep small graphic films sharp. Use the smaller preview budget for
@@ -45,9 +39,9 @@ pub fn capture_preview(mut items: Vec<Preview>, c: Clock, shots: u64, frame: Fra
     let budget = if estimate <= 120 && c.width * c.height <= 230400 { 28000000u64 } else { 6000000u64 }
     while ((c.width + scale - 1) / scale) * ((c.height + scale - 1) / scale) * estimate > budget &&
         scale < std.num.max(c.width, c.height) { scale += 1 }
-    let reference = sample_png(raw, c.width, c.height, scale)
-    let prediction = if frame.changed_pixels == 0 { "" } else { sample_png(base, c.width, c.height, scale) }
-    items.push(Preview { index: i, reference, base: prediction })
+    let w=(c.width+scale-1)/scale
+    let h=(c.height+scale-1)/scale
+    (w,h)
 }
 
 pub fn report_html(study: Study) -> str {

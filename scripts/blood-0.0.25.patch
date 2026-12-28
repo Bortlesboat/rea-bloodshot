@@ -35,19 +35,121 @@ index 9b1a2b1..3cc70bf 100644
          let same_ab = h.key_a == key_a && h.key_b == key_b
          let same_ba = h.key_a == key_b && h.key_b == key_a
          if same_ab || same_ba {
-diff --git a/src/host/capture/shutter.blood b/src/host/capture/shutter.blood
-index b6c7909..29eee58 100644
---- a/src/host/capture/shutter.blood
-+++ b/src/host/capture/shutter.blood
-@@ -38,6 +38,11 @@ pub struct BlurConfig {
-     priv yield_to_scene3d: bool = false
- }
-
-+/// Build a deterministic recovery shutter without exposing preset state.
-+pub fn BlurConfig.recovery(samples: SubSamples) -> BlurConfig {
-+    BlurConfig { mode: .Fixed { samples }, kernel: .Box, dither: false }
+diff --git a/src/stage/rea_compat.blood b/src/stage/rea_compat.blood
+new file mode 100644
+--- /dev/null
++++ b/src/stage/rea_compat.blood
+@@ -0,0 +1,23 @@
++namespace bloodshot
++
++// Rea's archived direct films use the previous spec-based entry points.
++// Delegate to the current renderer. New films use the public names directly.
++pub fn draw_panel_spec(mut v:ui.View<PreviewMsg>,key:str,r:ui.Rect,spec:PanelSpec) -> u64 {
++    draw_panel(mut v,key,r,spec)
 +}
 +
- // ── Stateless 3-frame adaptive shutter sampling ──────────────────────────────────────────────────
-
- /// Effective 3-frame displacement (`L_eff = max(L(f), 0.88 * L(f-1), 0.88 * L(f+1))`) preventing
++pub fn draw_pill_spec(mut v:ui.View<PreviewMsg>,key:str,r:ui.Rect,spec:PillSpec) -> u64 {
++    draw_pill(mut v,key,r,spec)
++}
++
++pub fn draw_text_spec(mut v:ui.View<PreviewMsg>,mut stage:Stage,key:str,text:str,spec:TextSpec) {
++    draw_text(mut v,mut stage,key,text,spec)
++}
++
++pub fn draw_masked_rise_spec(mut v:ui.View<PreviewMsg>,mut stage:Stage,key:str,text:str,spec:MaskedRiseSpec) {
++    draw_masked_rise(mut v,mut stage,key,text,spec)
++}
++
++pub fn draw_slot_roll_spec(mut v:ui.View<PreviewMsg>,mut stage:Stage,key:str,spec:SlotRollSpec) {
++    draw_slot_roll(mut v,mut stage,key,spec)
++}
+diff --git a/src/host/capture/rea_compat.blood b/src/host/capture/rea_compat.blood
+new file mode 100644
+--- /dev/null
++++ b/src/host/capture/rea_compat.blood
+@@ -0,0 +1,6 @@
++namespace bloodshot
++
++// Archived direct films requested a fixed box shutter without dithering.
++pub fn BlurConfig.recovery(samples:SubSamples) -> BlurConfig {
++    BlurConfig {mode:.Fixed {samples},kernel:.Box,dither:false}
++}
+diff --git a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
+index ca2a9d2..10fe0ee 100644
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -57,2 +57,3 @@ typedef struct {
+     uint32_t   key;
++    uint16_t   size_milli;
+     FT_Face    ft;
+@@ -79,3 +80,3 @@ typedef struct {
+     float    adv, dx, dy;
+-    bool     fb;
++    bool     fb, cjk;
+ } Shaped;
+@@ -108,3 +109,3 @@ struct UiText {
+     FaceFile     faces[UI_FACE_SLOTS];
+-    FaceFile     fallback;
++    FaceFile     fallback, cjk;
+     SizedFont    fonts[FONT_CACHE];
+@@ -206,2 +207,6 @@ UiText *ui_text_create(float scale) {
+     fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
++    // Keep the normal fallback first. A separate slot preserves its glyphs
++    // when the same line also needs ideographs.
++    if (!fc_find(FC_FAMILY, "Droid Sans Fallback", FC_WEIGHT_REGULAR, true, &t->cjk))
++        fc_find(FC_FAMILY, "Noto Sans CJK JP", FC_WEIGHT_REGULAR, true, &t->cjk);
+     if (!fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &t->fallback) &&
+@@ -284,3 +289,6 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
+     const FaceFile *ff;
+-    if (slot == FALLBACK_SLOT) {
++    if (slot == FALLBACK_SLOT + 1u) {
++        if (!t->cjk.set) return NULL;
++        ff = &t->cjk;
++    } else if (slot == FALLBACK_SLOT) {
+         ff = &t->fallback;
+@@ -323,2 +331,3 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
+     }
++    f->size_milli = size_milli;
+     f->key = key;
+@@ -503,2 +512,9 @@ static uint32_t shape(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s,
+         }
++        if (g.gid == 0 && t->cjk.set) {
++            SizedFont *extra = get_font(t, FALLBACK_SLOT + 1u, f->size_milli);
++            FT_UInt fg = extra ? FT_Get_Char_Index(extra->ft, ui_utf8_scalar_at(s, len, g.cluster)) : 0;
++            if (fg && FT_Load_Glyph(extra->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++                g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)extra->ft->glyph->advance.x / 64.0f, .cjk = true };
++            }
++        }
+         t->shaped[i] = g;
+@@ -574,3 +590,4 @@ static void emit_range(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const S
+         const Shaped *g = &shaped[i];
+-        emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
++        SizedFont *face = g->cjk ? get_font(t, FALLBACK_SLOT + 1u, f->size_milli) : (g->fb ? fb : f);
++        if (face) emit_glyph(t, em, face, g->gid, pen + g->dx, base_px, g->dy);
+         pen += g->adv;
+diff --git a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
+index afbb843..3c99585 100644
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -2233,3 +2233,3 @@ typedef struct {
+     MeasureFaceFile   sys_faces[UI_FACE_USER];
+-    MeasureFaceFile   fallback;
++    MeasureFaceFile   fallback, cjk;
+     MeasureRegFace    reg_faces[MEASURE_REG_CAP];
+@@ -2327,2 +2327,4 @@ static bool ui_measure_ensure_init_locked(void) {
+     ui_measure_fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &g_measure.sys_faces[UI_FACE_TABULAR_MONO]);
++    if (!ui_measure_fc_find(FC_FAMILY, "Droid Sans Fallback", FC_WEIGHT_REGULAR, true, &g_measure.cjk))
++        ui_measure_fc_find(FC_FAMILY, "Noto Sans CJK JP", FC_WEIGHT_REGULAR, true, &g_measure.cjk);
+     if (!ui_measure_fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &g_measure.fallback) &&
+@@ -2568,2 +2570,11 @@ float ui_text_measure(
+         }
++        // Use the same missing-glyph advance as the Linux text atlas.
++        if (info[i].codepoint == 0u && g_measure.cjk.set) {
++            MeasureSizedFont *extra = ui_measure_get_sized_locked(&g_measure.cjk, px_q4);
++            FT_UInt fg = extra ? FT_Get_Char_Index(extra->ft, ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster)) : 0u;
++            if (fg && FT_Load_Glyph(extra->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++                w_px += (double)extra->ft->glyph->advance.x / 64.0;
++                continue;
++            }
++        }
+         w_px += (double)pos[i].x_advance / 64.0;

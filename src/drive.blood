@@ -1,0 +1,379 @@
+namespace rea
+
+/// Convert a detection into a stable destination on the exact picture
+/// clock. A user may redirect a pose independently from its source region.
+@derive(std.Json)
+priv struct Detection {
+    frame:u64
+    x:u64
+    y:u64
+    width:u64
+    height:u64
+    rgb:u32=0
+    background:u32=0
+    confidence:Option<f64>=.None
+    visible_px:u64=0
+    anchor:bool=false
+    translation_lock:bool=false
+    center:Vec<f64>=[]
+    left:Option<i64>=.None
+    top:Option<i64>=.None
+    w:Option<u64>=.None
+    h:Option<u64>=.None
+    angle:f64=0.0
+    sprite:Option<u64>=.None
+}
+
+@derive(std.Json)
+priv struct Detections {
+    version:u64
+    source_sha256:str
+    clock_sha256:str
+    issues:Vec<std.json.Value>=[]
+    positions:Vec<Detection>=[]
+    requires_matte:bool=false
+    mask_sha256:Option<str>=.None
+    method:str=""
+    selection:Option<InkSelection>=.None
+    anchors_sha256:Option<str>=.None
+    guide_sha256:Option<str>=.None
+}
+
+@derive(Copy)
+priv struct Cell {frame:u64, index:u64}
+
+@derive(Copy,std.Json)
+priv struct FitOptions {
+    scale:f64=1.0
+    dx:i64=0
+    dy:i64=0
+    stable:bool=true
+    level:bool=false
+    padding:u64=2
+    tolerance:u64=0
+    paint:Option<u32>=.None
+    pin:bool=false
+    tint:bool=false
+    hue:bool=false
+}
+
+priv struct Drive {
+    tracks:Vec<str>=[]
+    path:str=""
+    source:str=""
+    art:str=""
+    clean:str=""
+    mask:str=""
+    poses:str=""
+    output:str=""
+    strict:bool=false
+    dry:bool=false
+    options:FitOptions=FitOptions {}
+}
+
+priv const DRIVE_HELP:str="""
+    rea drive PROJECT (--track ID ... | --path FILE | --reviewed DIR --actor NAME)
+                      (--art FILE | --paint RGB | --tint RGB | --hue RGB) -o OUT
+
+    --source VIDEO     use the original if PROJECT has no master
+    --mask FILE        black protects, gray permits and white removes
+    --clean FILE       still or timed replacement for the erased region
+    --pin              place artwork without removing any original ink
+    --poses FILE       map frame numbers to held artwork indices
+    --fit stable|box   fit to median span or the current observation
+    --scale FACTOR     positive multiplier up to 128
+    --dx N --dy N      offset destination in whole pixels
+    --level            ignore measured angle
+    --tolerance N      maximum ink deviation per channel, 0–255
+    --padding N        search margin, 0–128 pixels
+    --strict           reject uncertain paths and empty mattes
+    --dry-run          check the path and write a plan without rendering
+
+    Repeat --track for successive appearances. RGB is six hexadecimal digits.
+    Resolving a name from review history requires the local review adapter.
+    """
+
+priv fn read_drive(args:Vec<str>) -> Drive fails {bloodshot.Error} {
+    let job=Drive {}
+    let i=2u64
+    let fills=0u64
+    while i<args.len() {
+        let flag=args[i]
+        i+=1
+        if flag=="--strict" {job.strict=true;continue}
+        if flag=="--pin" {job.options.pin=true;continue}
+        if flag=="--dry-run" {job.dry=true;continue}
+        if flag=="--level" {job.options.level=true;continue}
+        if i==args.len() || args[i].is_empty() {fail usage("missing value for $flag")}
+        let value=args[i]
+        i+=1
+        match flag {
+            "-o" | "--output"=> job.output=value.clone()
+            "--track"=> job.tracks.push(value.clone())
+            "--path"=> job.path=value.clone()
+            "--source"=> job.source=value.clone()
+            "--mask"=> job.mask=value.clone()
+            "--clean"=> job.clean=value.clone()
+            "--art"=> {job.art=value.clone();fills+=1}
+            "--poses"=> job.poses=value.clone()
+            "--paint" | "--hue" | "--tint"=> {
+                fills+=1
+                let code=if value.starts_with("#") {value[1..]} else {value}
+                if code.len()!=6 {fail usage("use RRGGBB")}
+                job.options.paint=.Some(read_ink(code)?.rgb)
+                job.options.hue=flag=="--hue"
+                job.options.tint=flag=="--tint"
+            }
+            "--dx"=> job.options.dx=std.num.parse_i64(value) ?? 999999
+            "--dy"=> job.options.dy=std.num.parse_i64(value) ?? 999999
+            "--scale"=> job.options.scale=std.num.parse_f64(value) ?? 0.0
+            "--padding"=> job.options.padding=std.num.parse_u64(value) ?? 129
+            "--tolerance"=> job.options.tolerance=std.num.parse_u64(value) ?? 256
+            "--fit"=> {
+                if value!="stable" && value!="box" {fail usage("fit must be stable or box")}
+                job.options.stable=value=="stable"
+            }
+            _=>fail usage("unknown drive option '$flag'")
+        }
+    }
+    if job.output.is_empty() || job.tracks.is_empty()==job.path.is_empty() || fills!=1 {fail usage(DRIVE_HELP)}
+    if job.art.is_empty() && !job.poses.is_empty() {fail usage("--poses requires --art")}
+    let f=job.options
+    if !(f.scale>0.0 && f.scale<=128.0) || f.dx.unsigned_abs()>262144 || f.dy.unsigned_abs()>262144 ||
+        f.padding>128 || f.tolerance>255 {fail usage("invalid scale, offset, padding or tolerance")}
+    move job
+}
+
+priv fn cells(raw:str,n:u64) -> Vec<Cell> fails {bloodshot.Error} {
+    let doc=std.json.decode<std.json.Value>(raw) catch {e=>fail usage("invalid pose map")}
+    let .Object {keys,values}=doc else {fail usage("expected pose map")}
+    let result:Vec<Cell>=[]
+    for i in 0..keys.len() {
+        let code=keys.get(i)
+        let frame=std.num.parse_u64(code) ?? n
+        let index=std.num.parse_u64(std.json.encode(values.get(i))) ?? 16777216
+        if code!="$frame" || frame>=n || index>16777215 {fail usage("invalid frame or art index in pose map")}
+        result.push(Cell {frame,index})
+    }
+    if result.is_empty() {fail usage("empty pose map")}
+    result.sort_by_key { c:Cell=>c.frame }
+    for i in 1..result.len() {
+        if result[i].frame==result[i-1].frame {fail usage("duplicate pose key")}
+    }
+    move result
+}
+
+priv fn even_pixel(n:f64) -> i64 {
+    let base=n.floor().to_i64()
+    let fraction=n-base.to_f64()
+    if fraction>0.5 || (fraction==0.5 && base%2!=0) {base+1} else {base}
+}
+
+priv fn actor_size(rows:Vec<Detection>, count:u64, w:u64,h:u64) -> f64 fails {bloodshot.Error} {
+    if rows.is_empty() {fail usage("no observations for this actor")}
+    let sizes:Vec<u64>=[]
+    let next=0u64
+    for row in rows {
+        if row.frame<next || row.frame>=count {fail usage("overlapping or unordered actor paths")}
+        if row.x>=w || row.y>=h || row.width==0 || row.height==0 ||
+            row.width>w-row.x || row.height>h-row.y || row.rgb>0xffffffu32 || row.background>0xffffffu32 {
+            fail usage("invalid source box or color at frame ${row.frame}")
+        }
+        next=row.frame+1
+        sizes.push(std.num.max(row.width,row.height))
+    }
+    sizes.sort()
+    (sizes[sizes.len()/2]+sizes[(sizes.len()-1)/2]).to_f64()/2.0
+}
+
+priv fn pose_locations(rows:Vec<Detection>,keys:Vec<Cell>,source:[u64;2],span:f64,f:FitOptions)
+    -> Vec<Placement> fails {bloodshot.Error} {
+    let cursor=0u64
+    if !keys.is_empty() && keys[0].frame>rows[0].frame {fail usage("provide a pose before the first observation")}
+    let result=Vec.with_capacity<Placement>(rows.len())
+    for d in rows {
+        let size=if f.stable {span} else {std.num.max(d.width,d.height).to_f64()}
+        let ratio=size/std.num.max(source[0],source[1]).to_f64()
+        let width=d.w ?? std.num.max(1i64,even_pixel(source[0].to_f64()*ratio)).to_u64()
+        let height=d.h ?? std.num.max(1i64,even_pixel(source[1].to_f64()*ratio)).to_u64()
+        if width==0 || height==0 || width>262144 || height>262144 || !(d.angle.abs()<=36000.0) ||
+            (d.left ?? 0).unsigned_abs()>262144 || (d.top ?? 0).unsigned_abs()>262144 {
+            fail usage("invalid target box at frame ${d.frame}")
+        }
+        let w=std.num.max(1i64,even_pixel(width.to_f64()*f.scale)).to_u64()
+        let h=std.num.max(1i64,even_pixel(height.to_f64()*f.scale)).to_u64()
+        let cx=d.x.to_f64()+d.width.to_f64()*0.5
+        let cy=d.y.to_f64()+d.height.to_f64()*0.5
+        if !d.center.is_empty() {
+            if d.center.len()!=2 || !(d.center[0].abs()<=262144.0 && d.center[1].abs()<=262144.0) {
+                fail usage("invalid center at frame ${d.frame}")
+            }
+            cx=d.center[0]
+            cy=d.center[1]
+        }
+        if d.left is .Some(x) {cx=x.to_f64()+width.to_f64()*0.5}
+        if d.top is .Some(y) {cy=y.to_f64()+height.to_f64()*0.5}
+        let left=even_pixel(cx-w.to_f64()*0.5)+f.dx
+        let top=even_pixel(cy-h.to_f64()*0.5)+f.dy
+        let sprite=d.sprite
+        if !keys.is_empty() {
+            while cursor+1<keys.len() && keys[cursor+1].frame<=d.frame {cursor+=1}
+            sprite=.Some(keys[cursor].index)
+        } else if sprite.is_some()!=rows[0].sprite.is_some() || (sprite ?? 0)>16777215 {
+            fail usage("use a valid sprite on every placement or none")
+        }
+        result.push(Placement {frame:d.frame,x:d.x,y:d.y,width:d.width,height:d.height,rgb:d.rgb,background:d.background,
+            w,h,left,top,sprite,angle:if f.level {0.0} else {d.angle}})
+    }
+    move result
+}
+
+test "the held pose is stable through a partial occlusion and an offscreen entrance" {
+    let rows:Vec<Detection>=[]
+    for i in 0..3u64 {
+        rows.push(Detection {frame:i,x:2,y:4,width:if i==1 {3u64} else {18u64},height:3,rgb:0,background:0})
+    }
+    let span=actor_size(rows,3,32,16)?
+    let keys=cells("{\"2\":1,\"0\":3}",3)?
+    let paths=pose_locations(rows,keys,[2u64,1],span,FitOptions {})?
+    assert span==18.0 && paths[1].w==18 && paths[1].h==9 && paths[1].left== -6
+    assert paths[1].sprite==.Some(3) && paths[2].sprite==.Some(1)
+    rows[2].frame=1
+    assert (try actor_size(rows,3,32,16)).is_err()
+    assert (try cells("{\"02\":1}",3)).is_err()
+    assert even_pixel(-1.5)== -2 && even_pixel(2.5)==2
+}
+
+priv fn select_path(job:Drive,p:Project,b:Breakdown)
+    -> Detections needs {std.sys.Fs} fails {bloodshot.Error} {
+    if !job.path.is_empty() {
+        let raw=bloodshot.read_text_file(local_file(job.path)?)?
+        let data=std.json.decode<Detections>(raw) catch {e=>fail usage("path: ${e.format()}")}
+        if data.version!=1 || data.source_sha256!=b.source_sha256 || data.clock_sha256!=b.clock_sha256 {
+            fail usage("Source, clock or schema version differs from this take")
+        }
+        if data.requires_matte && !job.options.pin {
+            if job.mask.is_empty() {fail usage("Textured paths need a reviewed --mask or use --pin to attach art")}
+            if !job.art.is_empty() && job.clean.is_empty() {fail usage("Art over a textured cutout needs a --clean plate")}
+        }
+        return move data
+    }
+    let path=Detections {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone()}
+    let record=production(p,b)
+    for id in job.tracks {
+        let found=false
+        for shot in record.shots {
+            for actor in shot.tracks {
+                if actor.id!=id {continue}
+                if found {fail usage("ambiguous track $id")}
+                found=true
+                if actor.gaps+actor.ambiguous>0 {
+                    let issue="{\"id\":${std.json.encode(id)},\"gaps\":${actor.gaps},\"ambiguous\":${actor.ambiguous}}"
+                    path.issues.push(std.json.decode<std.json.Value>(issue) catch {e=>fail usage("invalid track metadata")})
+                }
+                for e in actor.samples {
+                    path.positions.push(Detection {frame:e.frame,x:e.x,y:e.y,width:e.width,height:e.height,rgb:e.rgb,background:e.background})
+                }
+            }
+        }
+        if !found {fail usage("unknown track $id")}
+    }
+    path.positions.sort_by_key { d:Detection=>d.frame }
+    move path
+}
+
+@derive(Copy,std.Json)
+priv struct ArtStream { width:u64, height:u64 }
+
+@derive(std.Json)
+priv struct ArtInfo { streams:Vec<ArtStream> }
+
+priv fn art_size(path:str) -> [u64;2] needs {std.sys.Process} fails {bloodshot.Error} {
+    if path.is_empty() {return [1u64,1]}
+    let bytes=tool("ffprobe",["-v","error","-protocol_whitelist","file","-select_streams","v",
+        "-show_entries","stream=width,height","-of","json","-i",path.clone()],1048576)?
+    let raw=std.text.from_utf8(bytes) ?? ""
+    let media=std.json.decode<ArtInfo>(raw) catch {e=>fail usage("cannot inspect the artwork")}
+    if media.streams.len()!=1 {fail usage("use a single visual art track")}
+    let size=media.streams[0]
+    if size.width==0 || size.height==0 || size.width>65536 || size.height>65536 {fail usage("invalid artwork size")}
+    [size.width,size.height]
+}
+
+priv fn asset(path:str) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    if path.is_empty() {""} else {local_file(path)?}
+}
+
+priv fn actor_assets(job:Binding) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    let keys=["source","art","mask","clean"]
+    let files=[job.source.clone(),job.art.clone(),job.mask.clone(),job.clean.clone()]
+    let values:Vec<str>=[]
+    for i in 0..keys.len() {
+        if !files[i].is_empty() {values.push("\"${keys[i]}\":\"${file_digest(files[i])?}\"")}
+    }
+    "{${std.text.join(values,",")}}"
+}
+
+priv fn checked_mask(job:Drive,data:Detections) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    if !job.mask.is_empty() {return local_file(job.mask)?}
+    let .Some(expected)=data.mask_sha256 else {return ""}
+    let parent=std.path.parent(job.path) ?? "."
+    let dir=std.sys.Fs.resolve(if parent.is_empty() {"."} else {parent}) catch {e=>fail usage("cannot find matte folder")}
+    let path="$dir/mask.mov"
+    if local_file(path)?!=path || file_digest(path)?!=expected {fail usage("Supplied track matte changed")}
+    path
+}
+
+priv fn drive_actor(args:Vec<str>)
+    needs {std.tasks.Tasks,std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost}
+    fails {bloodshot.Error} {
+    if args[1]=="--help" || args[1]=="-h" {bloodshot.measure_stdout("$DRIVE_HELP\n")?;return}
+    let root=args[1]
+    let job=read_drive(args)?
+    let p=load_project(root)?
+    let b=load_breakdown(root)?
+    check_pair(p,b)?
+    if b.measure_only {fail usage("a measure-only study has no recovery data")}
+    let data=select_path(job,p,b)?
+    if job.strict && !data.issues.is_empty() {fail usage("Review uncertain tracks before strict rendering")}
+    let source=local_file(if job.source.is_empty() {"$root/master.mov"} else {job.source})?
+    let art=asset(job.art)?
+    let f=job.options
+    let span=actor_size(data.positions,b.frames.len(),b.width,b.height)?
+    let keys=if job.poses.is_empty() {[]} else {cells(bloodshot.read_text_file(local_file(job.poses)?)?,b.frames.len())?}
+    let poses=pose_locations(data.positions,keys,art_size(art)?,span,f)?
+    let binding=Binding {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        source:source.clone(),art:move art,clean:asset(job.clean)?,mask:checked_mask(job,data)?,pin:f.pin,hue:f.hue,tint:f.tint,
+        paint:f.paint,tolerance:f.tolerance,padding:f.padding,positions:move poses}
+    check_binding(binding,b)?
+    let assets=actor_assets(binding)?
+    insist(compare(p.clock,reference(b),probe(source)?,fingerprints(source)?)?)?
+    let out=job.output
+    let _=output_parent(out)?
+    std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new output '$out'")}
+    errdefer {std.sys.Fs.remove_tree(out) ?? ()}
+    let head="{\"version\":1,\"source_sha256\":\"${b.source_sha256}\",\"clock_sha256\":\"${b.clock_sha256}\",\"issues\":${std.json.encode(data.issues)}"
+    let info="$head,\"positions\":${std.json.encode(binding.positions)},\"assets\":$assets,\"settings\":${std.json.encode(f)}}"
+    bloodshot.write_text_file("$out/path.json",info)?
+    let receipt="$head,\"observations\":${binding.positions.len()},\"dry_run\":${job.dry}"
+    if !job.dry {
+        let patch="$out/patch.mov"
+        let master="$out/master.mov"
+        let matte=perform_binding(b,p.clock,binding,patch)?
+        if job.strict && !matte.empty_mattes.is_empty() {fail usage("a placement has an empty matte")}
+        let result=render(Render {dir:root.clone(),out:master.clone(),mode:.Edit,patch:.Some(patch.clone())})?
+        let proof=verify_patch(source,master,patch)?
+        if !proof.matches_patch || proof.changed_pixels==0 {
+            fail bloodshot.err(.Verify,"replacement is invisible or differs from its coverage proof")
+        }
+        if b.audio_included {
+            if !check_sound(root,master)? {fail bloodshot.err(.Verify,"replacement changed the audio track")}
+            receipt.push(",\"audio_matches\":true")
+        }
+        receipt.push(",\"matte\":${std.json.encode(matte)},\"reference\":${std.json.encode(result)},\"proof\":${std.json.encode(proof)}")
+    }
+    if actor_assets(binding)?!=assets {fail bloodshot.err(.Verify,"asset changed during drive")}
+    receipt.push("}")
+    bloodshot.write_text_file("$out/receipt.json",receipt)?
+    bloodshot.measure_stdout("$receipt\n")?
+}

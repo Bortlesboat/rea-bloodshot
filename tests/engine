@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Optional full upstream verification, including actual H.264, AAC and still I/O.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+cd "$root"
+if [[ -z ${REA_NATIVE:-} ]]; then
+    flock "$root/target/build.lock" ./scripts/native-linux --frames
+fi
+. "$root/scripts/environment"
+pkg-config --exists 'libavfilter >= 11' MagickWand-6.Q16 || {
+    echo 'Movie checks need FFmpeg 8+ and MagickWand-6.Q16 development packages' >&2
+    exit 1
+}
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
+./tests/compiler
+./rea engine frames --help >/dev/null
+# The disposable package copy has no Git index. Also run the tracked-file
+# scanner from the exact upstream checkout, with the same local compiler.
+(
+    cd "${BLOODSHOT_ROOT:-$root/target/upstream-$revision}"
+    test "$(git rev-parse HEAD)" == "$revision"
+    "$BLOOD_BIN" run tools/python_files.blood
+)
+log="$(mktemp "$root/target/upstream-check.XXXXXXXX")"
+trap 'unlink "$log"' EXIT
+./rea engine check 2>&1 | tee "$log"
+grep -q 'frames_parity: .*tests passed' "$log" || {
+    echo 'The engine did not complete the movie integration suite' >&2
+    exit 1
+}

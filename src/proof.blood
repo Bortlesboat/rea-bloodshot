@@ -19,8 +19,10 @@ pub struct Frame {
 
 @derive(std.Json)
 pub struct Breakdown {
+    pub measure_only: bool = false
     pub version: u64 = 1
     pub review: Review = Review { source_sha256: "" }
+    pub decoder: str = "unrecorded"
     pub source: str
     pub source_sha256: str
     pub clock_sha256: str
@@ -35,6 +37,7 @@ pub struct Breakdown {
     pub cues: Vec<Cue> = []
     pub sound: Option<Signal> = .None
     pub audio_sha256: str = ""
+    pub aac: Option<AacCopy> = .None
     pub audio_start_us: i64 = 0
     pub integrated_lufs: Option<f64> = .None
     pub true_peak_dbtp: Option<f64> = .None
@@ -74,16 +77,45 @@ pub fn similarity(a: [u8], b: [u8], width: u64, height: u64) -> f64 {
     bloodshot.compute_ssim_rgb(x, y, ((width + step - 1) / step).to_u32(), ((height + step - 1) / step).to_u32())
 }
 
-priv fn evaluate(dir: str, index: u64, p: Project, base: [u8], source: [u8], hash: str, obs: Observation) -> Frame
-    needs { std.sys.Fs } fails { bloodshot.Error } {
-    let diff = detail(base, source) catch { e => fail bloodshot.err(.Verify, e.detail) }
-    let same = diff.changed_pixels == 0
-    if !same { write_new("$dir/detail/$index.zst", diff.payload.view_of())? }
+priv struct Pair {
+    width:u64
+    height:u64
+    base:Vec<u8>
+    source:Vec<u8>
+    preview:Option<u64>=.None
+}
+
+priv struct Metric {
+    diff:Detail
+    digest:str
+    ssim:f64
+    preview:Option<Preview>
+}
+
+priv fn measure_pair(pair:Pair,w:u64,h:u64) -> Metric fails {DetailError} {
+    let base=pair.base.view_of()
+    let raw=pair.source.view_of()
+    let diff=detail(base,raw)?
+    let same=diff.changed_pixels==0
+    let hash=if same {""} else {digest(base)}
+    let ssim=if same {1.0} else {similarity(base,raw,pair.width,pair.height)}
+    let preview:Option<Preview>=if pair.preview is .Some(index) {
+        let reference=preview_png(raw,pair.width,pair.height,w,h)
+        let prediction=if same {""} else {preview_png(base,pair.width,pair.height,w,h)}
+        .Some(Preview {index,reference,base:prediction})
+    } else {.None}
+    Metric {diff:move diff,digest:hash,ssim,preview:move preview}
+}
+
+priv fn record_pair(dir:str,index:u64,clock:Clock,metric:Metric,hash:str,obs:Observation) -> Frame
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let diff=metric.diff
+    if diff.changed_pixels>0 && !dir.is_empty() {write_new("$dir/detail/$index.zst",diff.payload.view_of())?}
     Frame {
-        time_ns: p.clock.ns(index), source_sha256: hash.clone(),
-        base_sha256: if same { hash.clone() } else { digest(base) },
+        time_ns: clock.ns(index), source_sha256: hash.clone(),
+        base_sha256: if diff.changed_pixels==0 { hash.clone() } else { metric.digest.clone() },
         changed_pixels: diff.changed_pixels, max_error: diff.max_error, mae: diff.mae,
-        sampled_ssim: if same { 1.0 } else { similarity(base, source, p.clock.width, p.clock.height) },
+        sampled_ssim: metric.ssim,
         detail_bytes: diff.payload.len(), luma: obs.luma, edge: obs.edge, change: obs.change,
         static_fraction: obs.static_fraction, color: obs.color.clone()
     }
@@ -168,10 +200,22 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
 // against the same plate at rest, including newly exposed borders. A tie
 // carries no evidence for adding motion to the editable project.
 priv fn improves(held: [u8], moved: [u8], raw: [u8]) -> bool fails { bloodshot.Error } {
-    let a = delta_stats(held,raw,false) catch { e => fail bloodshot.err(.Verify,e.detail) }
-    if a.changed_pixels==0 { return false }
-    let b = delta_stats(moved,raw,false) catch { e => fail bloodshot.err(.Verify,e.detail) }
-    b.mae < a.mae
+    if held.len()!=raw.len() || moved.len()!=raw.len() || raw.len()%4!=0 || raw.len()>std.u32.MAX.to_u64() {
+        fail bloodshot.err(.Verify,"invalid motion comparison buffers")
+    }
+    // With the same denominator, absolute sums and mean errors order the
+    // proposals identically. One pass avoids building sparse runs twice.
+    // A u32-sized span of u8 values has a sum strictly below 2^40.
+    let rest=0u64
+    let motion=0u64
+    for i in 0..raw.len() {
+        let x=raw[i]
+        let a=held[i]
+        let b=moved[i]
+        rest=rest.wrapping_add((if a>x {a-x} else {x-a}).to_u64())
+        motion=motion.wrapping_add((if b>x {b-x} else {x-b}).to_u64())
+    }
+    motion<rest
 }
 
 test "camera estimates have to beat a held picture across the entire viewport" {
@@ -194,47 +238,136 @@ priv fn check_scene(dir: str, film: bloodshot.Scene<Rig>, mut report: Breakdown)
     }
 }
 
+@derive(Copy)
+priv struct ShotRange {
+    number:u64
+    start:u64
+    end:u64
+    key:u64
+}
+
+// Both buffers together hold at most 64 MiB of source and base data,
+// except where a single image pair already exceeds that budget.
+priv fn proof_buffers(bytes:u64,workers:u64) -> (u64,bool) {
+    let available=33554432/bytes
+    if workers<2 || available<2 {return (1,false)}
+    (std.num.min(std.num.min(6u64,workers-1),available/2),true)
+}
+
+test "proof buffers leave room for the reader and preserve a single large frame" {
+    assert proof_buffers(4,1)==(1u64,false)
+    assert proof_buffers(4,16)==(6u64,true)
+    assert proof_buffers(1080*1920*4,8)==(2u64,true)
+    assert proof_buffers(3840*2160*4,8)==(1u64,false)
+    assert proof_buffers(7680*4320*4,8)==(1u64,false)
+}
+
+priv fn fill_pairs(dir:str,mut film:bloodshot.Scene<Rig>,mut src:bloodshot.VideoSource,
+    mut reader:bloodshot.SceneReader,mut work:std.bytes.Bytes,mut cache:PlateCache,mut held:Vec<u8>,
+    mut report:Breakdown,mut pairs:Vec<Pair>,shot:ShotRange,first:u64,count:u64)
+    needs {std.sys.Fs,bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let w=report.width
+    let h=report.height
+    let frame_bytes=w*h*4
+    for offset in 0..count {
+        let i=first+offset
+        let boundary=i==shot.start || i==shot.key || i+1==shot.end
+        pairs[offset].preview=if schedule_preview(film.rig.project.poses.len(),i,boundary) {.Some(i)} else {.None}
+        let raw=pairs[offset].source.items.slice_mut(0,frame_bytes)
+        read_frame(mut src,i,mut raw)?
+        if i==shot.start {
+            report.looks.push(appearance(raw,w,h))
+            still(dir,shot.number,"first",w,h,raw)?
+        }
+        if i==shot.key {still(dir,shot.number,"key",w,h,raw)?}
+        if i+1==shot.end {still(dir,shot.number,"last",w,h,raw)?}
+        cache.read(mut reader,mut film,i,mut work,mut pairs[offset].base)?
+        let pose=film.rig.project.poses[i]
+        if pose.plate is .Some(k) && pose.drawing.is_none() && film.rig.project.origin(k).is_none() {
+            if film.rig.project.plates[k]==i {
+                held=pairs[offset].base.clone()
+            } else if pose.motion.inliers>0 && !improves(held,pairs[offset].base.view_of(),pairs[offset].source.view_of())? {
+                film.rig.project.poses[i].motion=Motion {}
+                pairs[offset].base.items.copy_from_slice(0,held.view_of(),0,held.len())
+                report.rejected_motion+=1
+            }
+        }
+    }
+}
+
 /// Record a base render and only the data required to recover the remaining pixels.
 pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodshot.VideoSource, hashes: Vec<str>, samples: Vec<Observation>,
-    mut report: Breakdown, mut previews: Vec<Preview>) needs { std.sys.Fs, bloodshot.Host, ui.WindowHost, bloodshot.TextHost } fails { bloodshot.Error } {
+    mut report: Breakdown, mut previews: Vec<Preview>) needs { std.tasks.Tasks, std.sys.Fs, bloodshot.Host, ui.WindowHost, bloodshot.TextHost } fails { bloodshot.Error } {
     let spec = viewport(film)?
     let reader = bloodshot.SceneReader.open(film, spec)?
     defer reader.close()
     let w = report.width
     let h = report.height
     let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
-    let base = Vec.filled(w * h * 4, 0u8)
-    let held: Vec<u8> = []
-    let pixels = std.bytes.Bytes.zeroed(w * h * 4)
+    let held:Vec<u8>=[]
+    let cache=PlateCache {}
+    let frame_bytes=w*h*4
+    let (slots,pipeline)=proof_buffers(frame_bytes,std.tasks.Tasks.width())
+    let (pw,ph)=preview_size(film.rig.project.clock,film.rig.project.cuts.len())
+    let pairs:Vec<Pair>=[]
+    let spare:Vec<Pair>=[]
+    for _ in 0..slots {
+        pairs.push(Pair {width:w,height:h,base:Vec.filled(frame_bytes,0u8),source:Vec.filled(frame_bytes,0u8)})
+        if pipeline {spare.push(Pair {width:w,height:h,base:Vec.filled(frame_bytes,0u8),source:Vec.filled(frame_bytes,0u8)})}
+    }
+    let archive = if report.measure_only { "" } else { dir.clone() }
     for j in 0..film.rig.project.cuts.len() {
         let number = j + 1
         let start = film.rig.project.cuts[j]
         let end = film.rig.project.cuts.get_cloned(number) ?? hashes.len()
         let mark = report.review.shots[j]
         let key = mark.key ?? start
-        for i in start..end {
-            let raw = pixels.slice_mut(0, pixels.len())
-            read_frame(mut src, i, mut raw)?
-            if i == start {
-                report.looks.push(appearance(raw, w, h))
-                still(dir, number, "first", w, h, raw)?
-            }
-            if i == key { still(dir, number, "key", w, h, raw)? }
-            if i + 1 == end { still(dir, number, "last", w, h, raw)? }
-            render_pose(mut reader, mut film, i, mut work, mut base)?
-            if film.rig.project.poses[i].plate is .Some(k) && film.rig.project.poses[i].drawing.is_none() &&
-                film.rig.project.origin(k).is_none() {
-                if film.rig.project.plates[k]==i {
-                    held=base.clone()
-                } else if film.rig.project.poses[i].motion.inliers>0 && !improves(held,base,raw)? {
-                    film.rig.project.poses[i].motion=Motion {}
-                    base.items.copy_from_slice(0,held.view_of(),0,held.len())
-                    report.rejected_motion+=1
+        let range=ShotRange {number,start,end,key}
+        let first=start
+        let count=std.num.min(end-start,slots)
+        fill_pairs(dir,mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,
+            mut pairs,range,first,count)?
+        while first<end {
+            let next=first+count
+            let size=std.num.min(end-next,slots)
+            // Only immutable images enter workers. Read the next batch on
+            // this thread while the workers measure and compress this one.
+            let stats=if pipeline && size>0 {
+                let (measured,read)=scope {
+                    let pending=fork {
+                        std.tasks.par_map(pairs.view_of()[0..count]) {pair=>try measure_pair(pair,pw,ph)}
+                    }
+                    let read=try fill_pairs(dir,mut film,mut src,mut reader,mut work,mut cache,
+                        mut held,mut report,mut spare,range,next,size)
+                    (std.tasks.Task.join_ok(move pending),move read)
                 }
+                if read is .Err(e) {fail e}
+                let old=move pairs
+                pairs=move spare
+                spare=move old
+                move measured
+            } else {
+                std.tasks.par_map(pairs.view_of()[0..count]) {pair=>try measure_pair(pair,pw,ph)}
             }
-            report.frames.push(evaluate(dir, i, film.rig.project, base.view_of(), raw, hashes[i], samples[i])?)
-            capture_preview(mut previews, film.rig.project.clock, film.rig.project.cuts.len(), report.frames[i],
-                i, i == start || i == key || i + 1 == end, raw, base.view_of())
+            // Consume in order. Avoid a deep clone of the compressed data.
+            if stats.len()!=count {
+                fail bloodshot.err(.Verify,"frame $first: incomplete measurement batch")
+            }
+            for result in move stats {
+                let i=report.frames.len()
+                let metric=match move result {
+                    .Ok(value)=>move value
+                    .Err(e)=>fail bloodshot.err(.Verify,"frame $i: ${e.detail}")
+                }
+                report.frames.push(record_pair(archive,i,film.rig.project.clock,metric,hashes[i],samples[i])?)
+                if metric.preview is .Some(item) {previews.push(move item)}
+            }
+            if !pipeline && size>0 {
+                fill_pairs(dir,mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,
+                    mut pairs,range,next,size)?
+            }
+            count=size
+            first=next
         }
         let shot = shot_summary(film.rig.project, report.frames, report.looks[j], start, end)
         shot.key = key

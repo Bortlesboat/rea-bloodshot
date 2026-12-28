@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Regenerate preview evidence from a take. Never borrow a master verdict.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+mkdir -p "$root/target"
+tmp="$(mktemp -d "$root/target/report.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+
+reject() {
+    local message=$1
+    shift
+    if "$root/rea" report "$@" -o rejected.html 2>err; then
+        echo 'Invalid review accepted' >&2
+        exit 1
+    fi
+    grep -Fq "$message" err || { cat err >&2; exit 1; }
+    test ! -e rejected.html
+}
+
+ffmpeg -nostdin -v error -xerror -f lavfi -i "testsrc2=s=96x64:r=25" \
+    -frames:v 101 -pix_fmt yuv420p -threads 1 -c:v ffv1 source.mkv
+"$root/rea" decompose source.mkv --cuts 0,52 --measure-only -o light >log
+reject 'recoverable take' light
+"$root/rea" remake source.mkv --cuts 0,52 -o full >>log
+rm source.mkv full/master.mov
+test -s full/verification.json
+jq '.shots[0].label="Map < gate" | .shots[0].note="</script><script>throw 7</script>" |
+    .shots[0].key=21 | .shots[1].key=null' full/review.json >edited.json
+sha256sum full/{review,breakdown,scene}.json >before.sha
+"$root/rea" report full --review edited.json --frame 69 -o 'compare 1.html'
+sha256sum -c before.sha >/dev/null
+if grep -qF '</script><script>throw 7' 'compare 1.html'; then exit 1; fi
+sed -n 's@^<script type="application/json" id="evidence">\(.*\)</script>$@\1@p' 'compare 1.html' >replayed.json
+jq -e --slurpfile saved full/breakdown.json --slurpfile edited edited.json '
+    .replayed and .verdict==null and .summary.frames==101 and
+    .evidence.frames==$saved[0].frames and .evidence.review.shots[0]==$edited[0].shots[0] and
+    .evidence.shots[0].key==21 and .evidence.shots[0].label=="Map < gate" and
+    .evidence.review.shots[1].key==$saved[0].shots[1].key and
+    (.previews|map(.index)) as $ix |
+    ($ix==($ix|unique)) and (([0,21,51,52,69,100]-$ix)==[]) and
+    (([.evidence.frames[].changed_pixels] | index(max)) as $peak | ($ix | index($peak))!=null)
+' replayed.json >/dev/null
+jq -r '.previews[]|select(.index==69)|.reference' replayed.json | base64 -d >still.png
+actual="$(ffmpeg -nostdin -v error -i still.png -pix_fmt bgra -f hash -hash sha256 -)"
+test "$actual" = "SHA256=$(jq -r '.frames[69].source_sha256' full/breakdown.json)"
+printf 'preserve\n' >keep.html
+if "$root/rea" report full -o keep.html 2>err; then exit 1; fi
+test "$(cat keep.html)" = preserve
+reject 'outside the take' full --frame 101
+reject 'duplicate report option' full --frame 1 --frame 2
+jq '.shots[1].start=53' edited.json >recut.json
+reject 'shot ranges changed' full --review recut.json
+jq '.source_sha256="wrong"' edited.json >wrong.json
+reject 'different source' full --review wrong.json
+jq '.frames[69].source_sha256="wrong"' full/breakdown.json >tampered.json
+mv tampered.json full/breakdown.json
+reject 'restored pixels differ' full --frame 69
+echo 'PASS  archived report with fresh preview proofs, exact keys and peak, independent readback and corruption rejection'

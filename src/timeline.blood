@@ -251,6 +251,7 @@ priv fn correction_reel(pass: NativePass, source: str, mut film: bloodshot.Scene
     let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
     let pixels = Vec.filled(b.width*b.height*4,0u8)
     let blank = correction_png(pixels,b.width,b.height)
+    let cache=PlateCache {}
     let pipe = open_windows(pass,"layers",0)?
     try {
         let file = std.sys.Fs.open("${pass.dir}/detail.mov",.CreateNew)?
@@ -260,7 +261,7 @@ priv fn correction_reel(pass: NativePass, source: str, mut film: bloodshot.Scene
         for i in 0..b.frames.len() {
             if i%24==0 { std.sys.Stdio.eprintln("Native layers ${i+1}/${b.frames.len()}") }
             let f = b.frames[i]
-            render_pose(mut reader,mut film,i,mut work,mut pixels)?
+            cache.read(mut reader,mut film,i,mut work,mut pixels)?
             // Reuse the painter's raster only when the native timeline proves
             // it drew exactly the same bytes. Otherwise ask for a native still.
             let base = if native[i]==f.source_sha256 { [] }
@@ -308,7 +309,15 @@ pub fn editor_assets(source:str,dir:str,p:Project,b:Breakdown)->Edit
                 still(dir,i,"plate",w,h,view)?
             } else {
                 let crop = Vec.filled(b.width*b.height*4,0u8)
-                for y in 0..b.height { crop.items.copy_from_slice(y*b.width*4,view,y*w*4,b.width*4) }
+                let mag=if p.panorama is .Some(s) {s.texels} else {1u64}
+                for y in 0..b.height {
+                    if mag==1 {crop.items.copy_from_slice(y*b.width*4,view,y*w*4,b.width*4)}
+                    else {
+                        for x in 0..b.width {
+                            crop.items.copy_from_slice((y*b.width+x)*4,view,(y*w+x)*4*mag,4)
+                        }
+                    }
+                }
                 still(dir,i,"plate",b.width,b.height,crop.view_of())?
             }
         }
@@ -324,6 +333,7 @@ pub fn timeline(source: str, output: str) -> TimelineProof
     let p = load_project(source)?
     let b = load_breakdown(source)?
     check_pair(p,b)?
+    if b.measure_only {fail bloodshot.err(.Verify,"study has no recovery data. Reimport the source")}
     let n = p.poses.len()
     if !p.overlays.is_empty() { fail bloodshot.err(.Verify,"use the original scene for a verified timeline") }
     let dir = prepare(output)?
@@ -340,6 +350,12 @@ pub fn timeline(source: str, output: str) -> TimelineProof
             e=>fail bloodshot.err(.Io,"cannot copy included sound to the editor")
         }
         if audio_proof("$dir/audio.wav")?.audio_sha256!=track.audio_sha256 {fail bloodshot.err(.Audio,"sound copy failed")}
+        if track.aac is .Some(a) {
+            let _=std.sys.Fs.copy_file(require_aac(source,a)?,"$dir/audio.m4a") catch {
+                e=>fail bloodshot.err(.Io,"cannot copy AAC packets to the editor")
+            }
+            let _=require_aac(dir,a)?
+        }
         result.audio=.Some(move track)
     }
     std.sys.Stdio.eprintln("Measuring native project layers")
@@ -479,7 +495,12 @@ pub fn render_editor(job: Render, tmp: str) -> Option<Verdict>
         let out = probe(ready)?
         let decoded = fingerprints(ready)?
         insist(compare(clock,frames,out,decoded)?)?
-        result=.Some(compare(clock,original,out,decoded)?)
+        let v=compare(clock,original,out,decoded)?
+        if !job.silent && sound is .Some(track) {
+            v.audio_matches=.Some(true)
+            if track.aac.is_some() {v.aac_packets_match=.Some(true)}
+        }
+        result=.Some(move v)
     }
     publish(ready,job.out)?
     move result

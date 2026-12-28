@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# A decoder produces a whole block even when the last AAC packet is shorter.
+# Exercise clocks and bitstreams separately from the PCM comparison.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/rea"
+tmp="$(mktemp -d "$root/target/aac.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+
+encode() { ffmpeg -nostdin -v error -xerror -n -filter_threads 1 -threads 1 "$@"; }
+packets() {
+    ffprobe -v error -select_streams a:0 -show_entries \
+        'packet=pts,dts,duration,size,data_hash:packet_side_data=skip_samples,discard_padding:stream=codec_name,start_pts,duration_ts,sample_rate,time_base,channels,extradata_hash' \
+        -show_data_hash sha256 -of json "$1"
+}
+reject() {
+    if "$rea" "$@" >verdict 2>err; then echo "Unexpected success for $*" >&2; exit 1; fi
+}
+check() {
+    packets "$1" >candidate
+    cmp wanted candidate
+    test "$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$1")" = 0.440000
+}
+for hz in 48000 44100; do
+    mkdir "$hz"
+    (
+        cd "$hz"
+        encode -f lavfi -i 'testsrc2=s=96x64:r=25:d=0.44' \
+            -f lavfi -i "aevalsrc=if(eq(mod(n\,400)\,0)\,0.3\,0):s=$hz:d=0.44" \
+            -c:v libx264 -threads 1 -pix_fmt yuv420p -c:a aac -movie_timescale "$hz" input.mp4
+        packets input.mp4 >wanted
+        jq -e '(.packets[0].pts < 0) and (.packets[-1].duration < 1024)' wanted >/dev/null
+        "$rea" remake input.mp4 --cuts 0 --copy-aac -o take >log
+        jq -e '.exact and .matched_frames==11 and .audio_matches and .aac_packets_match' take/verification.json >/dev/null
+        jq -e --argjson hz "$hz" '.aac.samples==$hz*44/100 and .aac.sample_rate==$hz' take/breakdown.json >/dev/null
+        check take/audio.m4a
+        check take/master.mov
+        grep -Fq 'AAC packets and their timing matched' take/report.html
+        "$rea" verify input.mp4 take/master.mov --native --aac >>log
+        # Force a full final block. Every AAC byte and every decoded sample
+        # still matches, but the presentation length has changed.
+        encode -i input.mp4 -map 0 -c copy -bsf:a setts=duration=1024 -movie_timescale "$hz" padded.mp4
+        "$rea" verify input.mp4 padded.mp4 --sound >>log
+        reject verify input.mp4 padded.mp4 --aac
+        jq -e '.audio_matches and .exact==false and .aac_packets_match==false' verdict >/dev/null
+        reject verify take padded.mp4 --sound
+        jq -e '.aac_packets_match==false' verdict >/dev/null
+        unlink input.mp4
+        unlink take/master.mov
+        "$rea" render take -o replay.mov >>log
+        check replay.mov
+        echo "PASS  $hz Hz priming, short last packet, replay and changed packet duration"
+    )
+done
+cd 48000
+"$rea" section take 0 11 -o section.mov >log
+jq --arg file "$PWD/section.mov" --arg sha "$(sha256sum section.mov | cut -d' ' -f1)" \
+    '{version:1,source_sha256,clock_sha256,parts:[{file:$file,sha256:$sha,start:0,end:11}]}' \
+    take/breakdown.json >parts.json
+"$rea" stitch take parts.json -o joined.mov >>log
+check joined.mov
+"$rea" timeline take -o editor >>log
+"$rea" render editor -o editor.mov >>log
+check editor.mov
+"$rea" verify editor editor.mov --bgra --aac >>log
+"$rea" render editor --silent -o mute.mov >>log
+test -z "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 mute.mov)"
+reject remake mute.mov --copy-aac -o rejected
+test ! -e rejected
+reject remake replay.mov --sound --copy-aac -o rejected
+test ! -e rejected
+encode -i replay.mov -itsoffset 0.125 -i replay.mov -map 0:v:0 -map 1:a:0 -c copy shifted.mp4
+reject remake shifted.mp4 --copy-aac -o rejected
+test ! -e rejected
+encode -i replay.mov -c:v copy -c:a pcm_s24le pcm.mov
+reject remake pcm.mov --copy-aac -o rejected
+test ! -e rejected
+cp ../44100/take/audio.m4a take/audio.m4a
+reject render take -o damaged.mov
+grep -q 'AAC packets or sample timing changed' err
+test ! -e damaged.mov
+mv editor/audio.m4a original.m4a
+ln -s ../original.m4a editor/audio.m4a
+reject render editor -o damaged.mov
+grep -q 'ordinary AAC file' err
+test ! -e damaged.mov
+unlink editor/audio.m4a
+reject render editor -o damaged.mov
+grep -q 'missing AAC copy' err
+test ! -e damaged.mov
+echo 'PASS  joined and portable timelines, intentional mute, missing, replaced and incompatible audio'

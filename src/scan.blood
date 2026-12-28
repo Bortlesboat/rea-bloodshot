@@ -27,7 +27,21 @@ priv fn select_keys(mut p: Project, hashes: Vec<str>) {
     }
 }
 
-pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, options: Import, manual: Vec<u64>, quick: bool) -> Scan
+pub fn choose_starts(samples:Vec<Observation>,options:Import,manual:Vec<u64>) -> Vec<u64> fails {bloodshot.Error} {
+    let n=samples.len()
+    let starts = if manual.is_empty() {
+        shot_starts(samples, options.threshold, options.adaptive)
+    } else { manual.clone() }
+    if starts.is_empty() || starts[0] != 0 { fail bloodshot.err(.Timeline, "manual cuts must begin at zero") }
+    for k in 0..starts.len() {
+        if starts[k] >= n || (k > 0 && starts[k] <= starts[k - 1]) {
+            fail bloodshot.err(.Timeline, "manual cuts must increase and refer to real frames")
+        }
+    }
+    move starts
+}
+
+pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, options: Import, manual: Vec<u64>) -> Scan
     needs { bloodshot.Host } fails { bloodshot.Error } {
     let n = clock.pts.len()
     if n != video.info.frame_count {
@@ -37,8 +51,8 @@ pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, options: Import
     clock.height = video.info.height.to_u64()
     checked_clock(clock)?
     let samples = Vec.with_capacity<Observation>(n)
-    let poses = Vec.with_capacity<Pose>(if quick { 0 } else { n })
-    let hashes = Vec.with_capacity<str>(if quick { 0 } else { n })
+    let poses = Vec.with_capacity<Pose>(n)
+    let hashes = Vec.with_capacity<str>(n)
     let layouts: Vec<Layout> = []
     let inspect = n<=16384 && n*std.num.min(960u64,clock.height)<=12582912
     let pixels = std.bytes.Bytes.zeroed(video.info.frame_bytes())
@@ -49,12 +63,6 @@ pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, options: Import
         let px = pixels.view_of()
         let end = if i > 0 { prior.len() } else { 0u64 }
         samples.push(observe(px, clock.width, clock.height, prior.view_of()[0..end]))
-        if quick {
-            let swap = move prior
-            prior = move pixels
-            pixels = move swap
-            continue
-        }
         let hash = digest(px)
         if i > 0 && hash == hashes[i - 1] {
             poses.push(poses[i - 1].clone())
@@ -78,17 +86,9 @@ pub fn scan(mut video: bloodshot.VideoSource, move clock: Clock, options: Import
         prior = move pixels
         pixels = move swap
     }
-    let starts = if manual.is_empty() {
-        shot_starts(samples, options.threshold, options.adaptive)
-    } else { manual.clone() }
-    if starts.is_empty() || starts[0] != 0 { fail bloodshot.err(.Timeline, "manual cuts must begin at zero") }
-    for k in 0..starts.len() {
-        if starts[k] >= n || (k > 0 && starts[k] <= starts[k - 1]) {
-            fail bloodshot.err(.Timeline, "manual cuts must increase and refer to real frames")
-        }
-    }
+    let starts=choose_starts(samples,options,manual)?
     let project = Project { clock: move clock, cuts: move starts, poses: move poses }
-    if !quick { plan_artwork(mut project,layouts) }
+    plan_artwork(mut project,layouts)
     select_keys(mut project, hashes)
     Scan { project: move project, samples: move samples, hashes: move hashes }
 }
@@ -135,7 +135,7 @@ priv fn track_run(mut p: Project, mut video: bloodshot.VideoSource, key: u64, mu
     let gw = g.width
     let gh = g.height
     if gw < 16 || gh < 16 { return }
-    let roi = bloodshot.TrackRegion { x: 0, y: 0, w: gw, h: gh }
+    let roi = bloodshot.TrackRegion { x: 0, y: 0, width: gw, height: gh }
     let tracker = bloodshot.AnchorTracker.new(move g, roi, .Similarity) catch {
         e => { std.sys.Stdio.eprintln("No anchor at frame $first. Holding the plate."); return }
     }
@@ -196,7 +196,7 @@ pub fn bake_plates(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
 pub fn open_plates(dir: str, p: Project) -> bloodshot.VideoSource
     needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
     let src = bloodshot.VideoSource.open(local_file("$dir/plates.mov")?)?
-    let (w,h) = if p.panorama is .Some(s) { (s.width,s.height) } else { (p.clock.width,p.clock.height) }
+    let (w,h) = if p.panorama is .Some(s) { (s.width*s.texels,s.height*s.texels) } else { (p.clock.width,p.clock.height) }
     let spec = canvas(w,h) catch {
         e => { src.close(); fail e }
     }
