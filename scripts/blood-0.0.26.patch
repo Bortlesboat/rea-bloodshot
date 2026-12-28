@@ -173,3 +173,47 @@ index afbb843..3c99585 100644
      if v.begin_memo(key, rev) is .Some(m) {
          let completed = false
          defer {
+diff --git a/src/sim/particles/billow_tests.blood b/src/sim/particles/billow_tests.blood
+--- a/src/sim/particles/billow_tests.blood
++++ b/src/sim/particles/billow_tests.blood
+@@ -145,6 +145,6 @@
+     let hi = v3(0.9, 0.9, 0.9)
+-    let fresh = provide { std.tasks.Tasks.Deterministic } {
++    let fresh = provide { std.tasks.PoolTasks } {
+         bake_billows([Puff { center: v3(0.0, 0.0, 0.0), radius: 0.55, age: 0.0, seed: 5u32 }], lo, hi, 0.03, spec)?
+     }
+-    let aged = provide { std.tasks.Tasks.Deterministic } {
++    let aged = provide { std.tasks.PoolTasks } {
+         bake_billows([Puff { center: v3(0.0, 0.0, 0.0), radius: 0.55, age: 1.0, seed: 5u32 }], lo, hi, 0.03, spec)?
+diff --git a/src/shading/texture/tex2d_mineral_tests.blood b/src/shading/texture/tex2d_mineral_tests.blood
+--- a/src/shading/texture/tex2d_mineral_tests.blood
++++ b/src/shading/texture/tex2d_mineral_tests.blood
+@@ -231,3 +231,3 @@
+ test "bloodshot.mineral: px=16, px=0, age extremes, and degenerate inputs stay finite" {
+-    provide { std.tasks.Tasks.Deterministic } {
++    provide { std.tasks.PoolTasks } {
+         let kinds = mineral_test_all_kinds()
+diff --git a/src/sim/waves/ocean_coast_tests.blood b/src/sim/waves/ocean_coast_tests.blood
+--- a/src/sim/waves/ocean_coast_tests.blood
++++ b/src/sim/waves/ocean_coast_tests.blood
+@@ -518,3 +518,3 @@
+         }
+-        let (b_open, b_coast) = provide { std.tasks.Tasks.Deterministic } {
++        let (b_open, b_coast) = provide { std.tasks.PoolTasks } {
+             (ocean.bake_view(0.5, view_open, OceanFoam { steps: 2u32 }, OceanOptics {})?, ocean.bake_coastal_view(0.5, coast, opts)?)
+diff --git a/src/sim/sand/slope_tests.blood b/src/sim/sand/slope_tests.blood
+--- a/src/sim/sand/slope_tests.blood
++++ b/src/sim/sand/slope_tests.blood
+@@ -167,3 +167,3 @@
+     let dt = 1.0f32 / 60.0f32
+-    provide { std.tasks.Tasks.Deterministic } {
++    provide { std.tasks.PoolTasks } {
+         for step_i in 0u32..500u32 {
+diff --git a/src/sim/sand/slope_ripples_tests.blood b/src/sim/sand/slope_ripples_tests.blood
+--- a/src/sim/sand/slope_ripples_tests.blood
++++ b/src/sim/sand/slope_ripples_tests.blood
+@@ -103,3 +103,3 @@
+     let saw_flow = false
+-    provide { std.tasks.Tasks.Deterministic } {
++    provide { std.tasks.PoolTasks } {
+         for k in 0u32..180u32 {

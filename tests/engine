@@ -25,6 +25,39 @@ export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-480000}"
     test "$(git rev-parse HEAD)" == "$revision"
     "$BLOOD_BIN" run tools/python_files.blood
 )
+# Five numeric simulations exceed Blood 0.0.26's fixed VM step count.
+# Run every original case with the compiler supplied by Bloodshot. Then
+# run them on Rea's native worker pool in the full gate below. Verify that
+# the scheduling provider is the only change in those test files.
+(
+    work="$(mktemp -d "$root/target/upstream-sim.XXXXXXXX")"
+    trap 'rm -rf -- "$work"' EXIT
+    git -C "${BLOODSHOT_ROOT:-$root/target/upstream-$revision}" archive "$revision" | tar -xf - -C "$work"
+    cd "$work"
+    files=(
+        src/sim/particles/billow_tests.blood
+        src/shading/texture/tex2d_mineral_tests.blood
+        src/sim/waves/ocean_coast_tests.blood
+        src/sim/sand/slope_tests.blood
+        src/sim/sand/slope_ripples_tests.blood
+    )
+    filters=()
+    for file in "${files[@]}"; do
+        cmp <(sed 's/std\.tasks\.Tasks\.Deterministic/std.tasks.PoolTasks/g' "$file") \
+            <(sed 's/std\.tasks\.Tasks\.Deterministic/std.tasks.PoolTasks/g' "$engine/$file")
+        filters+=(--only "$file")
+    done
+    filters+=(-k 'fresh rim is crisper' -k 'px=16, px=0' -k 'bake_coastal_view matches'
+              -k 'closed-edge volume conservation' -k 'open edges drain sand')
+    toolchains=("$engine"/.toolchain/blood-*)
+    [[ ${#toolchains[@]} == 1 ]]
+    cp -a "${toolchains[0]}/pkg" ./pkg
+    export BLOOD_BIN="${toolchains[0]}/bin/blood"
+    export BLOOD_STD_STORE="${toolchains[0]}/bin/std-store"
+    "$BLOOD_BIN" --version
+    ./scripts/bloodshot test "${filters[@]}" 2>&1 | tee "$work/result"
+    grep -q 'picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0' "$work/result"
+)
 log="$(mktemp "$root/target/upstream-check.XXXXXXXX")"
 trap 'unlink "$log"' EXIT
 ./rea engine check 2>&1 | tee "$log"
