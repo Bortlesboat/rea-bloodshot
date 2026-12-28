@@ -17,6 +17,8 @@ priv const NOTES_HELP:str="""
 
     Reuse a saved history with --reviewed DIR or --reviewed decisions.json.
     Add --speech SPEECH.json to review, apply-review, correct, moments or pdf.
+    Add --audio-previews to review for short excerpts from the included mix.
+    This can include voices. A standalone review embeds the sound in the HTML.
     Only the external VideoMD validator (--check) requires setup-tools.
 """
 
@@ -32,6 +34,7 @@ priv struct BookArgs {
     fields:Vec<str>=[]
     pictures:bool=false
     standalone:bool=false
+    previews:bool=false
     external:bool=false
     title:str="Shot review"
     name:str="rea-bloodshot"
@@ -58,6 +61,7 @@ priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
         seen.insert(key.clone(),true)
         if key=="--check" && cmd=="videomd" {o.external=true;i+=1;continue}
         if key=="--pictures" && cmd=="moments" {o.pictures=true;i+=1;continue}
+        if key=="--audio-previews" && cmd=="review" {o.previews=true;i+=1;continue}
         if key=="--standalone" && cmd=="review" {o.standalone=true;i+=1;continue}
         if key=="--keep-source-text" && (cmd=="capsule" || cmd=="capsule-draft") {o.keep_text=true;i+=1;continue}
         let val=flag_value(args,i)?
@@ -207,6 +211,7 @@ priv fn book_cli(args:Vec<str>)
     }
     let prefs=workspace_defaults(o.workspace)?
     let reader=if o.reader.is_empty() {prefs.get("reader") ?? "pictures"} else {o.reader.clone()}
+    if o.previews && !b.audio_included {fail usage("take needs authorized audio")}
     if o.standalone && reader=="video" {fail usage("standalone review supports pictures or text")}
     if o.command=="review" {
         let _=prepare(out)?
@@ -223,7 +228,13 @@ priv fn book_cli(args:Vec<str>)
         bloodshot.measure_stdout("${std.json.encode(proof)}\n")?
         return
     }
-    review_page(out,book,b,p.clock,r,reader,o,spoken,[])?
+    let extras:Vec<ReviewExtras>=[]
+    if o.previews {
+        let _=prepare("$out/packaging")?
+        for _ in book.shots {extras.push(ReviewExtras {})}
+        let _=audio_excerpts(root,out,b,book,spoken,mut extras)?
+    }
+    review_page(out,book,b,p.clock,r,reader,o,spoken,extras)?
     if o.standalone {publish("$out/report.html",o.out)?}
     else {commit_folder(out,o.out)?}
     bloodshot.measure_stdout("{\"shots\":${book.shots.len()},\"reader\":\"$reader\",\"reviews\":${r.ledger.history.len()}}\n")?

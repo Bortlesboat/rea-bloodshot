@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; media-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Rea • Shot review</title>
 <style>
 *{box-sizing:border-box}body{--ink:#172337;--accent:#1752de;--rule:#dae1e9;margin:0;background:#f7f8fa;color:var(--ink);font:14px/1.5 system-ui,sans-serif}
@@ -24,7 +24,15 @@ h3{font-size:13px;letter-spacing:.4px;margin:19px 0 5px}p{margin:6px 0 13px;over
 .stamp{color:#315293}.flag{padding:8px 12px;margin:8px 0;background:#fff4d6;color:#745014;border-left:3px solid #e0a108}
 label{display:block;font-size:13px;color:#485a70;font-weight:600;margin-top:11px}select,input,textarea{display:block;margin:4px 0;width:100%;color:var(--ink);font-weight:400}select{display:flex;justify-content:space-between;align-items:center}select::picker-icon{margin-inline-start:auto}textarea{resize:vertical;min-height:70px}
 details{margin-top:16px;border-top:1px solid var(--rule);padding:12px 0 0}summary{font-weight:600;cursor:pointer}
-.evidence-audio{display:block;max-width:100%;width:17rem;height:32px;margin:6px 0}.event details{margin:2px 0 0}.event summary{font-size:12px;font-weight:500}.event .stamp{display:block}
+.excerpt{max-width:29rem;padding:10px 12px;margin-top:8px;border:1px solid var(--rule);border-radius:10px;background:#f8faff}
+.excerpt:focus{outline:2px solid var(--accent);outline-offset:1px}
+.cue{display:flex;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;margin-bottom:5px}
+.cue span{color:#465570}.cue b{font-size:15px}.wave{position:relative;display:flex;align-items:center;height:36px;margin:7px 1px 11px}
+.wave i{background:#3f71d5;flex:1;border-right:1px solid #f8faff;border-radius:1px}
+.wave b,.wave em{position:absolute;inset-block:0;width:2px;background:#ed7605}.wave em{background:#102039}
+#listen{margin-top:12px;font-weight:600;font-size:13px;color:#184cca}
+.evidence-audio{display:block;width:100%;height:34px}
+.event details{margin:2px 0 0}.event summary{font-size:12px;font-weight:500}.event .stamp{display:block}
 #marks .citation{display:grid;grid-template-columns:72px minmax(0,1fr) auto;align-items:start;gap:5px;margin-top:9px}
 #marks .citation>*{margin:0}#marks button{font-size:13px;padding:8px}#marks input{padding:8px 4px}
 #marks .citation textarea{min-height:62px}
@@ -43,6 +51,7 @@ dialog::backdrop{background:rgb(9 18 35/.84)}
 #focus-image{display:block;max-width:100%;max-height:74vh;object-fit:contain;margin:auto;cursor:zoom-in}
 #focus-box.native #focus-image{max-width:none;max-height:none;cursor:zoom-out}
 @media(max-width:640px){#tray{padding:10px;gap:5px}#tray button{font-size:12px;padding:5px 9px}#focus-name{width:100%}}
+@media(max-width:580px){.event{grid-template-columns:minmax(0,1fr);gap:4px}#events{max-height:65vh}}
 </style>
 <header><strong><i></i>Rea</strong><span class="muted" id="book-title">Shot review</span><span id="state" aria-live="polite"></span><button class="primary" id="save">Export answers</button></header>
 <main>
@@ -52,7 +61,7 @@ dialog::backdrop{background:rgb(9 18 35/.84)}
 <h1 id="headline"></h1><div id="hint" class="muted"></div>
 <div id="stills"></div><video hidden id="video" controls playsinline preload="metadata"></video>
 <section><h2>Picture evidence</h2><div id="observations"></div><div id="numbers"></div></section>
-<section><h2>On the clock</h2><div id="events"></div></section>
+<section><h2>On the clock</h2><div id="events"></div><button id="listen" hidden></button></section>
 <section id="paths"><h2>Tracked subjects</h2><div id="tracks"></div></section>
 </article>
 <aside><h2>Direction</h2><p class="muted">Check each suggestion against the frames. Export your edits before closing this page.</p><div id="form"></div><h3>Key actions</h3><p class="muted">Cite the frame where each action happens.</p><div id="marks"></div><button id="cite">Add action</button></aside>
@@ -62,13 +71,15 @@ dialog::backdrop{background:rgb(9 18 35/.84)}
 <div id="focus-box" tabindex="0"><img id="focus-image" alt=""></div>
 </dialog>
 <script id="inline" type="application/json">@@STILLS@@</script>
+<script id="sounds" type="application/json">@@AUDIO@@</script>
 <script id="payload" type="application/json">@@PAYLOAD@@</script>
 <script>
 "use strict"
 const $=id=>document.getElementById(id),data=JSON.parse($("payload").textContent)
 $("book-title").textContent=data.title
 document.title=data.title+" · Rea"
-const art=JSON.parse($("inline").textContent)
+const art=JSON.parse($("inline").textContent),sounds=JSON.parse($("sounds").textContent)
+$("sounds").remove()
 if(art.length){
  data.tasks.forEach((s,i)=>{s.pictures=s.pictures.map((_,j)=>"data:image/png;base64,"+art[i*3+j])})
  $("inline").remove()
@@ -121,6 +132,66 @@ function add(root,type,value,cls){
  return a
 }
 const titles={label:"Shot title",key:"Key frame",role:"Story beat",action:"Visible action",gaze:"Gaze",pose:"Pose",contact:"Contact",occlusion:"Occlusion",spoken:"Speech",note:"Notes",origin:"How it was made",alternative:"Other explanation",reason:"Evidence",camera:"Camera motion",transition:"Transition",medium:"Visual medium",route:"Build with",certainty:"Confidence"}
+// Exactly one player per stored excerpt, including multiple checks in a line
+// and several close word onsets that share a single excerpt.
+const checks=data.tasks.flatMap((s,i)=>(s.extras?.previews??[]).filter(c=>c.kind==="script").map(c=>({i,file:c.file})))
+let selected=-1
+if(checks.length){
+ $("listen").hidden=false
+ $("listen").textContent="Review "+checks.length+(checks.length===1?" voice clip":" voice clips")
+ $("listen").onclick=()=>{
+  const j=selected<0?checks.findIndex(c=>c.i>=current):(selected+1)%checks.length
+  const idx=Math.max(0,j),c=checks[idx]
+  if(current!==c.i)show(c.i)
+  const target=$("events").querySelector('[data-file="'+c.file+'"]')
+  if(!target)return
+  selected=idx
+  $("listen").textContent=(idx+1)+" / "+checks.length+" · Next voice clip →"
+  target.focus({preventScroll:true})
+  target.scrollIntoView({block:"center"})
+ }
+}
+document.addEventListener("play",e=>{
+ if(!e.target.matches("audio,video"))return
+ for(const other of document.querySelectorAll("audio,video"))if(other!==e.target)other.pause()
+},true)
+function addExcerpt(detail,clip,words,frame,captions){
+ if(!/^packaging\/audio\/a[0-9]+\.wav$/.test(clip.file))return
+ const card=add(detail,"div",undefined,"excerpt")
+ card.dataset.file=clip.file
+ card.tabIndex=-1
+ for(const w of words){
+  const cue=captions.find(c=>c.time_ns<=w.start_ns&&w.start_ns<c.end_ns)
+  add(card,"span","F"+w.frame+" · "+secs(w.start_ns),"stamp")
+  const label=add(card,"div",undefined,"cue")
+  add(label,"b",w.text)
+  if(cue)add(label,"span","Caption · "+cue.text)
+ }
+ const wave=add(card,"div",undefined,"wave")
+ wave.setAttribute("aria-hidden","true")
+ const peak=Math.max(1,...clip.envelope)
+ for(const v of clip.envelope)add(wave,"i").style.height=Math.max(4,100*v/peak)+"%"
+ for(const t of clip.markers)add(wave,"b").style.left=(100*t/clip.samples)+"%"
+ const head=add(wave,"em")
+ const player=add(card,"audio",undefined,"evidence-audio")
+ player.setAttribute("aria-label","Audio excerpt near frame "+(words[0]?.frame??frame))
+ player.controls=true
+ player.preload="none"
+ player.src=Object.hasOwn(sounds,clip.file)?"data:audio/wav;base64,"+sounds[clip.file]:clip.file
+ function update(){
+  head.hidden=!player.currentTime||player.ended||!Number.isFinite(player.duration)
+  if(!head.hidden)head.style.left=100*player.currentTime/player.duration+"%"
+ }
+ let animation=0
+ function follow(){
+  update()
+  if(!player.paused&&!player.ended)animation=requestAnimationFrame(follow)
+ }
+ head.hidden=true
+ player.onplaying=()=>{cancelAnimationFrame(animation);follow()}
+ player.onpause=()=>{cancelAnimationFrame(animation);update()}
+ player.onseeked=player.onended=update
+}
 function sync(){
  let n=0
  edits.forEach((e,i)=>{let changed=Object.keys(e).length>0
@@ -147,6 +218,10 @@ data.tasks.forEach((s,i)=>{
  btn.onclick=()=>show(i)
 })
 function show(i){
+ if(i!==current&&checks.length){
+  selected=-1
+  $("listen").textContent="Review "+checks.length+(checks.length===1?" voice clip":" voice clips")
+ }
  current=i
  const s=data.tasks[i],e=edits[i],a=s.decisions
  Array.from($("shots").children).forEach((el,j)=>el.setAttribute("aria-current",String(i===j)))
@@ -203,6 +278,8 @@ function show(i){
  add(div,"b",value)
  }
  $("events").replaceChildren()
+ $("events").scrollTop=0
+ const shown=new Set(),flagged=s.events.flatMap(m=>m.words??[]).filter(w=>w.check_script),captions=s.events.filter(m=>m.kind==="caption")
  for(const m of s.events){
  const line=add($("events"),"div",undefined,"event")
  add(line,"span",secs(m.time_ns)+" · F"+m.frame,"stamp")
@@ -215,15 +292,14 @@ function show(i){
  for(const w of m.words)add(words,"span","F"+w.frame+"  "+secs(w.start_ns)+(w.anchor_only?"":(" – "+secs(w.end_ns)))+"  "+w.text,w.check_script?"stamp flag":"stamp")
  }
  if(m.kind==="sound attack"||m.script_note){
- const word=m.words?.find(w=>w.check_script)
- const audio=s.extras?.previews.find(v=>word?v.word_onsets?.includes(word.start_ns):v.kind!=="script"&&v.time_ns===m.time_ns)
- if(audio&&/^packaging\/audio\/a[0-9]+\.wav$/.test(audio.file)){
- const player=add(detail,"audio",undefined,"evidence-audio")
- player.setAttribute("aria-label","Audio excerpt near frame "+(word?.frame??m.frame))
- player.controls=true
- player.preload="none"
- player.src=audio.file
- }
+  for(const clip of s.extras?.previews??[]){
+   if(shown.has(clip.file))continue
+   if(clip.kind==="attack"?(m.kind!=="sound attack"||clip.time_ns!==m.time_ns)
+     :!m.words?.some(w=>w.check_script&&clip.word_onsets.includes(w.start_ns)))continue
+   const words=flagged.filter(w=>clip.word_onsets.includes(w.start_ns))
+   addExcerpt(detail,clip,words,m.frame,captions)
+   shown.add(clip.file)
+  }
  }
  }
  const form=$("form")

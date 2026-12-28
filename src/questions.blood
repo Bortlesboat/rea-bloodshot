@@ -84,18 +84,20 @@ priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,read
     let safe=std.json.encode(data).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
     // Substitute into the trusted template before including user text.
     // In particular, literal template markers inside a label are inert.
-    if options.standalone {single_review(out,safe,if reader=="text" {0} else {book.shots.len()})?}
+    if options.standalone {single_review(out,safe,if reader=="text" {0} else {book.shots.len()},extras)?}
     else {
-        let view=QUESTION_VIEW.replace("@@STILLS@@","[]").replace("@@PAYLOAD@@",safe)
+        let view=QUESTION_VIEW.replace("@@STILLS@@","[]").replace("@@AUDIO@@","{}").replace("@@PAYLOAD@@",safe)
         bloodshot.write_text_file("$out/report.html",view)?
     }
 }
 
-// Keep peak working memory bounded by a single full-resolution picture.
-// Oversize books are still available as a directory with linked stills.
-priv fn single_review(out:str,json:str,count:u64) needs {std.sys.Fs} fails {bloodshot.Error} {
+// Stream a single image or sound at a time. The two kinds of media
+// share one size limit. Larger reviews can use the folder format.
+priv fn single_review(out:str,json:str,count:u64,extras:Vec<ReviewExtras>) needs {std.sys.Fs} fails {bloodshot.Error} {
     let parts=QUESTION_VIEW.split("@@STILLS@@")
-    if parts.len()!=2 || !parts[1].contains("@@PAYLOAD@@") {fail invalid_batch("invalid review template")}
+    if parts.len()!=2 {fail invalid_batch("invalid review template")}
+    let sounds=parts[1].split("@@AUDIO@@")
+    if sounds.len()!=2 || !sounds[1].contains("@@PAYLOAD@@") {fail invalid_batch("invalid review template")}
     try {
         let fd=std.sys.Fs.open("$out/report.html",.CreateNew)?
         defer std.sys.Fs.close_quiet(move fd)
@@ -107,7 +109,7 @@ priv fn single_review(out:str,json:str,count:u64) needs {std.sys.Fs} fails {bloo
                 let name="$out/frames/${i+1}-$tag.png"
                 let length=std.sys.Fs.stat(name)?.len
                 if length>201326592-size {
-                    fail usage("embedded images exceed 256 MiB. Omit --standalone to write a folder")
+                    fail usage("embedded media exceed 256 MiB. Omit --standalone to write a folder")
                 }
                 let bytes=std.sys.Fs.read(name)?
                 if bytes.len()!=length || length<24 || bytes[0]!=137 || bytes[1]!=80 || bytes[2]!=78 || bytes[3]!=71 {
@@ -120,9 +122,31 @@ priv fn single_review(out:str,json:str,count:u64) needs {std.sys.Fs} fails {bloo
             }
         }
         std.sys.Fs.write_all(fd,b"]")?
-        std.sys.Fs.write_all(fd,std.bytes.of_str(parts[1].replace("@@PAYLOAD@@",json)))?
+        std.sys.Fs.write_all(fd,std.bytes.of_str(sounds[0]))?
+        std.sys.Fs.write_all(fd,b"{")?
+        let n=0u64
+        for row in extras {
+            for clip in row.previews {
+                n+=1
+                let key=clip_file(n)
+                if clip.file!=key {fail invalid_batch("unexpected excerpt name")}
+                let path="$out/$key"
+                let length=std.sys.Fs.stat(path)?.len
+                if length>201326592-size {
+                    fail usage("embedded media exceed 256 MiB. Omit --standalone to write a folder")
+                }
+                let bytes=std.sys.Fs.read(path)?
+                if bytes.len()!=length || digest(bytes)!=clip.sha256 {fail invalid_batch("bad excerpt $n")}
+                if n!=1 {std.sys.Fs.write_all(fd,b",")?}
+                size+=length
+                let encoded=std.enc.base64_str(bytes,.Standard)
+                std.sys.Fs.write_all(fd,std.bytes.of_str("\"$key\":\"$encoded\""))?
+            }
+        }
+        std.sys.Fs.write_all(fd,b"}")?
+        std.sys.Fs.write_all(fd,std.bytes.of_str(sounds[1].replace("@@PAYLOAD@@",json)))?
     } catch {
-        std.sys.IoError {..}=>fail bloodshot.err(.Io,"cannot read pictures or write the review")
+        std.sys.IoError {..}=>fail bloodshot.err(.Io,"cannot read media or write the review")
         bloodshot.Error {kind,detail}=>fail bloodshot.err(kind,detail)
     }
 }

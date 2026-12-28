@@ -12,6 +12,8 @@ priv struct SoundClip {
     kind:str
     time_ns:i64
     word_onsets:Vec<i64>=[]
+    markers:Vec<u64>=[]
+    envelope:Vec<u64>=[]
     first_sample:u64=0
     samples:u64=0
     file:str=""
@@ -60,6 +62,27 @@ priv fn clip_points(id:str,attacks:Vec<u64>,lines:Vec<Moment>) -> Vec<SoundClip>
     move points
 }
 
+// One peak across all channels in each temporal bin. Magnitudes
+// are unsigned 24-bit PCM units so the most negative sample survives.
+priv fn sound_envelope(data:[u8],channels:u64) -> Vec<u64> {
+    let stride=3*channels
+    let count=data.len()/stride
+    let n=std.num.min(count,96)
+    let peaks=Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        let at=(i*count/n)*stride
+        let stop=((i+1)*count/n)*stride
+        let peak=0u64
+        while at<stop {
+            let v=data[at].to_u64()+256*data[at+1].to_u64()+65536*data[at+2].to_u64()
+            peak=std.num.max(peak,if v>=8388608 {16777216-v} else {v})
+            at+=3
+        }
+        peaks.push(peak)
+    }
+    move peaks
+}
+
 priv fn pcm_excerpt(data:[u8],rate:u64,channels:u64) -> Vec<u8> {
     let wav=Vec.with_capacity<u8>(44+data.len()+1)
     let pad=data.len()%2
@@ -86,10 +109,14 @@ priv fn clip_file(n:u64) -> str {
     "packaging/audio/a$number.wav"
 }
 
+priv fn excerpt_sample(ns:i64,meta:ClipIndex) -> i64 fails {bloodshot.Error} {
+    let t=ns.checked_sub(meta.audio_start_ns) ?? fail usage("invalid excerpt onset")
+    even_pixel(t.to_f64()*meta.rate.to_f64()/1e9)
+}
+
 priv fn extract_point(mut clip:SoundClip,meta:ClipIndex,count:u64) -> bool fails {bloodshot.Error} {
-    let t=clip.time_ns.checked_sub(meta.audio_start_ns) ?? fail usage("invalid excerpt onset")
     let hz=meta.rate.to_f64()
-    let center=even_pixel(t.to_f64()*hz/1e9)
+    let center=excerpt_sample(clip.time_ns,meta)?
     let check=clip.kind=="script"
     if check && center>=0 && center.to_u64()==count {return false}
     if center<0 || center.to_u64()>=count {fail usage("event outside stored sound")}
@@ -97,6 +124,18 @@ priv fn extract_point(mut clip:SoundClip,meta:ClipIndex,count:u64) -> bool fails
     let after=even_pixel(hz*(if check {1.10} else {0.32}))
     clip.first_sample=std.num.max(0i64,center-before).to_u64()
     clip.samples=std.num.min(count,center.to_u64()+after.to_u64())-clip.first_sample
+    clip.markers=[]
+    if check {
+        let retained:Vec<i64>=[]
+        for ns in clip.word_onsets {
+            let sample=excerpt_sample(ns,meta)?
+            if sample==count.to_i64() {continue}
+            if sample<center || sample.to_u64()>=clip.first_sample+clip.samples {fail usage("word outside excerpt")}
+            retained.push(ns)
+            clip.markers.push(sample.to_u64()-clip.first_sample)
+        }
+        clip.word_onsets=move retained
+    } else {clip.markers.push(center.to_u64()-clip.first_sample)}
     true
 }
 
@@ -131,6 +170,7 @@ priv fn audio_excerpts(root:str,out:str,b:Breakdown,book:Production,spoken:Vec<V
             let clip=point.clone()
             if !extract_point(mut clip,ledger,total/stride)? {continue}
             frame_audio(src,clip.first_sample*stride,clip.samples*stride,mut bytes)?
+            clip.envelope=sound_envelope(bytes.view_of(),channels)
             let wav=pcm_excerpt(bytes.view_of(),rate,channels)
             clip.file=clip_file(ledger.events.len()+1)
             clip.sha256=digest(wav)
@@ -141,6 +181,24 @@ priv fn audio_excerpts(root:str,out:str,b:Breakdown,book:Production,spoken:Vec<V
     }
     bloodshot.write_text_file("$out/packaging/audio.json",std.json.encode_pretty(ledger))?
     ledger.events.len()
+}
+
+test "sound envelopes preserve both rails, channel peaks and the last sample" {
+    let peaks=sound_envelope(b"\x00\x00\x00\xff\xff\x7f\x00\x00\x80\xff\xff\xff",2)
+    assert peaks.len()==2 && peaks[0]==8388607 && peaks[1]==8388608
+    let bytes=Vec.filled(3*101,0u8)
+    bytes[302]=255
+    let more=sound_envelope(bytes,1)
+    assert more.len()==96 && more[0]==0 && more[94]==0 && more[95]==65536
+}
+
+test "grouped words point to individual samples and exclude the EOF boundary" {
+    let meta=ClipIndex {source_sha256:"a",clock_sha256:"b",audio_sha256:"c",audio_start_ns:100000000,
+        duration_ns:1000000000,rate:48000,channels:2}
+    let clip=SoundClip {id:"s0",kind:"script",time_ns:600000000,word_onsets:[600000000,750000000,1100000000]}
+    assert extract_point(mut clip,meta,48000)?
+    assert clip.markers.len()==2 && clip.word_onsets.len()==2
+    assert clip.markers[0]==12000 && clip.markers[1]==19200
 }
 
 test "sound excerpts keep the signed onset and clip the mix at the edge" {

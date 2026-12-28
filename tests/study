@@ -36,6 +36,39 @@ diff -qr brief/frames replay/frames
 jq -e '.input=="existing take" and .retained_take==false and .master==false and .audio and
     .audio_mode=="aac" and (.book|not)' result >/dev/null
 test ! -e reader/take
+# Both words belong to the same estimate. Their two excerpts must
+# survive in both review formats, with onsets in 24-bit sample units.
+jq '{version:1,source_sha256,clock_sha256,audio_sha256,audio_start_ns:(.audio_start_us*1000),
+     language:"en",pauses:[],segments:[{start_ns:90000000,end_ns:900000000,text:"First turn"}],
+     words:[{segment:0,text:"First",start_ns:90000000,end_ns:575000000,check_script:true},
+            {segment:0,text:"turn",start_ns:750000000,end_ns:900000000,check_script:true}]}' \
+    replay/take/breakdown.json >speech.json
+"$rea" review replay/take --speech speech.json --audio-previews -o linked >/dev/null
+jq -e '[.tasks[].events[]|select(.script_note!=null and (.check_script|length)==2)]|length==1' \
+    linked/review_tasks.json >/dev/null
+jq -e '[.events[]|select(.kind=="script")] as $checks |
+    ($checks|length)==2 and $checks[0].markers==[4320] and $checks[1].markers==[12000] and
+    all(.events[];(.envelope|length)==96 and (.envelope|max)<=8388608)' linked/packaging/audio.json >/dev/null
+"$rea" review replay/take --speech speech.json --audio-previews --standalone \
+    --title 'Screen </script><img> @@AUDIO@@ @@PAYLOAD@@' -o voice.html >/dev/null
+grep -Fq '@@AUDIO@@ @@PAYLOAD@@' voice.html
+if grep -Fq '</script><img>' voice.html;then exit 1;fi
+sounds() { sed -n 's|^<script id="sounds" type="application/json">\(.*\)</script>$|\1|p' "$1"; }
+sounds voice.html >clips.json
+test "$(jq length clips.json)" = "$(jq '.events|length' linked/packaging/audio.json)"
+while IFS= read -r file;do
+    jq -er --arg file "$file" '.[$file]' clips.json | base64 -d | cmp - "linked/$file"
+done < <(jq -r '.events[].file' linked/packaging/audio.json)
+"$rea" review replay/take --speech speech.json --standalone -o muted.html >/dev/null
+test "$(sounds muted.html)" = '{}'
+test "$(sounds linked/report.html)" = '{}'
+"$rea" review replay/take --speech speech.json --reader text --audio-previews --standalone -o text.html >/dev/null
+sounds text.html | cmp - clips.json
+reject review replay/take --audio-previews --audio-previews -o bad
+reject moments replay/take --audio-previews -o bad
+"$rea" decompose film.mp4 -o silent >/dev/null
+reject review silent --audio-previews --standalone -o bad
+grep -q 'authorized audio' error
 reject study replay/take --sound -o bad
 reject study replay/take --ocr eng --ocr-band 0,0,1,1 --source words.srt -o bad
 reject study replay/take --speech words.srt -o bad
