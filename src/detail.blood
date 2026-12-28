@@ -35,13 +35,66 @@ priv fn push_residual(mut out: Vec<u8>, a: [u8], b: [u8]) {
     }
 }
 
-/// One Zstd stream. The LE u32 frame byte count has bit 0 set for sparse
-/// spans (LE u32 byte offset, byte count, deltas). Dense deltas omit spans.
-pub fn detail(prediction: [u8], target: [u8]) -> Detail fails { DetailError } {
-    delta_stats(prediction, target, true)?
+/// The color components of neighboring errors often travel together.
+/// Take differences between adjacent pixels after a reversible green
+/// subtraction. Each lane gets its own contiguous run for Zstd. There
+/// is no dependency on a previous picture or even on its row width.
+priv fn color_deltas(mut raw:Vec<u8>, base:[u8], original:[u8]) {
+    let count=base.len()/4
+    let _=raw.write_zeroed_u8(base.len()) {mut dst=>
+        let g=0u8
+        let b=0u8
+        let r=0u8
+        let a=0u8
+        for i in 0..count {
+            let p=i*4
+            let green=original[p+1].wrapping_sub(base[p+1])
+            let blue=original[p].wrapping_sub(base[p]).wrapping_sub(green)
+            let red=original[p+2].wrapping_sub(base[p+2]).wrapping_sub(green)
+            let alpha=original[p+3].wrapping_sub(base[p+3])
+            dst[i]=green.wrapping_sub(g)
+            dst[i+count]=blue.wrapping_sub(b)
+            dst[i+2*count]=red.wrapping_sub(r)
+            dst[i+3*count]=alpha.wrapping_sub(a)
+            g=green
+            b=blue
+            r=red
+            a=alpha
+        }
+        dst.len()
+    }
 }
 
-pub fn delta_stats(prediction: [u8], target: [u8], pack: bool) -> Detail fails { DetailError } {
+priv fn add_color_deltas(mut pixels:[u8], body:[u8]) {
+    let count=pixels.len()/4
+    let g=0u8
+    let b=0u8
+    let r=0u8
+    let a=0u8
+    for i in 0..count {
+        let p=i*4
+        g=g.wrapping_add(body[i])
+        b=b.wrapping_add(body[i+count])
+        r=r.wrapping_add(body[i+2*count])
+        a=a.wrapping_add(body[i+3*count])
+        pixels[p]=pixels[p].wrapping_add(b).wrapping_add(g)
+        pixels[p+1]=pixels[p+1].wrapping_add(g)
+        pixels[p+2]=pixels[p+2].wrapping_add(r).wrapping_add(g)
+        pixels[p+3]=pixels[p+3].wrapping_add(a)
+    }
+}
+
+@derive(Copy)
+pub enum DetailMode { Check, Planes, Picture }
+
+/// The low two bits of the little-endian byte count specify the layout.
+/// 0 stores interleaved byte deltas. 1 stores spans (offset, size, deltas).
+/// 2 stores four lanes of color deltas. Only BGRA images use this mode.
+pub fn detail(prediction: [u8], target: [u8]) -> Detail fails { DetailError } {
+    delta_stats(prediction, target, .Picture)?
+}
+
+pub fn delta_stats(prediction: [u8], target: [u8], mode: DetailMode) -> Detail fails { DetailError } {
     let n = prediction.len()
     if n != target.len() { fail DetailError { detail: "BGRA8 frame sizes differ" } }
     detail_size(n)?
@@ -67,11 +120,17 @@ pub fn delta_stats(prediction: [u8], target: [u8], pack: bool) -> Detail fails {
     if changed == 0 {
         return Detail { payload: [], changed_pixels: 0, max_error: 0, mae: 0.0 }
     }
-    if !pack {
+    if mode is .Check {
         return Detail { payload: [], changed_pixels: changed, max_error: peak, mae: total.to_f64() / n.to_f64() }
     }
-    let raw: Vec<u8> = Vec.with_capacity(4 + std.num.min(n, sparse_size))
-    if sparse_size < n {
+    // Avoid expanding a mostly empty image. Short spans and small pictures
+    // benefit more from packing only the changed bytes.
+    let color = mode is .Picture && n >= 16384 && changed >= n / 16
+    let raw: Vec<u8> = Vec.with_capacity(4 + (if color { n } else { std.num.min(n, sparse_size) }))
+    if color {
+        raw.push_u32_le(n.to_u32() | 2)
+        color_deltas(mut raw, prediction, target)
+    } else if sparse_size < n {
         raw.push_u32_le(n.to_u32() | 1)
         at = 0
         while at < n {
@@ -141,9 +200,10 @@ pub fn restore(mut pixels: [u8], payload: [u8]) fails { DetailError } {
     if raw.len() <= 4 { fail invalid_detail() }
     let header = raw.load_u32_le(0).to_u64()
     let body = raw[4..]
-    if header == n && body.len() == n {
+    if (header == n || header == n + 2) && body.len() == n {
         if !(body.any { byte => byte != 0 }) { fail invalid_detail() }
-        add_residual(mut pixels, body)
+        if header == n { add_residual(mut pixels, body) }
+        else { add_color_deltas(mut pixels, body) }
     } else if header == n + 1 && body.len() < n {
         detail_spans(mut pixels, body, false)?
         detail_spans(mut pixels, body, true)?

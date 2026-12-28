@@ -68,7 +68,7 @@ priv fn differences(dir: str, mut a: std.sys.IoChild, mut b: std.sys.IoChild, w:
         if i >= other { let _ = read_planes(mut a, mut first, n)?; continue }
         let x = read_planes(mut a, mut first, n)?
         let y = read_planes(mut b, mut second, n)?
-        let stats = delta_stats(x, y, false) catch { e => fail bloodshot.err(.Verify, e.detail) }
+        let stats = delta_stats(x, y, .Check) catch { e => fail bloodshot.err(.Verify, e.detail) }
         if stats.changed_pixels>0 || fixes.ink.is_some() {localize(mut fixes,i,w,h,x,y)}
         let fingerprint=digest(x)
         candidate.push(if stats.changed_pixels==0 {fingerprint.clone()} else {digest(y)})

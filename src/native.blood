@@ -137,7 +137,7 @@ pub fn collect_native(dir: str, original: str, conform_path: str, clock: Clock) 
             let raw = read_planes(mut src, mut a, n)?
             let rendered = read_planes(mut guess, mut b, n)?
             track.hashes.push(digest(raw.view_of()[0..n]))
-            let delta = detail(rendered, raw) catch { e => fail bloodshot.err(.Verify, e.detail) }
+            let delta = delta_stats(rendered, raw, .Planes) catch { e => fail bloodshot.err(.Verify, e.detail) }
             track.detail_bytes.push(delta.payload.len())
             if !delta.payload.is_empty() { write_new("$dir/detail/$i.native.zst", delta.payload.view_of())? }
         }

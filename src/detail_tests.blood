@@ -103,3 +103,53 @@ test "detail scattered changes roundtrip" (seed: u64) {
     restore(mut pixels, d.payload)?
     assert pixels == target
 }
+
+test "color deltas are reversible for distinct components and alpha" {
+    let original:Vec<u8>=[200, 180, 13, 65, 0, 0, 250, 65, 1, 2, 240, 250]
+    let base:Vec<u8>=[0, 0, 0, 1, 250, 250, 0, 1, 251, 1, 255, 255]
+    let encoded:Vec<u8>=[]
+    color_deltas(mut encoded,base,original)
+    // G = 180,6,1. B-G = 20,0,5. R-G = 89,244,240. A = 64,64,251.
+    let expected:Vec<u8>=[180,82,251, 20,236,5, 89,155,252, 64,0,187]
+    assert encoded==expected
+    add_color_deltas(mut base,encoded)
+    assert base==original
+}
+
+test "picture and native delta streams restore the same unaligned stride" (seed:u64) {
+    let n=4*(4097+seed%61)
+    let base=Vec.zeroed_u8(n)
+    let target=Vec.zeroed_u8(n)
+    let state=seed
+    for j in 0..n {
+        state=state.wrapping_mul(6364136223846793005).wrapping_add(1)
+        base[j]=(state>>48).to_u8()
+        target[j]=(state>>32).to_u8()
+    }
+    let encoded=detail(base,target)?
+    let planes=delta_stats(base,target,.Planes)?
+    let raw=std.compress.zstd.decompress(encoded.payload,n+4)?
+    assert raw.len()==n+4 && std.bytes.load_u32_le(raw,0).to_u64()==n+2
+    assert encoded.changed_pixels==planes.changed_pixels && encoded.max_error==planes.max_error
+    assert encoded.mae==planes.mae
+    let second=base.clone()
+    restore(mut base,encoded.payload)?
+    restore(mut second,planes.payload)?
+    assert base==target && second==target
+}
+
+test "reject invalid color deltas before mutating pixels" {
+    let base=Vec.filled(64,33u8)
+    let expected=base.clone()
+    for (header,size) in [(66u32,0u64),(66,63),(66,65),(67,64),(70,64)] {
+        let raw:Vec<u8>=[]
+        raw.push_u32_le(header)
+        for _ in 0..size {raw.push(1)}
+        assert (try restore(mut base,std.compress.zstd.compress(raw))).is_err()
+        assert base==expected
+    }
+    let noop=Vec.zeroed_u8(68)
+    noop[0]=66
+    assert (try restore(mut base,std.compress.zstd.compress(noop))).is_err()
+    assert base==expected
+}
