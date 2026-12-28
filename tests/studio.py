@@ -139,17 +139,8 @@ def fixtures():
 
 def helpers():
     sys.path.insert(0, str(ROOT / "scripts/studio"))
-    from quality import correction_peaks
     from sound import align
     from study import excerpt_points
-
-    # Keep a one-frame defect, the first tied peak and the final partial span.
-    frames = [dict(changed_pixels=0) for _ in range(514)]
-    frames[1]["changed_pixels"] = frames[2]["changed_pixels"] = 9
-    frames[-1]["changed_pixels"] = 23
-    peaks = correction_peaks(frames)
-    assert peaks["step"] == 3 and len(peaks["peaks"]) <= 256
-    assert peaks["peaks"][0] == [1, 9] and peaks["peaks"][-1] == [513, 23]
 
     words = [{"check_script": True, "start_ns": i} for i in (20, 500_000_000, 800_000_000)]
     assert excerpt_points({"onset_ns": [0]}, [{"words": words[:1]}, {"words": words[1:]}]) == [
@@ -835,6 +826,30 @@ def evaluation():
     assert read("misses/evaluation.json")["cases"][1]["failures"] == ["boundaries"]
     assert read("misses/evaluation.json")["summary"]["development"]["cut_f1"] == 2 / 3
     rea("eval", "off.json", "--tolerance", 1, "--strict", "-o", "tolerant")
+    # A YAML adapter and a supplied transcript use the same scoring path.
+    import yaml
+
+    take = read("stills/breakdown.json")
+    save(
+        "reference.json", dict(source_sha256=take["source_sha256"], segments=[dict(text="Café can’t wait.")])
+    )
+    spoken = {**stills, "speech": "reference.json", "manual_seconds": 1.0}
+    spoken["truth"] = {"frames": N, "speech": "CAFE\u0301 can't wait"}
+    one = {"version": 1, "cases": [spoken]}
+    Path("labels.yaml").write_text(yaml.safe_dump(one))
+    rea("eval", "labels.yaml", "-o", "spoken", "--strict")
+    check = read("spoken/evaluation.json")
+    assert check["summary"]["development"]["wer"] == 0
+    assert check["labels_sha256"] == digest("labels.yaml")
+    assert check["cases"][0]["speech"]["reference_words"] == 3
+    assert "Café" not in Path("spoken/evaluation.html").read_text()
+    spoken["truth"]["speech"] = "Café can't"
+    rea("eval", save("wrong.json", one), "-o", "word-count", "--strict", reject="misses")
+    assert read("word-count/evaluation.json")["summary"]["development"]["wer"] == 0.5
+    save("reference.json", dict(source_sha256="0" * 64, segments=[]))
+    rea("eval", "wrong.json", "-o", "mixed-up", reject="different media")
+    Path("invalid.yaml").write_text("version: 1\nversion: 1\ncases: []\n")
+    rea("eval", "invalid.yaml", "-o", "no-yaml", reject="unique text keys")
     actor["creator"] = stills["creator"]
     rea("eval", save("leak.json", label), "--only", "cards", "-o", "bad-split", reject="leaked")
 

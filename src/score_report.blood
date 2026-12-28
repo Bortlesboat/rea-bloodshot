@@ -1,0 +1,142 @@
+namespace rea
+
+@derive(std.Json)
+priv struct SplitGrade {
+    cases:u64=0
+    passed:u64=0
+    frames:u64=0
+    base_exact:u64=0
+    verified_frames:u64=0
+    deliveries:u64=0
+    exact_deliveries:u64=0
+    pixel_correction_rate:Option<f64>=.None
+    expected_cuts:u64=0
+    found_cuts:u64=0
+    matched_cuts:u64=0
+    precision:Option<f64>=.None
+    recall:Option<f64>=.None
+    cut_f1:Option<f64>=.None
+    observations:u64=0
+    matched_positions:u64=0
+    categories:u64=0
+    category_matches:u64=0
+    reference_words:u64=0
+    wer:Option<f64>=.None
+}
+
+priv fn grade_split(rows:Vec<CaseGrade>,name:str) -> SplitGrade fails {bloodshot.Error} {
+    let g=SplitGrade {}
+    let area=0u64
+    let changed=0u64
+    let errors=0u64
+    for r in rows {
+        if r.split!=name {continue}
+        g.cases+=1
+        if r.failures.is_empty() {g.passed+=1}
+        g.frames+=r.frames
+        g.base_exact+=r.base_exact
+        if r.pixels>std.u64.MAX-area {fail usage("pixel count overflow")}
+        area+=r.pixels
+        changed+=r.changed_pixels
+        if r.delivery is .Some(v) {
+            g.deliveries+=1
+            if v.exact {g.exact_deliveries+=1}
+            g.verified_frames+=v.matched_frames
+        }
+        if r.cuts is .Some(c) {g.expected_cuts+=c.expected;g.found_cuts+=c.found;g.matched_cuts+=c.matched}
+        if r.tracks is .Some(paths) {
+            for t in paths {g.observations+=t.observations;g.matched_positions+=t.matched}
+        }
+        if r.categories is .Some(items) {for item in items {g.categories+=1;if item.matched {g.category_matches+=1}}}
+        if r.speech is .Some(t) {g.reference_words+=t.reference_words;errors+=t.edits}
+    }
+    g.pixel_correction_rate=fraction_of(changed,area)
+    g.precision=fraction_of(g.matched_cuts,g.found_cuts)
+    g.recall=fraction_of(g.matched_cuts,g.expected_cuts)
+    g.cut_f1=fraction_of(g.matched_cuts*2,g.found_cuts+g.expected_cuts)
+    g.wer=fraction_of(errors,g.reference_words)
+    move g
+}
+
+priv fn pct_grade(value:Option<f64>) -> str {
+    if value is .Some(n) {"${bloodshot.measure.fmt_f(n*100.0,3)}%"} else {"n/a"}
+}
+
+priv fn grade_summary(g:SplitGrade,split:str) -> str {
+    let positions=if g.observations>0 {"${g.matched_positions}/${g.observations}"} else {"n/a"}
+    "| $split | ${g.passed}/${g.cases} | ${g.verified_frames}/${g.frames} | ${g.base_exact} | ${pct_grade(g.pixel_correction_rate)} | ${pct_grade(g.precision)} | ${pct_grade(g.recall)} | ${pct_grade(g.cut_f1)} | $positions | ${pct_grade(g.wer)} |\n"
+}
+
+priv fn grade_notes(rows:Vec<CaseGrade>,summary:Map<str,SplitGrade>) -> str {
+    let text="# Evaluation\n\n"
+    text.push("| Split | Passed | Verified frames | Exact before correction | Corrected pixels | Cut precision | Cut recall | Cut F1 | Track samples | Word error |\n")
+    text.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+    for name in ["development","heldout"] {
+        if (try summary.get(name)) is .Ok(g) {text.push(grade_summary(g,name))}
+    }
+    text.push("\n## Cases\n")
+    for r in rows {
+        text.push("\n### ${r.id} · ${r.family}\n\n")
+        text.push("${r.frames} frames across ${r.shots} shots. ${r.track_count} shape paths. ")
+        text.push("${r.untracked_shots} shots lack an independent shape path. ")
+        text.push("Before correction, ${r.base_exact} of ${r.frames} frames matched exactly. ")
+        text.push("Corrections cover ${pct_grade(.Some(r.corrected_fraction))} of pixels.\n\n")
+        if r.delivery is .Some(d) {
+            text.push(if d.exact {"Exact delivery verified. "} else {"Delivery verification failed. "})
+            text.push("${d.matched_frames} matching frames. Timing errors — ${d.timing_errors}.\n\n")
+        } else {text.push("No delivery supplied. Visual recovery remains unchecked.\n\n")}
+        if r.cuts is .Some(c) {
+            if c.expected==0 && c.found==0 {text.push("No cuts expected or detected.\n\n")}
+            else {
+                text.push("Matched ${c.matched} of ${c.expected} reference cuts. ")
+                text.push("Missing ${std.json.encode(c.missing)}. Extra ${std.json.encode(c.extra)}.\n\n")
+            }
+        }
+        if r.disk_amplification is .Some(ratio) {
+            text.push("The working package is ${bloodshot.measure.fmt_f(ratio,2)}× the encoded source size.\n\n")
+        }
+        if r.speech is .Some(s) {
+            text.push("Word error ${pct_grade(s.wer)} from ${s.edits} edits against ${s.reference_words} reference words.\n\n")
+        }
+        if r.captions is .Some(c) {
+            text.push("Caption cues ${c.found} of ${c.expected}. Mismatched indices ${std.json.encode(c.errors)}.\n\n")
+        }
+        if r.import_and_render_seconds is .Some(t) {text.push("Import and render took ${bloodshot.measure.fmt_f(t,2)} s.\n\n")}
+        if r.manual_seconds is .Some(t) {text.push("Manual work took ${bloodshot.measure.fmt_f(t,2)} s.\n\n")}
+        if !r.failures.is_empty() {text.push("Review ${std.text.join(r.failures,", ")}.\n\n")}
+    }
+    move text
+}
+
+@derive(std.Json)
+priv struct GradeReport {
+    version:u64=1
+    labels_sha256:str
+    tolerance_frames:u64
+    summary:Map<str,SplitGrade>
+    cases:Vec<Map<str,std.json.Value>>=[]
+}
+
+priv fn export_grades(out:str,checksum:str,tolerance:u64,rows:Vec<CaseGrade>)
+    -> Map<str,SplitGrade> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let summary:Map<str,SplitGrade>=Map.new()
+    for name in ["development","heldout"] {
+        let s=grade_split(rows,name)?
+        if s.cases>0 {summary.insert(name.clone(),move s)}
+    }
+    let report=GradeReport {labels_sha256:checksum.clone(),tolerance_frames:tolerance,summary:summary.clone()}
+    for item in rows {
+        // Optional metrics stay absent until a corresponding label exists.
+        let fields=read_fields<Map<str,std.json.Value>>(as_field(item)?)?
+        for k in ["cuts","attacks","tracks","categories","speech","captions"] {
+            if (fields.get(k) ?? .Null) is .Null {let _=fields.remove(k)}
+        }
+        report.cases.push(move fields)
+    }
+    let data=std.json.encode_pretty(report)
+    let safe=data.replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
+    bloodshot.write_text_file("$out/evaluation.json",data)?
+    bloodshot.write_text_file("$out/evaluation.md",grade_notes(rows,summary))?
+    bloodshot.write_text_file("$out/evaluation.html",GRADE_VIEW.replace("@@EVALUATION@@",safe))?
+    move summary
+}

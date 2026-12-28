@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Run the JSON scoring workflow before installing any external model adapters.
+set -euo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/rea"
+tmp="$(mktemp -d "$root/target/eval.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+reject() {
+    if "$rea" "$@" >rejected 2>why; then
+        echo "Unexpected success for $*" >&2
+        exit 1
+    fi
+    grep -q '^rea: ' why || { cat why >&2; exit 1; }
+}
+ffmpeg -v error -nostdin -n -filter_threads 1 -f lavfi -i 'color=black:s=128x96:r=24:d=0.5' \
+    -f lavfi -i 'anullsrc=r=48000:cl=stereo:d=0.5' -c:v png -pix_fmt rgb24 -threads:v 1 -c:a pcm_s16le black.mov
+printf '1\n00:00:00,100 --> 00:00:00,350\nTurn\n\n' >cue.srt
+cat >inputs.json <<'JSON'
+{"version":1,"cases":[
+    {"id":"mono","family":"shapes","creator":"lab","template":"flat","split":"heldout",
+     "manual_seconds":0,"source":"black.mov","sound":true,"captions":"cue.srt","require_delivery":true,
+     "truth":{"frames":12,"cuts":[],"onsets_ns":[],"captions":[{"text":"Turn","start_ns":100000000,"end_ns":350000000}],
+              "max_changed_fraction":0,"min_base_exact":12}}]}
+JSON
+"$rea" benchmark inputs.json -o rebuilt --strict >summary
+jq -e '.heldout | .cases==1 and .passed==1 and .frames==12 and .verified_frames==12 and
+    .exact_deliveries==1 and .cut_f1==null and .base_exact==12' summary >/dev/null
+test "$(find rebuilt -type f | wc -l)" -eq 3
+"$rea" remake black.mov --sound --srt cue.srt -o take >log
+jq '.cases[0].take="take"' inputs.json >existing.json
+"$rea" eval existing.json --strict -o read >summary
+jq -e '.cases[0] | .captions.errors==[] and .attacks.extra==[] and .delivery.audio_matches and
+    .manual_seconds==0 and .input_bytes>0 and .disk_amplification>0 and .package_bytes>0' read/evaluation.json >/dev/null
+jq -e --arg sum "$(sha256sum existing.json | cut -d" " -f1)" '.labels_sha256==$sum' read/evaluation.json >/dev/null
+if grep -Fq -e black.mov -e cue.srt -e "$PWD" read/evaluation.*; then exit 1; fi
+jq '.cases[0].truth |= (.onsets_ns=[1] | .captions[0].start_ns=100000030 |
+    .cuts=[6] | .categories=[{"frame":2,"field":"role_hint","value":"</script><img id=escape>"}])' existing.json >miss.json
+reject eval miss.json --strict -o failed
+jq -e '.cases[0] | .failures==["boundaries","categories","sound attacks","captions"] and
+    .captions.errors==[0] and .cuts.missing==[6] and .attacks.missing==[1]' failed/evaluation.json >/dev/null
+if grep -Fq '<img id=escape>' failed/evaluation.html; then exit 1; fi
+jq '.cases[0].truth |= (.captions[0].start_ns=100000030 | .caption_tolerance_ns=30)' existing.json >tolerant.json
+"$rea" eval tolerant.json --strict --only mono -o within >summary
+reject eval existing.json -o within
+for rule in '.cases[0].truth.cuts=[3,3]' '.cases[0].truth.z=1' '.cases[0].truth={}' \
+    '.cases[0].truth.captions=[{}]' '.cases[0].manual_seconds=-1' '.cases[0].truth.frames=true' \
+    '.cases[0].id=".."' '.cases[1]=.cases[0]' '.cases[1]=(.cases[0]|.id="same")' \
+    '.cases[1]=(.cases[0]|.id="other"|.split="development")';do
+    jq "$rule" existing.json >bad.json
+    reject eval bad.json -o bad
+done
+reject eval existing.json --tolerance 301 -o bad
+reject eval existing.json --only unknown -o bad
+reject benchmark existing.json -o bad
+test ! -e bad
+mv take/master.mov master.mov
+reject eval existing.json -o missing --strict
+jq -e '.cases[0].failures==["missing delivery"]' missing/evaluation.json >/dev/null
+jq '.cases[0].candidate="master.mov"' existing.json >later.json
+"$rea" eval later.json -o alternate --strict >summary
+echo 'PASS  native benchmark, silence, captions, redaction, held-out cases, missing and alternate delivery'

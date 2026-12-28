@@ -1,0 +1,188 @@
+namespace rea
+
+priv const TEST_SET_HELP:str="""
+    rea eval LABELS.json -o DIRECTORY [--strict] [--only ID,...] [--tolerance FRAMES]
+    rea benchmark LABELS.json -o DIRECTORY [--strict] [--only ID,...] [--tolerance FRAMES] [--asr]
+
+    eval reads existing takes. benchmark rebuilds and verifies each source in isolation.
+    Paths in the labels are relative to the manifest. New outputs contain metrics only.
+    YAML, Unicode speech scoring and local transcription use the optional Studio tools.
+"""
+
+priv struct GradeArgs {
+    rebuild:bool
+    labels:str=""
+    out:str=""
+    only:Vec<str>=[]
+    slack:u64=0
+    strict:bool=false
+    asr:bool=false
+}
+
+priv fn grade_args(args:Vec<str>) -> GradeArgs fails {bloodshot.Error} {
+    let o=GradeArgs {rebuild:args[0]=="benchmark"}
+    let used:Map<str,bool>=Map.new()
+    let i=1u64
+    while i<args.len() {
+        let f=if args[i]=="--output" {"-o"} else {args[i].clone()}
+        if !f.starts_with("-") && o.labels.is_empty() {o.labels=move f;i+=1;continue}
+        if used.contains(f) {fail usage("duplicate $f")}
+        used.insert(f.clone(),true)
+        if f=="--strict" {o.strict=true;i+=1;continue}
+        if f=="--asr" && o.rebuild {o.asr=true;i+=1;continue}
+        let val=flag_value(args,i)?
+        if f=="-o" {o.out=move val}
+        else if f=="--only" {for part in val.split(",") {o.only.push(part.trim())}}
+        else if f=="--tolerance" {
+            o.slack=std.num.parse_u64(val) ?? 301
+            if o.slack>300 {fail usage("cut tolerance must be between 0 and 300 frames")}
+        } else {fail usage(TEST_SET_HELP)}
+        i+=2
+    }
+    if o.out.is_empty() || o.labels.is_empty() {fail usage(TEST_SET_HELP)}
+    move o
+}
+
+priv fn label_path(root:str,file:str) -> str {
+    if std.path.is_abs(file) {file.clone()} else {std.path.join(root,file)}
+}
+
+priv fn grade_root() -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    let target=std.path.parent(local_file("/proc/self/exe")?) ?? ""
+    let root=std.path.parent(target) ?? ""
+    root.clone()
+}
+
+// Optional codecs for label files and Unicode transcripts live at the same
+// boundary as ASR. Send file names as separate arguments without a shell.
+priv fn label_adapter<T:std.Json>(extra:Vec<str>) -> T needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let root=grade_root()?
+    if !(try std.sys.Fs.stat("$root/target/studio/bin/python")).is_ok() {
+        fail usage("run ./rea setup-tools to read YAML or speech labels")
+    }
+    let script=local_file("$root/scripts/studio/label_tools.py")?
+    let args:Vec<str>=["run","--offline","--no-config","--no-project","--no-python-downloads",
+        "--python","$root/target/studio/bin/python","python","-IB",script.clone()]
+    for value in extra {args.push(value.clone())}
+    let raw=tool("uv",move args,67108864)?
+    let text=std.text.from_utf8(raw) catch {e=>fail usage("invalid adapter response")}
+    std.json.decode<T>(text) catch {e=>fail usage("label adapter: ${e.format()}")}
+}
+
+@derive(std.Json)
+priv struct WordPair {reference:Vec<str>,recognized:Vec<str>}
+
+priv fn grade_speech(c:LabelCase,take:str,base:str,tmp:str,asr:bool) -> Option<WordGrade>
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let speech=if asr {
+        if !c.speech.is_empty() {fail usage("choose either supplied speech or --asr")}
+        let _=tool(local_file("${grade_root()?}/rea")?,["asr",take.clone(),"-o","$tmp/transcript"],1048576)?
+        "$tmp/transcript/speech.json"
+    } else if !c.speech.is_empty() {label_path(base,c.speech)} else {""}
+    let .Some(text)=c.truth.speech else {return .None}
+    if speech.is_empty() {fail usage("no transcript for the speech benchmark")}
+    bloodshot.write_text_file("$tmp/expected.txt",text)?
+    let pair=label_adapter<WordPair>(["words",take.clone(),local_file(speech)?,"$tmp/expected.txt"])?
+    let n=pair.reference.len()
+    let m=pair.recognized.len()
+    let edits=word_edits(pair.reference,pair.recognized)
+    .Some(WordGrade {reference_words:n,recognized_words:m,edits,wer:fraction_of(edits,n)})
+}
+
+priv fn package_bytes(root:str,depth:u64) -> u64 needs {std.sys.Fs} fails {bloodshot.Error} {
+    if depth>64 {fail usage("evaluation package is nested too deeply")}
+    let entries=std.sys.Fs.list(root) catch {e=>fail invalid_batch("cannot read evaluation package")}
+    let total=0u64
+    for entry in entries {
+        let file=std.path.join(root,entry.name)
+        let st=std.sys.Fs.lstat(file) catch {e=>fail invalid_batch("package changed while measuring size")}
+        let bytes=if st.kind is .Dir {package_bytes(file,depth+1)?} else if st.kind is .File {st.len} else {0u64}
+        if bytes>std.u64.MAX-total {fail invalid_batch("evaluation package size overflow")}
+        total+=bytes
+    }
+    total
+}
+
+priv fn eval_case(c:LabelCase,o:GradeArgs,base:str,work:str) -> CaseGrade
+    needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.tasks.Tasks} fails {bloodshot.Error} {
+    let tmp=scratch(work)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let source=if c.source.is_empty() {""} else {local_file(label_path(base,c.source))?}
+    let started=std.sys.Clock.now()
+    let take=if o.rebuild {
+        if source.is_empty() || !c.candidate.is_empty() || !c.take.is_empty() {
+            fail usage("benchmark needs a source and no take or candidate. Use eval for existing builds")
+        }
+        let args:Vec<str>=["remake",source.clone(),"-o","$tmp/take"]
+        if c.sound || o.asr {args.push("--sound")}
+        if !c.captions.is_empty() {args.push("--srt");args.push(local_file(label_path(base,c.captions))?)}
+        let _=tool(local_file("/proc/self/exe")?,move args,1048576)?
+        "$tmp/take"
+    } else {
+        if c.take.is_empty() {fail usage("eval needs a take for ${c.id}")}
+        batch_dir(label_path(base,c.take))?
+    }
+    let _=member(take,"breakdown.json")?
+    let _=member(take,"scene.json")?
+    let p=load_project(take)?
+    let b=load_breakdown(take)?
+    check_pair(p,b)?
+    let book=plan_hints(take,p,b)?
+    let size:Option<u64>=if source.is_empty() {.None} else {
+        if file_digest(source)?!=b.source_sha256 {fail invalid_batch("source differs from take for ${c.id}")}
+        let info=std.sys.Fs.stat(source) catch {e=>fail usage("cannot inspect source")}
+        .Some(info.len)
+    }
+    let seconds=(std.sys.Clock.now()-started).to_f64()/1e9
+    let words=grade_speech(c,take,base,tmp,o.asr)?
+    let row=score_labels(c,p,b,book,o.slack,words)?
+    if o.rebuild {row.import_and_render_seconds=.Some(seconds)}
+    row.package_bytes=package_bytes(take,0)?
+    row.input_bytes=size
+    if size is .Some(n) {row.disk_amplification=fraction_of(row.package_bytes,n)}
+    let candidate=if c.candidate.is_empty() {"$take/master.mov"} else {local_file(label_path(base,c.candidate))?}
+    if (try std.sys.Fs.lstat(candidate)).is_ok() {
+        let file=if c.candidate.is_empty() {member(take,"master.mov")?} else {candidate.clone()}
+        let v=verify_files(take,file,.None)?
+        if b.audio_included {
+            let (ok,packets)=sound_verdict(take,file,false)?
+            v.audio_matches=.Some(ok)
+            v.aac_packets_match=packets
+            v.exact=v.exact && ok && (packets ?? true)
+        }
+        if !v.exact {row.failures.push("delivery")}
+        row.delivery=.Some(move v)
+    } else if o.rebuild || c.require_delivery {row.failures.push("missing delivery")}
+    move row
+}
+
+priv fn evaluate(args:Vec<str>) needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Stdio,std.tasks.Tasks} fails {bloodshot.Error} {
+    if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$TEST_SET_HELP\n")?;return}
+    let o=grade_args(args)?
+    let file=local_file(o.labels)?
+    let base=std.path.parent(file) ?? "."
+    let checksum=file_digest(file)?
+    let dataset=if file.ends_with(".yaml") || file.ends_with(".yml") {
+        label_adapter<TestSet>(["yaml",file.clone()])?
+    } else {review_file<TestSet>(file)?}
+    check_labels(dataset,o.only)?
+    let work=scratch(output_parent(o.out)?)?
+    defer {std.sys.Fs.remove_tree(work) ?? ()}
+    let rows:Vec<CaseGrade>=[]
+    let seen:Map<str,bool>=Map.new()
+    let misses=false
+    for item in dataset.cases {
+        if !o.only.is_empty() && !o.only.contains(item.id) {continue}
+        let r=eval_case(item,o,base,work)?
+        if seen.contains(r.source_sha256) {fail usage("duplicate source in the labeled evaluation")}
+        seen.insert(r.source_sha256.clone(),true)
+        if !r.failures.is_empty() {misses=true}
+        rows.push(move r)
+    }
+    if file_digest(file)?!=checksum {fail invalid_batch("labels changed during evaluation")}
+    let out=scratch(work)?
+    let summary=export_grades(out,checksum,o.slack,rows)?
+    commit_folder(out,o.out)?
+    if o.strict && misses {fail invalid_batch("evaluation found misses. See evaluation.md")}
+    bloodshot.measure_stdout("${std.json.encode(summary)}\n")?
+}

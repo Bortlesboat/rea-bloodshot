@@ -24,7 +24,7 @@ MODULES = {
     ],
     "sound": ["asr", "stems"],
     "models": ["models"],
-    "quality": ["eval", "diagnose", "benchmark"],
+    "quality": ["diagnose"],
 }
 
 

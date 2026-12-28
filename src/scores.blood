@@ -1,0 +1,227 @@
+namespace rea
+
+@derive(std.Json)
+priv struct CorrectionSamples {step:u64,peaks:Vec<Vec<u64>>=[]}
+
+@derive(std.Json)
+priv struct CategoryGrade {frame:u64,field:str,expected:str,actual:str,matched:bool}
+
+@derive(std.Json)
+priv struct CueGrade {expected:u64,found:u64,errors:Vec<u64>=[]}
+
+@derive(Copy,std.Json)
+priv struct WordGrade {reference_words:u64,recognized_words:u64,edits:u64,wer:Option<f64>}
+
+@derive(std.Json)
+priv struct CaseGrade {
+    id:str
+    family:str
+    split:str
+    source_sha256:str
+    frames:u64
+    shots:u64
+    duration_ns:u64
+    changed_pixels:u64
+    pixels:u64
+    corrected_fraction:f64
+    corrections:CorrectionSamples
+    traced:u64
+    base_exact:u64
+    display_detail_bytes:u64
+    native_detail_bytes:u64
+    plate_count:u64
+    track_count:u64=0
+    untracked_shots:u64=0
+    ambiguous:u64=0
+    base_ssim:f64
+    package_bytes:u64=0
+    input_bytes:Option<u64>=.None
+    disk_amplification:Option<f64>=.None
+    import_and_render_seconds:Option<f64>=.None
+    manual_seconds:Option<f64>=.None
+    delivery:Option<Verdict>=.None
+    cuts:Option<Matches>=.None
+    attacks:Option<Matches>=.None
+    categories:Option<Vec<CategoryGrade>>=.None
+    tracks:Option<Vec<TrackGrade>>=.None
+    captions:Option<CueGrade>=.None
+    speech:Option<WordGrade>=.None
+    failures:Vec<str>=[]
+}
+
+priv fn correction_chart(frames:Vec<Frame>) -> CorrectionSamples {
+    let chart=CorrectionSamples {step:(frames.len()+255)/256}
+    let i=0u64
+    while i<frames.len() {
+        let j=i
+        let end=std.num.min(i+chart.step,frames.len())
+        for k in i..end {if frames[k].changed_pixels>frames[j].changed_pixels {j=k}}
+        chart.peaks.push([j,frames[j].changed_pixels])
+        i=end
+    }
+    move chart
+}
+
+priv fn lookup_category(label:LabelCategory,book:Production) -> CategoryGrade fails {bloodshot.Error} {
+    if label.frame>=book.frames {fail usage("category outside take")}
+    let lo=0u64
+    let hi=book.shots.len()
+    while hi>lo+1 {
+        let mid=(lo+hi)/2
+        if book.shots[mid].start<=label.frame {lo=mid} else {hi=mid}
+    }
+    let s=book.shots[lo]
+    let actual=match label.field {
+        "medium_hint"=>s.medium_hint.clone()
+        "role_hint"=>s.role_hint.clone()
+        "route"=>s.route.clone()
+        "boundary_hint"=>s.boundary_hint.clone()
+        _=>fail usage("unknown label field '${label.field}'")
+    }
+    let matched=actual==label.value
+    CategoryGrade {frame:label.frame,field:label.field.clone(),expected:label.value.clone(),actual:move actual,matched}
+}
+
+priv fn time_miss(expected:Option<u64>,actual:u64,slack:u64) -> bool {
+    let mark=expected ?? actual
+    if mark>actual {mark-actual>slack} else {actual-mark>slack}
+}
+
+priv fn grade_captions(truth:Vec<LabelCue>,found:Vec<Cue>,slack:u64) -> CueGrade fails {bloodshot.Error} {
+    let res=CueGrade {expected:truth.len(),found:found.len()}
+    for i in 0..std.num.max(truth.len(),found.len()) {
+        if i>=truth.len() {res.errors.push(i);continue}
+        let req=truth[i]
+        if req.text.is_none() && req.start_ns.is_none() && req.end_ns.is_none() {fail usage("empty caption label")}
+        if i>=found.len() {res.errors.push(i);continue}
+        let c=found[i]
+        if time_miss(req.start_ns,c.start_ns,slack) || time_miss(req.end_ns,c.end_ns,slack) ||
+            (req.text ?? c.text)!=c.text {res.errors.push(i)}
+    }
+    move res
+}
+
+priv fn word_edits(left:Vec<str>,right:Vec<str>) -> u64 {
+    if left.len()<right.len() {return word_edits(right,left)}
+    let row=Vec.filled(right.len()+1,0u64)
+    for j in 0..row.len() {row[j]=j}
+    for i in 0..left.len() {
+        let diag=row[0]
+        row[0]=i+1
+        for j in 0..right.len() {
+            let next=row[j+1]
+            row[j+1]=if left[i]==right[j] {diag} else {1+std.num.min(diag,std.num.min(next,row[j]))}
+            diag=next
+        }
+    }
+    row[right.len()]
+}
+
+priv fn score_labels(c:LabelCase,p:Project,b:Breakdown,book:Production,slack:u64,words:Option<WordGrade>)
+    -> CaseGrade fails {bloodshot.Error} {
+    let quality=summarize(p,b)
+    let n=b.frames.len()
+    let area=b.width*b.height
+    let changed=0u64
+    let sum=0.0
+    let carry=0.0
+    for f in b.frames {
+        if f.changed_pixels>area {fail invalid_batch("invalid correction size")}
+        changed+=f.changed_pixels
+        let v=f.sampled_ssim-carry
+        let next=sum+v
+        carry=(next-sum)-v
+        sum=next
+    }
+    let row=CaseGrade {
+        id:c.id.clone(),split:c.split.clone(),family:c.family.clone(),source_sha256:b.source_sha256.clone(),
+        frames:n,shots:book.shots.len(),duration_ns:b.duration_ns,changed_pixels:changed,pixels:n*area,
+        corrected_fraction:changed.to_f64()/(n*area).to_f64(),corrections:correction_chart(b.frames),
+        traced:quality.traced,base_exact:quality.exact_before_detail,display_detail_bytes:quality.detail_bytes,
+        native_detail_bytes:quality.native_detail_bytes,plate_count:quality.plates,base_ssim:sum/n.to_f64(),
+        manual_seconds:c.manual_seconds,speech:words
+    }
+    for shot in book.shots {
+        row.track_count+=shot.tracks.len()
+        if shot.tracks.is_empty() {row.untracked_shots+=1}
+        for track in shot.tracks {row.ambiguous+=track.ambiguous}
+    }
+    let t=c.truth
+    if (t.frames ?? n)!=n {row.failures.push("frame count")}
+    if t.cuts is .Some(cuts) {
+        let marks:Vec<u64>=[]
+        let prev=0u64
+        for i in 0..cuts.len() {
+            let f=cuts[i]
+            if f==0 && i==0 {continue}
+            if f<=prev || f>=n {fail usage("duplicate, invalid or unordered reference cuts")}
+            marks.push(f)
+            prev=f
+        }
+        let actual:Vec<u64>=[]
+        for f in p.cuts {if f>0 {actual.push(f)}}
+        let result=match_labels(move marks,move actual,slack)
+        if !result.extra.is_empty() || !result.missing.is_empty() {row.failures.push("boundaries")}
+        row.cuts=.Some(move result)
+    }
+    if t.categories is .Some(labels) {
+        let results:Vec<CategoryGrade>=[]
+        let failed=false
+        for label in labels {
+            let item=lookup_category(label,book)?
+            if !item.matched {failed=true}
+            results.push(move item)
+        }
+        if failed {row.failures.push("categories")}
+        row.categories=.Some(move results)
+    }
+    if t.tracks is .Some(paths) {
+        let results:Vec<TrackGrade>=[]
+        let failed=false
+        for path in paths {
+            let item=label_track(book,path)?
+            if !item.missed_frames.is_empty() {failed=true}
+            results.push(move item)
+        }
+        if failed {row.failures.push("track identity or position")}
+        row.tracks=.Some(move results)
+    }
+    if t.onsets_ns is .Some(times) {
+        let actual:Vec<u64>=[]
+        for s in book.shots {for onset in s.onset_ns {actual.push(onset)}}
+        let result=match_labels(times.clone(),move actual,t.onset_tolerance_ns)
+        if !result.missing.is_empty() || !result.extra.is_empty() {row.failures.push("sound attacks")}
+        row.attacks=.Some(move result)
+    }
+    if t.captions is .Some(labels) {
+        let result=grade_captions(labels,b.cues,t.caption_tolerance_ns)?
+        if !result.errors.is_empty() {row.failures.push("captions")}
+        row.captions=.Some(move result)
+    }
+    if words is .Some(w) && w.edits.to_f64()>w.reference_words.to_f64()*t.max_word_error {row.failures.push("word error")}
+    if row.corrected_fraction>(t.max_changed_fraction ?? 1.0) {row.failures.push("corrected area")}
+    if row.base_exact<(t.min_base_exact ?? 0) {row.failures.push("uncorrected frames")}
+    move row
+}
+
+test "missing caption cues, text mismatches and inclusive tolerances" {
+    let c=Cue {text:"Two",start_ns:50,end_ns:90}
+    let r=grade_captions([LabelCue {start_ns:.Some(51)},LabelCue {text:.Some("One")}],[c.clone(),c.clone(),c],1)?
+    assert r.errors==[1u64,2u64]
+    assert (try grade_captions([LabelCue {}],[],0)).is_err()
+}
+
+test "word edit count covers repeated words and empty transcripts" {
+    assert word_edits(["a","b","a"],["b","b","a","a"])==2
+    assert word_edits([],["only"])==1
+}
+
+test "one-frame defects and the first tied maximum survive a reduced correction chart" {
+    let frames=camera_samples(514)
+    frames[1].changed_pixels=9
+    frames[2].changed_pixels=9
+    frames[513].changed_pixels=23
+    let chart=correction_chart(frames)
+    assert chart.step==3 && chart.peaks.len()<=256
+    assert chart.peaks[0]==[1u64,9u64] && chart.peaks[chart.peaks.len()-1]==[513u64,23u64]
+}

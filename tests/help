@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The coverage guide names every corresponding user command at the tested
+# reference revision. Help must work before opening a take or loading weights.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+cd "$root"
+. scripts/environment
+native=(
+    survey decompose probe summary tiles frames sight review moments apply-review
+    correct prefs memory videomd clean-paths capsule capsule-draft code-remake
+    compare drive plan remake-plan remake-run assemble remake eval
+)
+studio=(face-clip asr stems pdf models)
+diff -u <(printf '%s\n' "${native[@]}" "${studio[@]}" | sort) \
+    <(awk -F'`' '/^\| `/{print $2}' docs/coverage.md | sort)
+./rea --help >/dev/null
+for verb in "${native[@]}" track bind section reframe stitch cues report index frame render verify \
+    timeline audit lettering provenance benchmark;do
+    page="$(target/rea "$verb" --help)"
+    grep -Fq "rea $verb " <<<"$page" || { printf '%s\n' "$page" >&2;exit 1; }
+done
+for verb in "${studio[@]}" diagnose study;do
+    page="$(./rea "$verb" --help)"
+    grep -Fq "rea $verb " <<<"$page"
+done
+test "$(./rea help review)" = "$(./rea review --help)"
+test "$(./rea help asr)" = "$(./rea asr -h)"
+if ./rea help no-such-command 2>/dev/null;then exit 1;fi
+echo 'PASS  31 documented command names, native and Studio help, unknown command rejection'

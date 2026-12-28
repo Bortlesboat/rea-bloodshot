@@ -63,6 +63,8 @@ done
     cat "$root/src/cuts.html"
     printf '"##\n\npub const QUESTION_VIEW: str = r##"'
     cat "$root/scripts/studio/review.html"
+    printf '"##\n\npub const GRADE_VIEW: str = r##"'
+    cat "$root/scripts/studio/evaluation.html"
     printf '"##\n\npub const NOTEBOOK_STYLE: str = r##"'
     cat "$root/src/notebook.css"
     printf '"##\n'

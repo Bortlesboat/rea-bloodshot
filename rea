@@ -40,6 +40,10 @@ fi
 if [[ ${1:-} == stack ]]; then
     "$root/scripts/verify-stack"
 fi
+if [[ $# == 2 && "$1" == help ]]; then
+    # Only change the arguments after dispatching build and setup commands.
+    set -- "$2" --help
+fi
 # Keep the picture, decisions and revision checks in one executable.
 # Only the external validator and optional speech annotations need adapters.
 case "${1:-}" in
@@ -53,7 +57,7 @@ case "${1:-}" in
         if [[ -z $host ]]; then exec "$root/target/rea" "$@"; fi ;;
 esac
 case "${1:-}" in
-    study|face-clip|review|apply-review|correct|moments|pdf|videomd|asr|stems|models|eval|diagnose|benchmark)
+    study|face-clip|review|apply-review|correct|moments|pdf|videomd|asr|stems|models|diagnose)
         interpreter="$root/target/studio/bin/python"
         [[ -x "$interpreter" ]] || interpreter=3.11
         command -v uv >/dev/null || { echo 'Install Astral uv to use the optional host tools.' >&2; exit 1; }

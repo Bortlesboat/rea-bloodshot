@@ -1,0 +1,242 @@
+namespace rea
+
+// The scoring contract contains observations, never a recipe for modifying
+// an import. Additional scoring keys must not silently pass an old evaluator.
+@derive(Copy,std.Json)
+@std.Json(deny_unknown_fields)
+priv struct LabelPoint {
+    frame:u64
+    visible:bool=true
+    cx:Option<f64>=.None
+    cy:Option<f64>=.None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct LabelTrack {
+    samples:Vec<LabelPoint>
+    kind:Option<str>=.None
+    ink:Option<str>=.None
+    id:Option<str>=.None
+    anchor_px:f64=10.0
+    tolerance_px:f64=2.0
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct LabelCategory {frame:u64, field:str, value:str}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct LabelCue {
+    start_ns:Option<u64>=.None
+    end_ns:Option<u64>=.None
+    text:Option<str>=.None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Truth {
+    frames:Option<u64>=.None
+    cuts:Option<Vec<u64>>=.None
+    tracks:Option<Vec<LabelTrack>>=.None
+    categories:Option<Vec<LabelCategory>>=.None
+    onsets_ns:Option<Vec<u64>>=.None
+    onset_tolerance_ns:u64=40000000
+    captions:Option<Vec<LabelCue>>=.None
+    caption_tolerance_ns:u64=0
+    speech:Option<str>=.None
+    max_word_error:f64=0.0
+    max_changed_fraction:Option<f64>=.None
+    min_base_exact:Option<u64>=.None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct LabelCase {
+    id:str
+    family:str
+    creator:str
+    template:str
+    split:str
+    source:str=""
+    take:str=""
+    captions:str=""
+    sound:bool=false
+    candidate:str=""
+    speech:str=""
+    manual_seconds:Option<f64>=.None
+    require_delivery:bool=false
+    truth:Truth
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct TestSet {version:u64,cases:Vec<LabelCase>}
+
+priv fn case_identifier(value:str) -> bool {
+    if value.is_empty() || value.len()>96 || value=="." || value==".." {return false}
+    for c in value.chars() {
+        if !(c>=65 && c<=90 || c>=97 && c<=122 || c>=48 && c<=57 || c==46 || c==95 || c==45) {return false}
+    }
+    true
+}
+
+priv fn check_labels(dataset:TestSet,only:Vec<str>) fails {bloodshot.Error} {
+    if dataset.version!=1 || dataset.cases.is_empty() {fail usage("expected version 1 and cases")}
+    let ids:Map<str,bool>=Map.new()
+    let owners:Map<str,str>=Map.new()
+    // Validate the entire manifest before --only filters cases.
+    for c in dataset.cases {
+        if !case_identifier(c.id) || !case_identifier(c.family) || !case_identifier(c.creator) || !case_identifier(c.template) {
+            fail usage("expected a short identifier for id, family, creator and template")
+        }
+        if ids.contains(c.id) {fail usage("duplicate case ID '${c.id}'")}
+        ids.insert(c.id.clone(),true)
+        if c.split!="development" && c.split!="heldout" {fail usage("use development or heldout")}
+        for key in ["creator:${c.creator}","template:${c.template}"] {
+            if (owners.get(key) ?? c.split)!=c.split {fail usage("$key leaked across evaluation splits")}
+            owners.insert(key.clone(),c.split.clone())
+        }
+        let t=c.truth
+        if t.frames.is_none() && t.cuts.is_none() && t.categories.is_none() && t.tracks.is_none() &&
+            t.speech.is_none() && t.captions.is_none() && t.onsets_ns.is_none() &&
+            t.min_base_exact.is_none() && t.max_changed_fraction.is_none() {fail usage("no truth labels for ${c.id}")}
+        let fraction=t.max_changed_fraction ?? 1.0
+        if !(fraction>=0.0 && fraction<=1.0 && t.max_word_error>=0.0 && (c.manual_seconds ?? 0.0)>=0.0) {
+            fail usage("invalid tolerance or manual time for ${c.id}")
+        }
+    }
+    for name in only {if !ids.contains(name) {fail usage("unknown --only case '$name'")}}
+}
+
+@derive(std.Json)
+priv struct Matches {
+    expected:u64
+    found:u64
+    matched:u64
+    pairs:Vec<Vec<u64>>
+    missing:Vec<u64>
+    extra:Vec<u64>
+    precision:Option<f64>
+    recall:Option<f64>
+    f1:Option<f64>
+}
+
+priv fn fraction_of(n:u64,d:u64) -> Option<f64> {
+    if d==0 {.None} else {.Some(n.to_f64()/d.to_f64())}
+}
+
+// Match each event at most once in chronological order. Compare by
+// subtraction so even a permissive tolerance cannot overflow a timestamp.
+priv fn match_labels(move refs:Vec<u64>,move seen:Vec<u64>,slack:u64) -> Matches {
+    refs.sort()
+    seen.sort()
+    let i=0u64
+    let j=0u64
+    let pairs:Vec<Vec<u64>>=[]
+    let missing:Vec<u64>=[]
+    let extra:Vec<u64>=[]
+    while i<refs.len() && j<seen.len() {
+        let x=refs[i]
+        let y=seen[j]
+        if y<x && x-y>slack {extra.push(y);j+=1}
+        else if x<y && y-x>slack {missing.push(x);i+=1}
+        else {pairs.push([x,y]);i+=1;j+=1}
+    }
+    while i<refs.len() {missing.push(refs[i]);i+=1}
+    while j<seen.len() {extra.push(seen[j]);j+=1}
+    let n=pairs.len()
+    Matches {expected:i,found:j,matched:n,pairs:move pairs,missing:move missing,extra:move extra,
+        precision:fraction_of(n,j),recall:fraction_of(n,i),f1:fraction_of(2*n,i+j)}
+}
+
+@derive(std.Json)
+priv struct TrackGrade {
+    id:Option<str>
+    observations:u64
+    matched:u64
+    mean_error_px:Option<f64>
+    max_error_px:Option<f64>
+    missed_frames:Vec<u64>
+}
+
+priv fn point_error(e:Exposure,p:LabelPoint) -> f64 {
+    let dx=e.cx()-(p.cx ?? 0.0)
+    let dy=e.cy()-(p.cy ?? 0.0)
+    std.f64.sqrt(dx*dx+dy*dy)
+}
+
+priv fn label_track(book:Production,label:LabelTrack) -> TrackGrade fails {bloodshot.Error} {
+    let samples=label.samples
+    if samples.is_empty() || !(label.anchor_px>=0.0 && label.tolerance_px>=0.0) {fail usage("invalid track or tolerance")}
+    let first=0u64
+    let marked:Map<u64,bool>=Map.new()
+    for j in 0..samples.len() {
+        let p=samples[j]
+        if marked.contains(p.frame) || p.frame>=book.frames {fail usage("duplicate or invalid label frame")}
+        if p.visible && (p.cx.is_none() || p.cy.is_none() || !((p.cx ?? 0.0).abs()<1e9 && (p.cy ?? 0.0).abs()<1e9)) {
+            fail usage("visible positions require finite cx and cy")
+        }
+        marked.insert(p.frame,true)
+        if p.frame<samples[first].frame {first=j}
+    }
+    let at=samples[first]
+    if !at.visible {fail usage("first reference must be visible to bind identity")}
+    let color:Option<u32>=if label.ink is .Some(code) {.Some(track_color(code)?)} else {.None}
+    let id:Option<str>=.None
+    let best=label.anchor_px
+    // Bind only once at the first observation. Never switch tracks to make
+    // later points score better. Explicit IDs still need to exist.
+    for shot in book.shots {
+        for t in shot.tracks {
+            if label.id is .Some(name) {if name==t.id {id=.Some(name.clone())};continue}
+            if label.kind is .Some(k) && k!=t.kind {continue}
+            for e in t.samples {
+                if e.frame!=at.frame {continue}
+                if color is .Some(rgb) && rgb!=e.rgb {break}
+                let d=point_error(e,at)
+                if d<best || (d==best && (id.is_none() || t.id<(id ?? ""))) {best=d;id=.Some(t.id.clone())}
+                break
+            }
+        }
+    }
+    if label.id.is_some() && id.is_none() {fail usage("unknown explicit track ID")}
+    let positions:Map<u64,Exposure>=Map.new()
+    if id is .Some(chosen) {
+        for s in book.shots {for t in s.tracks {
+            if t.id==chosen {for e in t.samples {positions.insert(e.frame,e)}}
+        }}
+    }
+    let errors:Vec<u64>=[]
+    let total=0.0
+    let high=0.0
+    let count=0u64
+    for p in samples {
+        let ok=!p.visible
+        if (try positions.get(p.frame)) is .Ok(e) {
+            ok=false
+            if p.visible {
+                let d=point_error(e,p)
+                total+=d
+                high=std.num.max(high,d)
+                count+=1
+                ok=d<=label.tolerance_px
+            }
+        }
+        if !ok {errors.push(p.frame)}
+    }
+    TrackGrade {id:move id,observations:samples.len(),matched:samples.len()-errors.len(),
+        mean_error_px:if count>0 {.Some(total/count.to_f64())} else {.None},
+        max_error_px:if count>0 {.Some(high)} else {.None},missed_frames:move errors}
+}
+
+test "event matching accounts for every occurrence including zero and ties" {
+    let m=match_labels([5,0,4,9],[0,4,4,7],1)
+    assert m.matched==3 && m.missing==[9u64] && m.extra==[7u64]
+    assert m.f1==.Some(0.75)
+    let h=match_labels([0],[std.u64.MAX],std.u64.MAX)
+    assert h.matched==1 && h.precision==.Some(1.0)
+    let silent=match_labels([],[],2)
+    assert silent.f1.is_none() && silent.recall.is_none()
+}
