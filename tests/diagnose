@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# VFR and native planes, a subtitle insertion, sound and exact selected crops.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/target/rea"
+tmp="$(mktemp -d "$root/target/diagnose.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+reject() {
+    if "$rea" diagnose ref.mkv alt.mkv -o bad "$@" >unexpected 2>error; then
+        echo "unexpected success $*" >&2;exit 1
+    fi
+    grep -q '^rea: ' error
+    test ! -e bad
+}
+ff() { ffmpeg -nostdin -v error -n -xerror -filter_threads 1 "$@"; }
+ff -f lavfi -i 'testsrc2=size=160x96:rate=24:duration=1' -f lavfi -i 'anullsrc=cl=mono:r=48000:d=1' \
+    -vf 'setpts=PTS+gte(N\,5)*3' -c:v ffv1 -pix_fmt yuv420p10le -fps_mode passthrough -threads:v 1 -c:a pcm_s16le ref.mkv
+ff -i ref.mkv -vf 'drawbox=x=50:y=30:w=14:h=12:t=fill:color=yellow:enable=gte(n\,7)' \
+    -c:v ffv1 -pix_fmt yuv420p10le -fps_mode passthrough -threads:v 1 -c:a copy alt.mkv
+printf '1\n00:00:00,050 --> 00:00:00,120\nBird\n\n2\n00:00:00,500 --> 00:00:00,700\nflies\n\n' >first.srt
+printf '1\n00:00:00,050 --> 00:00:00,120\nBIRD!\n\n2\n00:00:00,320 --> 00:00:00,380\na\n\n3\n00:00:00,583 --> 00:00:00,783\nflies\n\n' >next.srt
+"$rea" diagnose ref.mkv ref.mkv --sound -o exact >out
+jq -e '.exact and .ranked==0' out >/dev/null
+jq -e '.reference_exact and .audio_matches and .geometry_and_clock.matched_native_frames==24 and
+    .geometry_and_clock.native_format=="yuv420p10le" and .first_pixel==null and .error_peaks==[range(24)|0]' exact/diagnosis.json >/dev/null
+"$rea" diagnose ref.mkv alt.mkv --sound --standalone --reference-srt first.srt --candidate-srt next.srt \
+    --spacing 4 --limit 3 --output ranked >out
+jq -e '(.exact|not) and .ranked==3' out >/dev/null
+jq -e '.first_pixel==7 and .first_region==7 and .audio_matches and .geometry_and_clock.timing_errors==0 and
+    .geometry_and_clock.first_native_mismatch==7 and .geometry_and_clock.matched_frames==7 and
+    .captions.differences[0].kind=="insert" and .captions.differences[0].candidate==[1,2] and
+    .captions.differences[1].start_delta_ns==83000000 and .captions.differences[1].candidate_frame==11 and
+    (.ranked|map(.frame)|sort|.[0]>=7 and .[1]-.[0]>=4 and .[2]-.[1]>=4)' ranked/diagnosis.json >/dev/null
+test "$(grep -o 'data:image/png;base64,' ranked/report.html | wc -l)" = 9
+! grep -q '@@REPORT@@\|@@PICTURES@@' ranked/report.html
+# Export a full-resolution reference crop independently on the presentation clock.
+while read -r frame x y width height;do
+    for role in before after;do
+        file=ref.mkv
+        if [[ $role == after ]];then file=alt.mkv;fi
+        ff -i "$file" -vf "select=eq(n\\,$frame),format=bgra,crop=$width:$height:$x:$y" \
+            -frames:v 1 -pix_fmt bgra -threads:v 1 -f rawvideo ref-"$frame"-"$role".raw
+        ff -i "ranked/$role/f$frame.png" -pix_fmt bgra -threads:v 1 -f rawvideo - | cmp - "ref-$frame-$role.raw"
+        test -s "ranked/diff/f$frame.png"
+    done
+done < <(jq -r '.ranked[] | [.frame,.crop[0],.crop[1],.crop[2]-.crop[0],.crop[3]-.crop[1]]|@tsv' ranked/diagnosis.json)
+reject --limit 0
+reject --limit 31
+reject --limit 1 --limit 3
+reject --spacing 0
+reject --track missing
+reject --ink ff00ff:256
+reject --reference-srt first.srt
+reject --candidate-srt next.srt
+echo 'PASS  native diagnostics, shared 10-bit decode, exact VFR crops, captions and audio'

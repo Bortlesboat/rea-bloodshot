@@ -4,7 +4,7 @@ import math
 import subprocess
 from pathlib import Path
 
-from common import Take, arguments, check, decode, directory, integer, local, native, save, sha
+from common import Take, arguments, check, directory, integer, local, native, save, sha
 
 
 def configure(parser, command):
@@ -39,48 +39,6 @@ def rect(text, take):
         "Crop or region outside the frame",
     )
     return x, y, w, h
-
-
-def extract(source, folder, indices, crop=None, edge=None):
-    """Extract by picture ordinal. A seek in rounded seconds can select an adjacent frame."""
-    indices = sorted(set(indices))
-    check(indices, "No frame selected")
-    folder.mkdir(exist_ok=True)
-    size = len(indices) if indices[-1] - indices[0] + 1 == len(indices) else 1500
-    for offset in range(0, len(indices), size):
-        batch = indices[offset : offset + size]
-        expression = (
-            f"between(n\\,{batch[0]}\\,{batch[-1]})"
-            if batch[-1] - batch[0] + 1 == len(batch)
-            else "+".join(f"eq(n\\,{k})" for k in batch)
-        )
-        chain = ["select=" + expression, "format=rgba"]
-        if crop:
-            x, y, w, h = crop
-            chain.append(f"crop={w}:{h}:{x}:{y}:exact=1")
-        if edge:
-            chain.append(f"scale={edge}:{edge}:force_original_aspect_ratio=decrease:flags=lanczos")
-        decode(
-            "-i",
-            source,
-            "-map",
-            "0:v:0",
-            "-an",
-            "-vf",
-            ",".join(chain),
-            "-fps_mode",
-            "passthrough",
-            "-frames:v",
-            len(batch),
-            "-threads:v",
-            1,
-            "-start_number",
-            0,
-            "-n",
-            folder / "pick-%06d.png",
-        )
-        for index, number in enumerate(batch):
-            (folder / f"pick-{index:06d}.png").rename(folder / f"f{number}.png")
 
 
 def picture_stream(take, source):

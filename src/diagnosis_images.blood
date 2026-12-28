@@ -1,0 +1,76 @@
+namespace rea
+
+// A selector emits only the ranked pairs. Decode by ordinal instead of
+// seeking by seconds, preserving exact VFR frames and repeated exposures.
+priv fn picture_pipe(src:str,order:Vec<u64>) -> std.sys.IoChild needs {std.sys.Process} fails {bloodshot.Error} {
+    let filter="select="
+    for k in 0..order.len() {
+        if k>0 {filter.push("+")}
+        filter.push("eq(n\\,${order[k]})")
+    }
+    let cmd=std.sys.command("ffmpeg")
+    cmd.args=["-nostdin","-v","error","-xerror","-filter_threads","1","-protocol_whitelist","file",
+        "-threads:v","2","-i",src.clone(),"-map","0:v:0","-an","-sn","-dn","-vf",move filter,"-frames:v","${order.len()}",
+        "-fps_mode","passthrough","-threads:v","1","-pix_fmt","bgra","-thread_queue_size","2","-f","rawvideo","-"]
+    std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {e=>fail usage("cannot start crop reader")}
+}
+
+priv struct DiagnosisImages {
+    remaining:u64=134217728
+    items:Map<str,str>
+    standalone:bool
+}
+
+priv fn store_crop(out:str,file:str,image:Vec<u8>,mut pack:DiagnosisImages) needs {std.sys.Fs} fails {bloodshot.Error} {
+    write_new("$out/$file",image)?
+    if pack.standalone {
+        if image.len()>pack.remaining {fail usage("crops exceed the 128 MiB embedding budget. Reduce --limit or omit --standalone")}
+        pack.remaining-=image.len()
+        let encoded=std.enc.base64_str(image,.Standard)
+        pack.items.insert(file.clone(),"data:image/png;base64,$encoded")
+    }
+}
+
+priv fn selected_areas(out:str,d:Diagnosis,order:Vec<u64>,mut a:std.sys.IoChild,mut b:std.sys.IoChild,
+    mut pack:DiagnosisImages) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let bytes=4*d.width*d.height
+    let first=std.bytes.Bytes.with_capacity(bytes)
+    let second=std.bytes.Bytes.with_capacity(bytes)
+    for i in order {
+        let x=read_planes(mut a,mut first,bytes)?
+        let y=read_planes(mut b,mut second,bytes)?
+        for row in d.ranked {
+            if i!=row.frame {continue}
+            let p=row.crop
+            let w=p[2]-p[0]
+            let h=p[3]-p[1]
+            let old=cut_pixels(x,w,h,p[0],p[1],d.width)
+            let next=cut_pixels(y,w,h,p[0],p[1],d.width)
+            store_crop(out,"before/f$i.png",png(old,w,h),mut pack)?
+            store_crop(out,"after/f$i.png",png(next,w,h),mut pack)?
+            store_crop(out,"diff/f$i.png",error_image(old,next,w,h),mut pack)?
+        }
+    }
+    check_reader(mut a,mut first)?
+    check_reader(mut b,mut second)?
+}
+
+priv fn diagnosis_page(out:str,x:str,y:str,d:Diagnosis,embed:bool) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let pack=DiagnosisImages {items:Map.new(),standalone:embed}
+    if !d.ranked.is_empty() {
+        let order:Vec<u64>=[]
+        for r in d.ranked {order.push(r.frame)}
+        order.sort()
+        for name in ["before","after","diff"] {
+            std.sys.Fs.create_dir("$out/$name") catch {e=>fail usage("cannot create crop folder")}
+        }
+        let a=picture_pipe(x,order)?
+        let b=picture_pipe(y,order) catch {e=>{a.abort();fail e}}
+        selected_areas(out,d,order,mut a,mut b,mut pack) catch {e=>{a.abort();b.abort();fail e}}
+        finish_reader(move a) catch {e=>{b.abort();fail e}}
+        finish_reader(move b)?
+    }
+    let data=std.json.encode(d).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
+    let page=DIAGNOSIS_VIEW.replace("@@PICTURES@@",std.json.encode(pack.items)).replace("@@REPORT@@",data)
+    bloodshot.write_text_file("$out/report.html",page)?
+}

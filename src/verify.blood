@@ -38,17 +38,30 @@ pub fn fingerprints(path: str) -> Fingerprints needs { std.sys.Process } fails {
 /// Map the same presentation twice when plane evidence is required. FFmpeg
 /// shares its decoder between streams but computes two independent hashes.
 pub fn decoded_hashes(path:str,format:str) -> (Fingerprints,Vec<str>) needs {std.sys.Process} fails {bloodshot.Error} {
-    let args:Vec<str>=["-nostdin","-v","error","-xerror","-filter_threads","1","-protocol_whitelist","file",
-        "-i",path.clone(),"-map","0:v:0","-an","-sn","-dn","-pix_fmt:v:0","bgra"]
+    let out=tool("ffmpeg",hash_args(path,format,"-"),536870912)?
+    let raw=std.text.from_utf8(out) catch {e=>fail bloodshot.err(.Verify,"invalid checksum output")}
+    framehash_table(raw,format)?
+}
+
+priv fn hash_args(path:str,format:str,dest:str) -> Vec<str> {
+    let args:Vec<str>=["-nostdin","-v","error","-xerror","-n","-filter_threads","1","-protocol_whitelist","file"]
+    // A paired comparison runs two simultaneous decoders. Limit the
+    // in-flight raw pictures while the two outputs apply backpressure.
+    if dest!="-" {args.push("-threads:v");args.push("2")}
+    for item in ["-i",path.clone(),"-map","0:v:0","-an","-sn","-dn","-pix_fmt:v:0","bgra"] {args.push(item.clone())}
+    if dest!="-" {args.push("-thread_queue_size");args.push("2")}
     if !format.is_empty() {
         args.push("-map")
         args.push("0:v:0")
         args.push("-pix_fmt:v:1")
         args.push(format.clone())
     }
-    for item in ["-fps_mode","passthrough","-threads:v","1","-f","framehash","-hash","sha256","-"] {args.push(item.clone())}
-    let out=tool("ffmpeg",move args,536870912)?
-    let raw = std.text.from_utf8(out) catch { e => fail bloodshot.err(.Verify, "invalid checksum output") }
+    for item in ["-fps_mode","passthrough","-threads:v","1","-f","framehash","-hash","sha256"] {args.push(item.clone())}
+    args.push(dest.clone())
+    move args
+}
+
+priv fn framehash_table(raw:str,format:str) -> (Fingerprints,Vec<str>) fails {bloodshot.Error} {
     let hashes: Vec<str> = []
     let planes: Vec<str> = []
     let width = 0u64
@@ -143,6 +156,12 @@ pub fn native_verdict(mut v: Verdict, clock: Clock, hashes: Vec<str>, actual: Ve
     v.exact = v.exact && same && count == hashes.len() && v.first_native_mismatch.is_none()
 }
 
+priv fn native_request(c:Clock,clock:Clock,native:Option<bool>) -> (bool,str) {
+    let check=native ?? (preserve_planes(c.format) || (clock.codec=="ffv1" && clock.format==native_layout(c.format)))
+    let same=c.format==clock.format || native_layout(c.format)==clock.format
+    (check,if check && same {c.format.clone()} else {""})
+}
+
 pub fn verify_files(source: str, candidate: str, native: Option<bool>) -> Verdict
     needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
     let path = local_file(candidate)?
@@ -169,9 +188,7 @@ pub fn verify_files(source: str, candidate: str, native: Option<bool>) -> Verdic
     } else {
         let original = local_file(source)?
         let (c,clock)=all {probe(original)?,probe(path)?}
-        let check=native ?? (preserve_planes(c.format) || (clock.codec=="ffv1" && clock.format==native_layout(c.format)))
-        let same=c.format==clock.format || native_layout(c.format)==clock.format
-        let fmt=if check && same {c.format.clone()} else {""}
+        let (check,fmt)=native_request(c,clock,native)
         let (a,b)=all {decoded_hashes(original,fmt)?,decoded_hashes(path,fmt)?}
         let (ref,source_planes)=move a
         let (images,planes)=move b

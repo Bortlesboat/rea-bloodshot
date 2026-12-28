@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Rea · Frame inspector</title>
+<style>
+:root{color-scheme:light;--bg:#f6f8fa;--ink:#152336;--line:#d7dee7;--dim:#536579;--blue:#174ecc;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+[hidden]{display:none!important}button,input{font:inherit;color:inherit}button{padding:8px 13px;cursor:pointer;border:0;border-radius:6px;background:none;min-height:36px}
+button:hover{background:#e9eff6}button[aria-pressed=true]{background:#163c91;color:white}
+button:focus-visible,summary:focus-visible,#strip:focus-visible{outline:3px solid #418dff;outline-offset:3px}
+header{background:#fff;border-bottom:1px solid var(--line)}header>div,main{width:min(1392px,93%);margin:auto}
+header>div,.bar,.row,nav,.dock,.labels{display:flex;align-items:center;gap:12px}
+header>div{height:66px}strong.brand{font-size:22px;letter-spacing:-1px;line-height:1}strong.brand i{display:inline-block;transform:skew(-14deg);height:17px;width:7px;background:#1752de;box-shadow:9px 0 #69b8ff;margin-right:18px}
+header span{color:var(--dim);border-left:1px solid var(--line);padding-left:14px}header output{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650}
+header output::before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:#e79516}header output.ok::before{background:#0e9d78}
+main{margin-block:24px 52px}.bar,.dock,.labels{justify-content:space-between}.bar{margin-bottom:15px}
+h1,h2,h3,p,figure,dl,dd{margin:0}h1{font-size:clamp(22px,2.15vw,34px);line-height:1.2;letter-spacing:-.04em}
+h2{font-size:17px;letter-spacing:-.02em}h3{font-size:14px}small,.label,dt,.foot{color:var(--dim)}
+.mono,time,code,dd,.label{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.label{font-size:11px;font-weight:650;letter-spacing:.1em;text-transform:uppercase}
+#source{font-size:12px;text-align:right;color:var(--dim)}.row{align-items:baseline;flex-wrap:wrap}.row time{font-size:14px;color:var(--blue)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(288px,27%);gap:23px;align-items:start}
+#viewer,.sheet{background:#fff;border:1px solid var(--line);border-radius:13px;min-width:0}
+#viewer{overflow:hidden}nav{gap:4px;font-weight:550;font-size:13px;flex-wrap:wrap}.dock{padding:10px 14px 10px 11px}
+#idx{color:var(--dim);font:12px var(--mono)}#pager{gap:3px}#pager button{border:1px solid var(--line);padding:4px 11px;font-size:18px;line-height:1;margin-left:3px}
+#stage{background:#0c1422;position:relative;height:clamp(340px,52vh,690px);display:flex;align-items:center;justify-content:center;gap:8px;overflow:hidden}
+#stage figure{flex:none;overflow:hidden;position:relative;color:#fff;background-color:#202a3a;background-image:repeating-conic-gradient(#29354a 0% 25%,transparent 0% 50%);background-size:24px 24px}
+#stage img{width:100%;height:100%;display:block;object-fit:fill}#stage.focus figure img{image-rendering:pixelated}
+#stage:not(.split) figure,#seek{position:absolute;inset:0;margin:auto}
+#stage:not(.split) #right{clip-path:inset(0 0 0 var(--edge,50%))}
+#stage.diff #right{display:none}#seek{z-index:3}
+#seek:focus-within{outline:3px solid #68c2ff;outline-offset:-3px}
+#swipe{margin:0;position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;touch-action:none}
+#seek div{pointer-events:none;position:absolute;left:var(--edge,50%);width:2px;top:0;height:100%;background:white;box-shadow:0 0 4px #0e1e40aa;transform:translateX(-1px)}
+#seek div::after{content:'‹  ›';white-space:pre;position:absolute;left:1px;top:50%;transform:translate(-50%,-50%);font:bold 21px/33px system-ui;color:#152033;text-align:center;width:35px;height:35px;border-radius:50%;background:white;box-shadow:0 1px 7px #05142e4f}
+.labels{padding:11px 16px;font-size:12px;color:var(--dim);border-bottom:1px solid var(--line);font-weight:600}
+.labels span:first-child::before,.labels span:last-child::after{display:inline-block;content:'';width:8px;height:8px;border-radius:2px;background:#214ac9;margin-right:6px}
+.labels span:last-child::after{background:#39a8dc;margin-left:6px;margin-right:0}#coords{font:12px var(--mono);font-weight:400}
+#profile{display:block;height:36px;position:relative;margin:9px 15px 0;background:#f1f5fb;border-radius:6px;overflow:hidden}
+#profile svg{display:block;width:100%;height:100%}#profile i{position:absolute;height:100%;top:0;width:2px;background:#274fa9;transform:translateX(-50%)}
+#profile i[aria-current=true]{width:3px;background:#dc5120;box-shadow:0 0 0 1px white}
+#profile input{position:absolute;inset:0;margin:0;opacity:0;width:100%;height:100%;cursor:crosshair}
+#profile:focus-within{outline:3px solid #418dff;outline-offset:2px}
+#strip{display:flex;flex-wrap:nowrap;gap:10px;overflow-x:auto;padding:13px;scrollbar-width:thin;scroll-padding:15px}
+#strip button{flex:1 0 84px;max-width:160px;min-width:0;font:600 12px var(--mono);border:1px solid var(--line);padding:4px 4px 6px}
+#strip img{display:block;width:100%;height:clamp(50px,7vh,80px);object-fit:contain;background:#10192b;border-radius:3px;margin-bottom:7px}
+#strip button[aria-current=true]{background:#edf4ff;border-color:#245ddb;color:#1645ab;box-shadow:0 0 0 1px #245ddb}
+.sheet{padding:19px;overflow-wrap:anywhere}.sheet+ .sheet{margin-top:14px}
+.sheet h2{margin-bottom:14px}.readings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
+dt{font-size:12px;margin-bottom:3px}dd{font-size:17px;font-weight:600;line-height:1.2}
+.help{margin-top:18px;padding:14px 0 0;border-top:1px solid var(--line);font-size:13px;color:#374d68}
+#facts{margin-top:8px;font-size:12px;color:var(--dim)}.check{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:9px 0;font-size:13px}
+.check+.check{border-top:1px solid #e8ecf2}.check b{font-size:12px;text-align:right;color:var(--blue);font-weight:600}
+.check b.warn{color:#9a4a04}.notice{background:#f2f6fc;color:#23447a;padding:12px;border-radius:7px;margin-top:10px;font-size:13px}
+#empty{padding:64px clamp(24px,5vw,88px);min-height:260px}#empty h2{font-size:28px;letter-spacing:-.035em;margin-bottom:12px;line-height:1.25}
+#empty p{color:var(--dim);max-width:62ch}details{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}
+summary{cursor:pointer;font-weight:600;width:fit-content}code{display:block;font-size:12px;margin:12px 0;overflow-wrap:anywhere}
+.foot{line-height:1.7;font-size:12px;margin-top:12px}.table{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px;text-align:left;margin-top:10px}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line)}td{font:12px var(--mono)}
+@media(max-width:950px){.grid{grid-template-columns:1fr;gap:15px}aside{display:grid;grid-template-columns:1fr 1fr;gap:15px}.sheet+.sheet{margin:0}#stage{height:48vh}}
+@media(max-width:620px){main{margin-top:16px}.bar{align-items:flex-start;flex-direction:column;gap:6px}.row{gap:9px}#source{font-size:11px}
+header>div{height:55px;gap:9px}header span{font-size:12px;padding-left:10px}header output{font-size:11px;gap:5px}#stage{height:clamp(224px,37svh,400px)}
+.dock{gap:4px;padding:7px}.dock nav{font-size:12px;gap:0}button{padding:8px}#pager button{padding:4px 9px}
+#idx{display:none}#strip{gap:7px;padding:10px}#strip button{flex-basis:76px}#strip img{height:48px}.labels{padding:10px;font-size:11px}#coords{font-size:10px}
+aside{display:block}.sheet+.sheet{margin-top:12px}.sheet{padding:16px}.readings{gap:14px}
+}
+@media(max-width:370px){#coords,header span{display:none}button{padding:7px 6px}}
+@media(prefers-reduced-motion:no-preference){button{transition:background-color .15s,color .15s}}
+</style>
+<header><div><strong class="brand"><i></i>Rea</strong><span>Frame inspector</span><output id="state"></output></div></header>
+<main>
+  <div class="bar">
+    <div class="row" aria-live="polite"><h1 id="name">Frame comparison</h1><time id="stamp"></time></div>
+    <div id="source" class="mono"></div>
+  </div>
+  <div class="grid">
+    <section id="viewer" aria-label="Selected frames">
+      <div id="empty" hidden><h2></h2><p></p></div>
+      <div id="tools">
+        <div class="dock">
+          <nav aria-label="Comparison mode">
+            <button data-mode="wipe" aria-pressed="true">Wipe</button>
+            <button data-mode="split" aria-pressed="false">Side by side</button>
+            <button data-mode="diff" aria-pressed="false">Error ×6</button>
+          </nav>
+          <nav id="pager" aria-label="Browse frames"><span id="idx"></span>
+            <button id="prev" aria-label="Previous frame" title="Previous selected frame (left arrow)">‹</button>
+            <button id="next" aria-label="Next frame" title="Next selected frame (right arrow)">›</button>
+          </nav>
+        </div>
+        <div id="stage">
+          <figure id="left"><img alt="Reference crop"></figure>
+          <figure id="right"><img alt="Candidate crop"></figure>
+          <div id="seek"><div></div><input type="range" id="swipe" value="50" min="0" max="100" step="0.1" aria-label="Reference share"></div>
+        </div>
+        <div class="labels"><span id="a">Reference</span><span id="coords"></span><span id="b">Candidate</span></div>
+        <div id="profile" title="Mean error over time. Drag to the nearest selected frame.">
+          <svg viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true"><path id="peaks" fill="#bdcff1"></path></svg>
+          <input id="jump" type="range" min="0" aria-label="Nearest selected frame">
+        </div>
+        <nav id="strip" aria-label="Selected pictures"></nav>
+      </div>
+    </section>
+    <aside>
+      <section class="sheet" id="frame">
+        <h2>Frame measurements</h2><dl class="readings" id="values"></dl>
+        <p id="advice" class="help"></p><p id="facts"></p>
+      </section>
+      <section class="sheet">
+        <h2>Whole video</h2><div id="checks"></div><div id="issues"></div>
+      </section>
+    </aside>
+  </div>
+  <p id="tips" class="foot">Drag the divider to compare the crops. Use the arrow keys to change the selected frame. Double-click the divider to center it.</p>
+  <details id="captions" hidden><summary>Subtitle differences</summary><div class="table"><table>
+    <thead><tr><th>Issue</th><th>Reference cue</th><th>Candidate cue</th><th>Start offset</th><th>End offset</th></tr></thead>
+    <tbody id="subs"></tbody></table></div></details>
+  <details><summary>Evidence and method</summary>
+    <p class="foot" id="method"></p><code id="hash1"></code><code id="hash2"></code>
+  </details>
+</main>
+<script type="application/json" id="report">@@REPORT@@</script>
+<script type="application/json" id="pictures">@@PICTURES@@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), data=JSON.parse($('report').textContent), images=JSON.parse($('pictures').textContent);
+const rows=data.ranked, v=data.geometry_and_clock, views=[...document.querySelectorAll('[data-mode]')];
+const number=n=>n.toLocaleString('en-US'), pct=n=>(n*100).toFixed(1)+'%', yes=(q,a='Match',b='Check')=>q?a:b;
+const node=(tag,text,parent,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;parent.append(n);return n};
+function check(label,value,bad=false){const line=node('div','',$('checks'),'check');node('span',label,line);node('b',value,line,bad?'warn':'')}
+function pair(label,value){const parent=node('div','',$('values'));node('dt',label,parent);node('dd',value,parent)}
+const image=(name,row)=>{const p=name+'/f'+row.frame+'.png';return images[p]||p};
+const all=data.reference_exact&&!data.issues.length;
+$('state').textContent=all?'Exact match':'Review changes';$('state').classList.toggle('ok',all);
+$('source').textContent=`${data.width} × ${data.height}  ·  ${number(v.frame_count)} source frames`;
+$('hash1').textContent='Reference SHA-256  '+data.reference_sha256;
+$('hash2').textContent='Candidate SHA-256  '+data.candidate_sha256;
+$('method').textContent='Rea compares decoded frames in presentation order. Frame numbers start at zero. Measurements cover the full frame. Rankings use mean absolute byte error and reserve space for the first change when possible. The time strip plots peak error in up to 512 intervals, with marks for the selected frames. The error view multiplies channel differences by six and includes alpha. A matching display alone cannot prove that sound, captions or native samples match. '+(data.scope||'');
+check('Display frames',`${number(v.matched_frames)} / ${number(v.frame_count)} exact`,v.matched_frames!==v.frame_count||v.candidate_frames!==v.frame_count);
+if(v.candidate_frames!==v.frame_count)check('Candidate length',number(v.candidate_frames)+' frames',true);
+if(data.first_pixel!=null)check('First difference','F'+data.first_pixel,true);
+const geo=v.dimensions_match&&v.color_matches&&v.aspect_matches,clock=v.timing_errors===0&&v.duration_matches;
+check('Dimensions & color',yes(geo),!geo);check('Presentation clock',yes(clock,'Match',v.timing_errors?v.timing_errors+' errors':'Duration differs'),!clock);
+if(v.native_metadata_matches!=null){
+ const planes=v.native_metadata_matches&&v.matched_native_frames===v.frame_count&&v.frame_count===v.candidate_frames;
+ check('Native planes',yes(planes,v.native_format+' exact','Check'),!planes);
+}
+if(data.ink)check('Ink overlap',data.mask_iou==null?'No ink found':pct(data.mask_iou));
+if(data.lag_frames)check('Picture offset',data.lag_frames+' frames',true);
+if(data.audio_matches!=null)check('Sound',yes(data.audio_matches,data.sound?.reference?'Match':'Both silent','Check'),!data.audio_matches);
+if(data.captions){
+ const gaps=data.captions.differences;
+ check('Subtitles',gaps.length?number(gaps.length)+' to check':'Match',!!gaps.length);
+ $('captions').hidden=!gaps.length;
+ const place=k=>Array.isArray(k)?k[0]===k[1]?'—':k[0]+1===k[1]?k[1]:`${k[0]+1}–${k[1]}`:k+1;
+ for(const item of gaps){
+  const tr=node('tr','',$('subs')),ms=n=>n==null?'—':(n>0?'+':'')+n/1e6+' ms';
+  for(const val of [item.kind,place(item.reference),place(item.candidate),ms(item.start_delta_ns),ms(item.end_delta_ns)])node('td',val,tr);
+ }
+}
+data.issues.forEach(text=>node('p',text,$('issues'),'notice'));
+let index=0,mode='wipe';
+const stage=$('stage'),left=$('left'),right=$('right'),slider=$('swipe'),strip=$('strip');
+function size(){
+ if(!rows.length)return;
+ const c=rows[index].crop,w=c[2]-c[0],h=c[3]-c[1],split=mode==='split';
+ const bounds=stage.getBoundingClientRect();
+ const s=Math.min((bounds.width-(split?8:0))/(split?2*w:w),bounds.height/h);
+ for(const obj of [left,right,$('seek')]){obj.style.width=Math.floor(s*w)+'px';obj.style.height=Math.floor(s*h)+'px'}
+ stage.classList.toggle('focus',s>1.65);
+}
+function reveal(n){
+ slider.value=n;slider.setAttribute('aria-valuetext',Math.round(slider.value)+'% reference');
+ stage.style.setProperty('--edge',slider.value+'%');
+}
+function draw(){
+ const r=rows[index], diff=mode==='diff', [x,y,x1,y1]=r.crop;
+ stage.className=mode;views.forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+ $('seek').hidden=mode!=='wipe';size();
+ left.firstElementChild.alt=diff?'Magnified channel errors':'Reference crop';
+ left.firstElementChild.src=image(diff?'diff':'before',r);right.firstElementChild.src=image('after',r);
+ $('a').textContent=diff?'Absolute error':'Reference';$('b').textContent=diff?'6× gain':'Candidate';
+ $('coords').textContent=`${x1-x} × ${y1-y} crop`;
+ $('tips').textContent=({wipe:'Drag the divider to compare the crops. Double-click to center it.',split:'The reference appears on the left. The candidate appears on the right.',diff:'Black pixels match. Brighter pixels indicate a larger channel difference.'})[mode]+' Use the arrow keys to step through the selection.';
+}
+function show(i,scroll=true){
+ index=(i+rows.length)%rows.length;
+ const r=rows[index],sec=r.time_ns/1e9,pad=n=>('0'+n).slice(-2);
+ $('name').textContent='Frame '+number(r.frame);
+ const ms=Math.round(sec*1000);
+ $('stamp').textContent=pad(Math.floor(ms/60000))+':'+pad(Math.floor(ms/1000)%60)+'.'+String(ms%1000).padStart(3,'0');
+ $('idx').textContent=`${index+1} / ${rows.length}`;
+ $('values').replaceChildren();
+ pair('Changed pixels',number(r.changed_pixels));pair('Area changed',pct(r.changed_pixels/(data.width*data.height)));
+ pair('Mean error',r.mae.toFixed(3));pair('Peak error',r.max_error+' / 255');
+ pair('Sampled SSIM',r.sampled_ssim.toFixed(4));if(data.ink)pair('Ink overlap',r.iou==null?'—':pct(r.iou));else pair('Crop origin',r.crop[0]+', '+r.crop[1]);
+ $('advice').textContent=r.advice;
+ $('facts').textContent=[r.shot?'Shot '+r.shot:'',...r.tracks,r.dx!=null?`Δx ${r.dx.toFixed(2)} · Δy ${r.dy.toFixed(2)} px`:''].filter(Boolean).join(' · ');
+ $('jump').value=r.frame;$('jump').setAttribute('aria-valuetext','Frame '+r.frame);
+ [...$('profile').querySelectorAll('i')].forEach((item,j)=>item.setAttribute('aria-current',j===index));
+ [...strip.children].forEach((item,j)=>item.setAttribute('aria-current',j===index));
+ if(scroll){
+  const b=strip.children[index];
+  strip.scrollLeft+=b.getBoundingClientRect().left-strip.getBoundingClientRect().left+(b.offsetWidth-strip.clientWidth)/2;
+ }
+ draw();
+}
+if(!rows.length){
+ $('frame').hidden=$('tools').hidden=$('tips').hidden=true;$('empty').hidden=false;
+ $('empty').firstElementChild.textContent=all?'All requested checks passed':v.dimensions_match?'No crop to compare':'Different frame sizes';
+ $('empty').lastElementChild.textContent=all?'Every decoded picture and presentation interval matched. Open the evidence below for file hashes.':
+ v.dimensions_match?'No changed picture falls in the shared selection. Check timing, missing frames and any other requested tests.':
+ 'Restore the reference dimensions before inspecting pixel differences. The remaining checks are available.';
+}else{
+ const levels=data.error_peaks,peak=Math.max(...levels)||1,step=1000/levels.length;
+ let path='M0 40';
+ for(let j=0;j<levels.length;j++)path+='V'+(40-36*levels[j]/peak).toFixed(3)+'H'+((j+1)*step).toFixed(3);
+ $('peaks').setAttribute('d',path+'V40Z');
+ const jump=$('jump');
+ jump.max=Math.max(1,data.compared-1);
+ jump.oninput=()=>{const t=Number(jump.value);let pick=0;
+  rows.forEach((r,k)=>{if(Math.abs(r.frame-t)<Math.abs(rows[pick].frame-t))pick=k});
+  if(pick!==index)show(pick);
+ };
+ jump.onchange=()=>jump.value=rows[index].frame;
+ jump.onkeydown=e=>{
+  const forward=['ArrowRight','ArrowUp'].includes(e.key),back=['ArrowLeft','ArrowDown'].includes(e.key);
+  if(!forward&&!back)return;
+  e.preventDefault();e.stopPropagation();
+  const ordered=rows.map(r=>r.frame).sort((a,b)=>a-b);
+  const k=ordered.indexOf(rows[index].frame);
+  const next=ordered[Math.max(0,Math.min(ordered.length-1,k+(forward?1:-1)))];
+  show(rows.findIndex(r=>r.frame===next));
+ };
+ for(const [i,r] of rows.entries()){
+  const mark=document.createElement('i');
+  mark.style.left=((r.frame+.5)*100/data.compared)+'%';$('profile').insertBefore(mark,jump);
+  const b=node('button','',strip);
+  b.setAttribute('aria-label','Inspect frame '+r.frame);
+  const img=document.createElement('img');img.alt='';img.src=image('after',r);b.append(img,'F'+r.frame);
+  b.onclick=()=>show(i);
+ }
+ $('pager').hidden=rows.length===1;
+ views.forEach(b=>b.onclick=()=>{mode=b.dataset.mode;draw()});
+ slider.oninput=()=>reveal(slider.value);slider.ondblclick=()=>reveal(50);
+ $('prev').onclick=()=>show(index-1);$('next').onclick=()=>show(index+1);
+ document.addEventListener('keydown',e=>{
+  if(e.target===slider||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(index+(e.key==='ArrowRight'?1:-1))}
+ });
+ new ResizeObserver(size).observe(stage);reveal(50);show(0,false);
+}
+</script>
+</html>

@@ -13,7 +13,6 @@ MODULES = {
     "performance": ["face-clip"],
     "sound": ["asr"],
     "models": ["models"],
-    "quality": ["diagnose"],
 }
 
 

@@ -1,0 +1,329 @@
+namespace rea
+
+@derive(std.Json)
+priv struct Spot {
+    frame:u64
+    time_ns:u64
+    bounds:Vec<u64>
+    crop:Vec<u64>
+    source_area:u64
+    candidate_area:u64
+    intersection:u64
+    iou:Option<f64>
+    dx:Option<f64>
+    dy:Option<f64>
+    advice:str
+    changed_pixels:u64
+    max_error:u64
+    mae:f64
+    sampled_ssim:f64
+    shot:str=""
+    tracks:Vec<str>=[]
+    possible_occlusion:Vec<Vec<str>>=[]
+}
+
+@derive(std.Json)
+priv struct Diagnosis {
+    version:u64=1
+    reference_sha256:str
+    candidate_sha256:str
+    geometry_and_clock:Verdict
+    first_pixel:Option<u64>
+    reference_exact:bool
+    width:u64
+    height:u64
+    compared:u64
+    spacing:u64=1
+    error_peaks:Vec<f64>=[]
+    ink:Option<str>=.None
+    track:Option<str>=.None
+    scope:str=""
+    first_region:Option<u64>=.None
+    lag_frames:Option<i64>=.None
+    mask_iou:Option<f64>=.None
+    ink_missing_frames:u64=0
+    ink_extra_frames:u64=0
+    median_offset_px:Option<Vec<f64>>=.None
+    issues:Vec<str>=[]
+    ranked:Vec<Spot>=[]
+    captions:Option<CaptionCheck>=.None
+    sound:Option<SoundCheck>=.None
+    audio_matches:Option<bool>=.None
+}
+
+@derive(std.Json)
+priv struct DiagnosisReceipt {exact:bool,ranked:u64,issues:Vec<str>}
+
+priv fn observed_at(track:Performance,i:u64) -> Option<Exposure> {
+    let lo=0u64
+    let hi=track.samples.len()
+    while lo<hi {
+        let k=lo+(hi-lo)/2
+        let item=track.samples[k]
+        if item.frame==i {return .Some(item)}
+        if item.frame<i {lo=k+1} else {hi=k}
+    }
+    .None
+}
+
+priv fn diagnosis_ink(book:Production,id:str) -> str fails {bloodshot.Error} {
+    for shot in book.shots {
+        for t in shot.tracks {
+            if t.id!=id || t.samples.is_empty() {continue}
+            let rgb=t.samples[0].rgb
+            for sample in t.samples {
+                if sample.rgb!=rgb {fail usage("changing fill. Supply a stable --ink or inspect the full difference")}
+            }
+            let s=""
+            s.push_hex_u64(rgb.to_u64(),6)
+            return s
+        }
+    }
+    fail usage("select a valid track from --project")
+}
+
+priv struct HitLayer {id:str,layer:u64,box:Vec<u64>}
+
+priv fn rect_area(a:Vec<u64>) -> u64 {
+    if a[2]<=a[0] || a[3]<=a[1] {0} else {(a[2]-a[0])*(a[3]-a[1])}
+}
+
+priv fn box_meet(a:Vec<u64>,b:Vec<u64>) -> Vec<u64> {
+    [std.num.max(a[0],b[0]),std.num.max(a[1],b[1]),std.num.min(a[2],b[2]),std.num.min(a[3],b[3])]
+}
+
+priv fn attribute_spot(mut item:Spot,shot:Beat,track:str) {
+    item.shot=shot.id.clone()
+    let touched:Vec<HitLayer>=[]
+    for t in shot.tracks {
+        if observed_at(t,item.frame) is .Some(v) {
+            let box=box_meet(item.bounds,[v.x,v.y,v.x+v.width,v.y+v.height])
+            if rect_area(box)>0 {touched.push(HitLayer {id:t.id.clone(),layer:v.layer,box:move box})}
+        }
+    }
+    touched.sort_by_key() {t=>t.layer}
+    for k in 0..touched.len() {
+        let low=touched[k]
+        item.tracks.push(low.id.clone())
+        for j in (k+1)..touched.len() {
+            let high=touched[j]
+            if !track.is_empty() && track!=low.id && track!=high.id {continue}
+            // This is a prompt to check the actual matte. Two overlapping
+            // rectangles alone cannot prove the order of subjects.
+            if 5*rect_area(box_meet(low.box,high.box))>=4*rect_area(item.bounds) {
+                item.possible_occlusion.push([low.id.clone(),high.id.clone()])
+                item.advice="Check the foreground order and protection matte for the intersecting layers."
+            }
+        }
+    }
+}
+
+priv fn spot_for(c:Clock,area:Localization,row:Difference) -> Spot {
+    let p=area.bounds
+    let crop:Vec<u64>=[p[0]-std.num.min(p[0],12u64),p[1]-std.num.min(p[1],12u64),
+        std.num.min(c.width,p[2]+12),std.num.min(c.height,p[3]+12)]
+    let note=if area.advice.is_empty() {"Check the position, fill and opacity inside the marked area."}
+        else {area.advice.clone()}
+    Spot {frame:row.frame,time_ns:c.ns(row.frame),bounds:p.clone(),crop:move crop,source_area:area.source_area,
+        candidate_area:area.candidate_area,intersection:area.intersection,iou:area.iou,dx:area.dx,dy:area.dy,
+        advice:move note,changed_pixels:row.changed_pixels,max_error:row.max_error,mae:row.mae,sampled_ssim:row.sampled_ssim}
+}
+
+// Select the largest remaining error, breaking ties in presentation order.
+// Reserve the first discrepancy when it fits the spacing and crop budget.
+// Work is bounded by 30 scans, independent of the source frame rate.
+priv fn ranked_indices(values:Vec<Difference>,possible:Vec<u64>,fixes:Repairs,limit:u64,spacing:u64) -> Vec<u64> {
+    let selected:Vec<u64>=[]
+    if possible.is_empty() {return selected}
+    let n=values.len()
+    let used=Vec.filled(n,false)
+    let first=possible[0]
+    let start=fixes.regions[first].frame
+    let keep=false
+    while selected.len()<limit {
+        if keep && selected.len()+1==limit {break}
+        let score=0.0
+        let pick=0u64
+        let chosen=false
+        for k in possible {
+            let index=fixes.regions[k].frame
+            if !used[index] && (!chosen || values[index].mae>score) {
+                chosen=true
+                score=values[index].mae
+                pick=k
+            }
+        }
+        if !chosen {break}
+        selected.push(pick)
+        let frame=fixes.regions[pick].frame
+        for i in (frame-std.num.min(frame,spacing-1))..std.num.min(frame+spacing,n) {used[i]=true}
+        if selected.len()==1 && limit>1 && !used[start] {
+            keep=true
+            for i in start..std.num.min(start+spacing,n) {used[i]=true}
+        }
+    }
+    if keep {
+        let pos=selected.len()
+        selected.push(first)
+        while pos>0 && values[fixes.regions[selected[pos-1]].frame].mae<=values[start].mae {
+            selected[pos]=selected[pos-1]
+            pos-=1
+        }
+        selected[pos]=first
+    }
+    move selected
+}
+
+priv fn peak_errors(values:Vec<Difference>) -> Vec<f64> {
+    let n=values.len()
+    let count=std.num.min(n,512u64)
+    let peaks:Vec<f64>=Vec.filled(count,0.0)
+    for row in values {
+        let k=row.frame*count/n
+        if row.mae>peaks[k] {peaks[k]=row.mae}
+    }
+    move peaks
+}
+
+priv fn center_error(mut offsets:Vec<f64>) -> f64 {
+    offsets.sort()
+    (offsets[(offsets.len()-1)/2]+offsets[offsets.len()/2])/2.0
+}
+
+priv fn ranked_spots(mut d:Diagnosis,pair:MeasuredPair,book:Production,c:Clock,o:InspectionOptions) {
+    let fixes=pair.fixes
+    d.lag_frames=fixes.lag
+    d.mask_iou=fixes.overlap
+    d.ink_missing_frames=fixes.missing
+    d.ink_extra_frames=fixes.extra
+    if fixes.lag is .Some(lag) && lag!=0 {
+        let delta=0i64-lag
+        d.issues.push("Check timing. Test moving the candidate by $delta frames and compare again.")
+    }
+    if !o.track.is_empty() {
+        d.track=.Some(o.track.clone())
+        d.scope="Global ink measurements. Crops use observed frames for the selected track."
+    }
+    let eligible:Vec<u64>=[]
+    let left:Vec<f64>=[]
+    let down:Vec<f64>=[]
+    for k in 0..fixes.regions.len() {
+        let r=fixes.regions[k]
+        if r.bounds.len()!=4 {continue}
+        if !o.track.is_empty() {
+            let shot=book.shots[speech_owner(book.shots,c.ns(r.frame))]
+            let present=false
+            for t in shot.tracks {
+                if t.id==o.track {present=observed_at(t,r.frame).is_some();break}
+            }
+            if !present {continue}
+        }
+        if eligible.is_empty() {d.first_region=.Some(r.frame)}
+        eligible.push(k)
+        if r.dx is .Some(dx) && r.dy is .Some(dy) {left.push(dx);down.push(dy)}
+    }
+    d.spacing=o.spacing
+    d.error_peaks=peak_errors(pair.values)
+    let top=ranked_indices(pair.values,eligible,fixes,o.limit,o.spacing)
+    if top.is_empty() {return}
+    let depth=false
+    for index in top {
+        let r=fixes.regions[index]
+        let item=spot_for(c,r,pair.values[r.frame])
+        if !book.shots.is_empty() {attribute_spot(mut item,book.shots[speech_owner(book.shots,item.time_ns)],o.track)}
+        if !item.possible_occlusion.is_empty() {depth=true}
+        d.ranked.push(move item)
+    }
+    if fixes.missing>0 {d.issues.push("Missing ink. Check the asset lifetime and visibility.")}
+    if fixes.extra>0 {d.issues.push("Extra ink. Check the out point or an occluding foreground.")}
+    if depth {d.issues.push("Check foreground order. The changed region lies inside overlapping tracked subjects.")}
+    if !depth && (fixes.lag ?? 0)==0 && !left.is_empty() {
+        let dx=center_error(mut left)
+        let dy=center_error(mut down)
+        d.median_offset_px=.Some([dx,dy])
+        if dx.abs()>=0.5 || dy.abs()>=0.5 {
+            let tx=(0.0-dx)*100.0
+            let ty=(0.0-dy)*100.0
+            d.issues.push("Test translating the candidate by (${tx.round()/100.0}, ${ty.round()/100.0}) pixels.")
+        }
+    }
+}
+
+priv fn check_geometry(v:Verdict,mut issues:Vec<str>) {
+    if !v.dimensions_match || !v.aspect_matches || !v.color_matches || !v.duration_matches ||
+        v.frame_count!=v.candidate_frames || v.timing_errors>0 {
+        issues.push("Restore raster size, color and presentation intervals before comparing the edit.")
+    }
+    if !(v.native_metadata_matches ?? true) {
+        issues.push("Restore the sample format, range and matrix before checking source planes.")
+    }
+    if v.first_native_mismatch is .Some(i) {
+        issues.push("Check chroma, sample depth and native corrections at F$i.")
+    }
+}
+
+priv fn diagnose(args:Vec<str>) needs {Lexicon,std.tasks.Tasks,std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {bloodshot.Error} {
+    let o=inspection_options(args)?
+    let x=local_file(args[1])?
+    let y=local_file(args[2])?
+    let book=Production {source_sha256:"",clock_sha256:"",width:0,height:0,frames:0,duration_ns:0}
+    let out=prepare(o.output)?
+    errdefer {std.sys.Fs.remove_tree(out) ?? ()}
+    let inspection=if !o.project.is_empty() {
+        let root=batch_dir(o.project)?
+        let _=member(root,"scene.json")?
+        let _=member(root,"breakdown.json")?
+        let p=load_project(root)?
+        let b=load_breakdown(root)?
+        check_pair(p,b)?
+        // Recompute observations from the checked scene. A stale export
+        // of production.json cannot change the evidence used for a crop.
+        book=production(p,b)
+        if !o.track.is_empty() {o.ink=diagnosis_ink(book,o.track)?}
+        let ink:Option<Ink>=if o.ink.is_empty() {.None} else {.Some(read_ink(o.ink)?)}
+        let pair=inspect_media(x,y,"$out/comparison",ink)?
+        insist(compare(p.clock,reference(b),pair.source,pair.images)?)?
+        move pair
+    } else {
+        let ink:Option<Ink>=if o.ink.is_empty() {.None} else {.Some(read_ink(o.ink)?)}
+        inspect_media(x,y,"$out/comparison",ink)?
+    }
+    let v=move inspection.result.verdict
+    let d=Diagnosis {reference_sha256:file_digest(x)?,candidate_sha256:file_digest(y)?,
+        reference_exact:v.exact,first_pixel:v.first_pixel_mismatch,geometry_and_clock:move v,
+        width:inspection.source.width,height:inspection.source.height,compared:inspection.result.compared}
+    if !o.ink.is_empty() {d.ink=.Some(o.ink.clone())}
+    if o.sound {sound_issue(mut d,x,y)?}
+    check_geometry(d.geometry_and_clock,mut d.issues)
+    if !o.left.is_empty() {
+        let captions=compare_cues(inspect_captions(o.left)?,inspect_captions(o.right)?,inspection.source)?
+        if !captions.differences.is_empty() {d.issues.push("Correct the listed subtitle differences on the original clock.")}
+        d.captions=.Some(move captions)
+    }
+    if d.geometry_and_clock.dimensions_match {ranked_spots(mut d,inspection.measured,book,inspection.source,o)}
+    diagnosis_page(out,x,y,d,o.standalone)?
+    bloodshot.write_text_file("$out/diagnosis.json",std.json.encode_pretty(d))?
+    let receipt=DiagnosisReceipt {exact:d.reference_exact && d.issues.is_empty(),ranked:d.ranked.len(),issues:move d.issues}
+    bloodshot.measure_stdout("${std.json.encode(receipt)}\n")?
+}
+
+test "crop ranking respects ties, earliest evidence and minimum separation" {
+    let rows:Vec<Difference>=[]
+    let fixes=Repairs {ink:.None}
+    let ids:Vec<u64>=[]
+    for i in 0..8u64 {
+        let value=if i==5 || i==7 {7.5} else {0.5}
+        rows.push(Difference {frame:i,changed_pixels:1,max_error:8,mae:value,sampled_ssim:0.5})
+        fixes.regions.push(Localization {frame:i,bounds:[0,0,4,4]})
+        ids.push(i)
+    }
+    let two=ranked_indices(rows,ids,fixes,2,1)
+    assert two.len()==2 && two[0]==5 && two[1]==0
+    let four=ranked_indices(rows,ids,fixes,4,2)
+    assert four.len()==4 && four[0]==5 && four[1]==7 && four[2]==0 && four[3]==2
+    let one=ranked_indices(rows,ids,fixes,30,6)
+    assert one.len()==1 && one[0]==5
+    let peaks=peak_errors(rows)
+    assert peaks.len()==8 && peaks[0]==0.5 && peaks[5]==7.5
+}

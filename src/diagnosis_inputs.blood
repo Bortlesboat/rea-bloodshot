@@ -1,0 +1,168 @@
+namespace rea
+
+priv struct InspectionOptions {
+    output:str=""
+    project:str=""
+    ink:str=""
+    track:str=""
+    sound:bool=false
+    standalone:bool=false
+    left:str=""
+    right:str=""
+    limit:u64=5
+    spacing:u64=1
+}
+
+priv fn inspection_options(args:Vec<str>) -> InspectionOptions fails {bloodshot.Error} {
+    if args.len()<5 {fail usage("diagnose REFERENCE CANDIDATE -o OUT [--help]")}
+    let o=InspectionOptions {}
+    let i=3u64
+    let seen:Map<str,bool>=Map.new()
+    while i<args.len() {
+        let key=if args[i]=="--output" {"-o"} else {args[i].clone()}
+        if seen.contains(key) {fail usage("duplicate option $key")}
+        seen.insert(key.clone(),true)
+        if key=="--sound" {o.sound=true}
+        else if key=="--standalone" {o.standalone=true}
+        else {
+            let value=flag_value(args,i)?
+            match key {
+                "-o" => o.output=move value
+                "--project" => o.project=move value
+                "--ink" => o.ink=move value
+                "--track" => o.track=move value
+                "--reference-srt" => o.left=move value
+                "--candidate-srt" => o.right=move value
+                "--limit" => o.limit=std.num.parse_u64(value) ?? 0
+                "--spacing" => o.spacing=std.num.parse_u64(value) ?? 0
+                _ => fail usage("unexpected diagnose option $key")
+            }
+            i+=1
+        }
+        i+=1
+    }
+    if o.output.is_empty() {fail usage("provide a new output directory with -o")}
+    if o.left.is_empty()!=o.right.is_empty() {fail usage("supply both caption files")}
+    if !o.track.is_empty() && (o.project.is_empty() || !o.ink.is_empty()) {
+        fail usage("use --track with --project and without --ink")
+    }
+    if o.limit<1 || o.limit>30 {fail usage("choose a crop limit of 1 to 30")}
+    if o.spacing==0 || o.spacing>1000000000 {fail usage("choose a positive crop spacing in frames")}
+    move o
+}
+
+@derive(std.Json)
+priv struct TrackSummary {rate:u64,channels:u64,offset_us:i64,pcm_sha256:str}
+
+@derive(std.Json)
+priv struct SoundCheck {
+    reference:Option<TrackSummary>=.None
+    candidate:Option<TrackSummary>=.None
+    offset_delta_us:Option<i64>=.None
+}
+
+priv fn summarize_audio(a:AudioProof) -> TrackSummary fails {bloodshot.Error} {
+    let rate=std.num.parse_u64(a.sample_rate) ?? 0
+    if rate==0 {fail usage("audio track has no sample rate")}
+    TrackSummary {rate,channels:a.channels,offset_us:a.audio_start_us,pcm_sha256:a.audio_sha256.clone()}
+}
+
+priv fn sound_issue(mut d:Diagnosis,left:str,right:str)
+    needs {std.sys.Process,std.tasks.Tasks} fails {bloodshot.Error} {
+    let (a,b)=all {audio_if_present(left)?,audio_if_present(right)?}
+    let report=SoundCheck {}
+    if a is .Some(x) {report.reference=.Some(summarize_audio(x)?)}
+    if b is .Some(y) {report.candidate=.Some(summarize_audio(y)?)}
+    let ok=a.is_none() && b.is_none()
+    if a is .Some(x) && b is .Some(y) {
+        let delta=y.audio_start_us-x.audio_start_us
+        report.offset_delta_us=.Some(delta)
+        ok=same_sound(x,y)
+        if !ok {
+            let rate=std.num.parse_u64(x.sample_rate) ?? 1
+            if delta.unsigned_abs()>2+1000000/rate {
+                d.issues.push("Check the audio start. The candidate offset differs by $delta µs.")
+            }
+            if x.channels!=y.channels || x.sample_rate!=y.sample_rate {
+                d.issues.push("Restore the source sample rate and channel count.")
+            }
+            if x.audio_sha256!=y.audio_sha256 {d.issues.push("The decoded audio samples differ. Check the mix and trim.")}
+        }
+    } else if a.is_some() {d.issues.push("Restore the missing audio track.")}
+    else if b.is_some() {d.issues.push("The export has an unexpected audio track.")}
+    d.sound=.Some(move report)
+    d.audio_matches=.Some(ok)
+}
+
+@derive(std.Json)
+priv struct CueGap {
+    kind:str
+    reference:Vec<u64>
+    candidate:Vec<u64>
+    advice:str="Check wording, cue grouping and order. The cue alignment is unknown."
+}
+
+@derive(std.Json)
+priv struct CueTiming {
+    kind:str="timing"
+    reference:u64
+    candidate:u64
+    start_delta_ns:i64
+    end_delta_ns:i64
+    reference_frame:u64
+    candidate_frame:u64
+    advice:str="Subtract the signed differences from the candidate boundaries."
+}
+
+@derive(std.Json)
+priv struct CaptionCheck {
+    reference:u64
+    candidate:u64
+    differences:Vec<std.json.Value>=[]
+}
+
+priv fn cue_keys(cues:Vec<Cue>) -> Vec<str> needs {Lexicon} fails {bloodshot.Error} {
+    let keys:Vec<str>=[]
+    for c in cues {
+        if c.end_ns>std.i64.MAX.to_u64() {fail usage("subtitle exceeds the clock range")}
+        let words=word_tokens(c.text)?
+        if words.is_empty() {keys.push(std.json.encode(c.text))}
+        else {keys.push(std.json.encode(words))}
+    }
+    move keys
+}
+
+// Align complete cues first. Never infer a timing correction through
+// a substitution or a missing cue, even if both files have the same length.
+priv fn compare_cues(x:Vec<Cue>,y:Vec<Cue>,clock:Clock) -> CaptionCheck needs {Lexicon} fails {bloodshot.Error} {
+    let n=x.len()
+    let m=y.len()
+    let result=CaptionCheck {reference:n,candidate:m}
+    let links=pair_tokens(cue_keys(x)?,cue_keys(y)?)?
+    let l=0u64
+    let r=0u64
+    for i in 0..(n+1) {
+        if i<n && links[i]==m {continue}
+        let j=if i<n {links[i]} else {m}
+        if l<i || r<j {
+            let kind=if l==i {"insert"} else if r==j {"delete"} else {"replace"}
+            result.differences.push(as_field(CueGap {kind,reference:[l,i],candidate:[r,j]})?)
+        }
+        if i<n {
+            let start=y[j].start_ns.to_i64()-x[i].start_ns.to_i64()
+            let end=y[j].end_ns.to_i64()-x[i].end_ns.to_i64()
+            if start!=0 || end!=0 {
+                result.differences.push(as_field(CueTiming {reference:i,candidate:j,start_delta_ns:start,end_delta_ns:end,
+                    reference_frame:exposure_at(clock,x[i].start_ns),candidate_frame:exposure_at(clock,y[j].start_ns)})?)
+            }
+        }
+        l=i+1
+        r=j+1
+    }
+    move result
+}
+
+priv fn inspect_captions(path:str) -> Vec<Cue> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let body=bloodshot.read_text_file(local_file(path)?)?
+    parse_captions(body) catch {e=>fail usage(e.detail)}
+}

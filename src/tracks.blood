@@ -113,6 +113,11 @@ pub struct AudioProof {
 }
 
 pub fn audio_proof(path: str) -> AudioProof needs { std.sys.Process } fails { bloodshot.Error } {
+    let .Some(sound)=audio_if_present(path)? else {fail bloodshot.err(.Audio,"no audio stream in '$path'")}
+    move sound
+}
+
+priv fn audio_if_present(path:str) -> Option<AudioProof> needs {std.sys.Process} fails {bloodshot.Error} {
     let info=streams(path)?
     let video: Option<i64> = .None
     for stream in info.streams {
@@ -120,11 +125,11 @@ pub fn audio_proof(path: str) -> AudioProof needs { std.sys.Process } fails { bl
     }
     for stream in info.streams {
         if stream.codec_type=="audio" {
-            return AudioProof { audio_sha256:audio_bytes(path)?, audio_start_us:start_us(stream)-(video ?? 0),
-                sample_rate:stream.sample_rate.clone(),channels:stream.channels }
+            return .Some(AudioProof { audio_sha256:audio_bytes(path)?, audio_start_us:start_us(stream)-(video ?? 0),
+                sample_rate:stream.sample_rate.clone(),channels:stream.channels })
         }
     }
-    fail bloodshot.err(.Audio,"no audio stream in '$path'")
+    .None
 }
 
 pub fn take_sound(dir:str, b:Breakdown) -> AudioProof needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {

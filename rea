@@ -80,7 +80,7 @@ case "${1:-}" in
         fi ;;
 esac
 case "${1:-}" in
-    face-clip|asr|models|diagnose)
+    face-clip|asr|models)
         interpreter="$root/target/studio/bin/python"
         [[ -x "$interpreter" ]] || interpreter=3.11
         command -v uv >/dev/null || { echo 'Install Astral uv to use the optional host tools.' >&2; exit 1; }

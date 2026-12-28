@@ -33,6 +33,7 @@ priv const HELP: str = """
       rea verify VIDEO_OR_PROJECT CANDIDATE [--native | --bgra] [--sound | --aac]
       rea verify ORIGINAL_VIDEO EDITED_VIDEO --patch VIDEO
       rea compare REFERENCE CANDIDATE -o OUT [--ink RRGGBB[:tolerance]]
+      rea diagnose REFERENCE CANDIDATE -o OUT [--project TAKE] [--track ID | --ink RRGGBB[:tolerance]] [--sound] [--reference-srt FILE --candidate-srt FILE] [--limit 1..30] [--spacing FRAMES] [--standalone]
       rea summary PROJECT
       rea timeline PROJECT -o OUT
       rea code-remake PROJECT -o OUT
@@ -54,7 +55,6 @@ priv const HELP: str = """
       rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound] [--srt FILE] [--asr] [--ocr eng]
 
     Optional local adapters (rea setup-tools)
-      rea diagnose
       rea videomd PACKAGE --check
 
     Native film tools
@@ -243,6 +243,7 @@ priv fn command_help(cmd:str) -> Option<str> {
         "survey"=>"Read cut and motion evidence. Use --marks-only for timing alone or --scrub to review every frame in cuts.html. Supply one of --cuts, --threshold, --review or --shot-map."
         "probe"=>"Print the display size, aspect ratio, sample format and presentation clock for a local video."
         "summary"=>"Report editability, uncorrected exact frames and recovery storage for a take."
+        "diagnose"=>"Rank changes, inspect crops and check sync. --track requires --project. --spacing sets the minimum distance between selected frames. --standalone embeds the pictures in report.html. Keep the JSON and original media for verification."
         "compare"=>"Compare decoded frames and timing. --ink adds color bounds. Use verify to check the final master."
         "report"=>"Recheck representative pictures against the stored evidence and write a self-contained comparison. --frame adds an exact frame index. Use verify to check every frame."
         "audit"=>"Check flashes, holds, cadence and optional sound. --strict treats black edges, low light and frozen frames as errors."
@@ -297,6 +298,7 @@ pub fn run(args: Vec<str>) -> u8
         "eval" | "benchmark" => evaluate(args)?
         "stems" => split_stems(args)?
         "study" => study_film(args)?
+        "diagnose" => diagnose(args)?
         "asr" => asr(args)?
         "sight" => sight(args)?
         "prefs" => workspace_cli(args)?

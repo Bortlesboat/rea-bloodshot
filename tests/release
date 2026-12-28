@@ -17,6 +17,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
 ./tests/direct-private
 ./tests/timed-patch --film
 ./tests/inspect
+./tests/diagnose
 ./tests/scrub
 ./tests/report
 ./tests/shot-map

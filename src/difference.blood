@@ -20,11 +20,7 @@ priv fn colors(raw: [u8], w: u64, h: u64) -> bloodshot.measure.RgbImage {
     bloodshot.measure.RgbImage { width: w.to_u32(), height: h.to_u32(), rgb: rgb_sample(raw, w, h, 1) }
 }
 
-// Bloodshot's perceptual measures work in RGB. The unflattened reference,
-// candidate and opaque error map separately preserve evidence of alpha errors.
-priv fn visualize(dir: str, w: u64, h: u64, a: [u8], b: [u8]) needs { std.sys.Fs } fails { bloodshot.Error } {
-    write_new("$dir/frames/reference.png", png(a,w,h))?
-    write_new("$dir/frames/candidate.png", png(b,w,h))?
+priv fn error_image(a:[u8],b:[u8],w:u64,h:u64) -> Vec<u8> {
     let delta = Vec.filled(a.len(), 255u8)
     for i in 0..(w*h) {
         let base = i * 4
@@ -35,7 +31,15 @@ priv fn visualize(dir: str, w: u64, h: u64, a: [u8], b: [u8]) needs { std.sys.Fs
             delta[off] = std.num.min(255u64, std.num.max(diff, alpha) * 6).to_u8()
         }
     }
-    write_new("$dir/frames/error-6x.png", png(delta, w, h))?
+    png(delta,w,h)
+}
+
+// Bloodshot's perceptual measures work in RGB. The unflattened reference,
+// candidate and opaque error map separately preserve evidence of alpha errors.
+priv fn visualize(dir: str, w: u64, h: u64, a: [u8], b: [u8]) needs { std.sys.Fs } fails { bloodshot.Error } {
+    write_new("$dir/frames/reference.png", png(a,w,h))?
+    write_new("$dir/frames/candidate.png", png(b,w,h))?
+    write_new("$dir/frames/error-6x.png", error_image(a,b,w,h))?
     let source = colors(a, w, h)
     let target = colors(b, w, h)
     let config = bloodshot.measure.CompareOptions { tiles_x: std.num.min(8u32, w.to_u32()), tiles_y: std.num.min(8u32, h.to_u32()) }
@@ -49,19 +53,27 @@ priv fn visualize(dir: str, w: u64, h: u64, a: [u8], b: [u8]) needs { std.sys.Fs
     bloodshot.save_rgb_png("$dir/heatmap.png", heat)?
 }
 
+priv struct MeasuredPair {
+    values:Vec<Difference>=[]
+    fixes:Repairs
+    worst:Option<Difference>=.None
+}
+
+priv struct Inspection {
+    result:Comparison
+    measured:MeasuredPair
+    source:Clock
+    candidate:Clock
+    images:Fingerprints
+}
+
 priv fn differences(dir: str, mut a: std.sys.IoChild, mut b: std.sys.IoChild, w: u64, h: u64,
-    mut result: Comparison, ink: Option<Ink>) needs { std.sys.Fs } fails { bloodshot.Error } {
-    let raw: Vec<Difference> = []
-    let fixes=Repairs {ink}
-    let original:Vec<str>=[]
-    let candidate:Vec<str>=[]
+    total:u64,other:u64,mut result:MeasuredPair) needs {std.sys.Fs} fails {bloodshot.Error} {
     let best_a: Vec<u8> = []
     let best_b: Vec<u8> = []
     let n = w * h * 4
     let first = std.bytes.Bytes.with_capacity(n)
     let second = std.bytes.Bytes.with_capacity(n)
-    let total = result.verdict.frame_count
-    let other = result.verdict.candidate_frames
     let scored = std.num.min(total, other)
     for i in 0..std.num.max(total, other) {
         if i >= total { let _ = read_planes(mut b, mut second, n)?; continue }
@@ -69,10 +81,7 @@ priv fn differences(dir: str, mut a: std.sys.IoChild, mut b: std.sys.IoChild, w:
         let x = read_planes(mut a, mut first, n)?
         let y = read_planes(mut b, mut second, n)?
         let stats = delta_stats(x, y, .Check) catch { e => fail bloodshot.err(.Verify, e.detail) }
-        if stats.changed_pixels>0 || fixes.ink.is_some() {localize(mut fixes,i,w,h,x,y)}
-        let fingerprint=digest(x)
-        candidate.push(if stats.changed_pixels==0 {fingerprint.clone()} else {digest(y)})
-        original.push(move fingerprint)
+        if stats.changed_pixels>0 || result.fixes.ink.is_some() {localize(mut result.fixes,i,w,h,x,y)}
         let d = Difference { frame: i, changed_pixels: stats.changed_pixels, max_error: stats.max_error,
             mae: stats.mae, sampled_ssim: if stats.changed_pixels == 0 { 1.0 } else { similarity(x,y,w,h) } }
         let worse = if result.worst is .Some(old) {
@@ -83,37 +92,81 @@ priv fn differences(dir: str, mut a: std.sys.IoChild, mut b: std.sys.IoChild, w:
             best_a = move x
             best_b = move y
         }
-        raw.push(move d)
+        result.values.push(move d)
     }
     check_reader(mut a, mut first)?
     check_reader(mut b, mut second)?
-    bloodshot.write_text_file("$dir/frames.json", std.json.encode(raw))?
-    picture_lag(mut fixes,original,candidate)
-    bloodshot.write_text_file("$dir/repairs.json",std.json.encode(fixes))?
-    if scored > 0 { visualize(dir, w,h, best_a, best_b)? }
-    result.compared = scored
+    if scored>0 {visualize(dir,w,h,best_a,best_b)?}
+}
+
+// The hash muxer and the raw reader share one FFmpeg decoder per input.
+// A private side file keeps stdout binary and the two streams independent.
+// Do not reconstruct the strict verdict from rounded visual measurements.
+priv fn evidence_pipe(input:str,format:str,hashes:str) -> std.sys.IoChild
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    let cmd=std.sys.command("ffmpeg")
+    let args=hash_args(input,format,hashes)
+    for option in ["-map","0:v:0","-an","-sn","-dn","-fps_mode","passthrough","-threads:v","1",
+        "-pix_fmt","bgra","-thread_queue_size","2","-f","rawvideo","-"] {args.push(option.clone())}
+    cmd.args=move args
+    std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {e=>fail bloodshot.err(.Io,"cannot start comparison reader")}
+}
+
+priv fn evidence_hashes(path:str,format:str) -> (Fingerprints,Vec<str>) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let stat=std.sys.Fs.stat(path) catch {e=>fail invalid_batch("missing comparison evidence")}
+    if stat.len>536870912 {fail invalid_batch("checksum table exceeds 512 MiB")}
+    let raw=std.sys.Fs.read_text(path) catch {e=>fail invalid_batch("invalid comparison evidence")}
+    framehash_table(raw,format)?
+}
+
+priv fn inspect_media(first:str,second:str,output:str,ink:Option<Ink>) -> Inspection
+    needs {std.tasks.Tasks,std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let x=local_file(first)?
+    let y=local_file(second)?
+    let (c,next)=all {probe(x)?,probe(y)?}
+    checked_clock(c)?
+    checked_clock(next)?
+    let (check,fmt)=native_request(c,next,.None)
+    let dir=prepare(output)?
+    errdefer {std.sys.Fs.remove_tree(dir) ?? ()}
+    let measured=MeasuredPair {fixes:Repairs {ink}}
+    let (left,right)=if c.width==next.width && c.height==next.height {
+        let tmp=scratch(dir)?
+        defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+        let a=evidence_pipe(x,fmt,"$tmp/original")?
+        let b=evidence_pipe(y,fmt,"$tmp/export") catch {e=>{a.abort();fail e}}
+        differences(dir,mut a,mut b,c.width,c.height,c.pts.len(),next.pts.len(),mut measured) catch {
+            e=>{a.abort();b.abort();fail e}
+        }
+        finish_reader(move a) catch {e=>{b.abort();fail e}}
+        finish_reader(move b)?
+        (evidence_hashes("$tmp/original",fmt)?,evidence_hashes("$tmp/export",fmt)?)
+    } else {all {decoded_hashes(x,fmt)?,decoded_hashes(y,fmt)?}}
+    let (original,source_planes)=move left
+    let (candidate,planes)=move right
+    let verdict=compare(c,original,next,candidate)?
+    if check {native_verdict(mut verdict,c,source_planes,planes,next)?}
+    if verdict.dimensions_match {
+        if measured.values.len()!=std.num.min(verdict.frame_count,verdict.candidate_frames) ||
+            original.width!=c.width || original.height!=c.height {fail invalid_batch("inconsistent comparison raster")}
+        for row in measured.values {
+            if (row.changed_pixels==0)!=(original.hashes[row.frame]==candidate.hashes[row.frame]) {
+                fail invalid_batch("framehash disagrees with the pixel reader at F${row.frame}")
+            }
+        }
+        picture_lag(mut measured.fixes,original.hashes,candidate.hashes)
+        bloodshot.write_text_file("$dir/frames.json",std.json.encode(measured.values))?
+        bloodshot.write_text_file("$dir/repairs.json",std.json.encode(measured.fixes))?
+    }
+    let result=Comparison {verdict:move verdict,compared:measured.values.len(),worst:measured.worst}
+    bloodshot.write_text_file("$dir/comparison.json",std.json.encode_pretty(result))?
+    Inspection {result:move result,measured:move measured,source:move c,candidate:move next,images:move original}
 }
 
 /// Diagnose an export or a deliberate edit by ordinal. The strict verdict
 /// remains independent of the visual metrics and includes sync and color.
 pub fn inspect_difference(first: str, second: str, output: str, ink: Option<Ink>) -> Comparison
     needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process } fails { bloodshot.Error } {
-    let x = local_file(first)?
-    let y = local_file(second)?
-    let c = probe(x)?
-    checked_clock(c)?
-    let result = Comparison { verdict: verify_files(x, y, .None)? }
-    let dir = prepare(output)?
-    errdefer { std.sys.Fs.remove_tree(dir) ?? () }
-    if result.verdict.dimensions_match {
-        let a = plane_reader(x, "bgra", false)?
-        let b = plane_reader(y, "bgra", false) catch { e => { a.abort(); fail e } }
-        differences(dir, mut a, mut b, c.width, c.height, mut result,ink) catch {
-            e => { a.abort(); b.abort(); fail e }
-        }
-        finish_reader(move a) catch { e => { b.abort(); fail e } }
-        finish_reader(move b)?
-    }
-    bloodshot.write_text_file("$dir/comparison.json", std.json.encode_pretty(result))?
-    move result
+    let report=inspect_media(first,second,output,ink)?
+    move report.result
 }
