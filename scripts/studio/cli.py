@@ -18,8 +18,6 @@ MODULES = {
         "review",
         "apply-review",
         "correct",
-        "prefs",
-        "memory",
         "moments",
         "sight",
         "pdf",
@@ -27,9 +25,7 @@ MODULES = {
     ],
     "sound": ["asr", "stems"],
     "plans": [
-        "plan",
         "models",
-        "remake-plan",
         "capsule",
         "capsule-draft",
     ],
@@ -40,32 +36,6 @@ MODULES = {
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     parser = argparse.ArgumentParser(prog=f"rea {command}", allow_abbrev=False)
-    if command == "drive":
-        # Only names need the editorial history. Once a reviewed name
-        # resolves to stable track IDs, use the same native actor runner.
-        from common import ENGINE, Take, check
-        import os
-
-        parser.add_argument("take", type=Path)
-        parser.add_argument("--actor")
-        parser.add_argument("--reviewed", type=Path, required=True)
-        known, extra = parser.parse_known_args(sys.argv[2:])
-        take = Take(known.take, known.reviewed)
-        if known.actor:
-            check("--track" not in extra and "--path" not in extra, "Choose one actor selector")
-            selected = [
-                tid
-                for d in take.decisions.values()
-                for tid, actor in d.get("cast", {}).items()
-                if actor == known.actor
-            ]
-            check(
-                selected and len(selected) == len(set(selected)),
-                "Select distinct tracks for exactly one performance",
-            )
-            for tid in selected:
-                extra += ["--track", tid]
-        os.execv(ENGINE, [str(ENGINE), "drive", str(take.root), *extra])
     for module, verbs in MODULES.items():
         if command in verbs:
             feature = importlib.import_module(module)

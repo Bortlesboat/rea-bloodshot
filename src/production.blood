@@ -195,6 +195,26 @@ priv fn copy_still(root:str,from:str,to:str) needs {std.sys.Fs} fails {bloodshot
     let _=std.sys.Fs.copy_file(path,to) catch {e=>fail bloodshot.err(.Io,"cannot export frames/$from.png")}
 }
 
+priv fn copy_picks(root:str,dst:str,b:Breakdown,marks:Review)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    fails {bloodshot.Error} {
+    if marks.shots.len()!=b.shots.len() {fail bloodshot.err(.Verify,"review has a different number of shots")}
+    for j in 0..b.shots.len() {
+        let n=j+1
+        let shot=b.shots[j]
+        let selected=marks.shots[j].key ?? shot.key
+        for name in ["first","last"] {copy_still(root,"$n-$name","$dst/frames/$n-$name.png")?}
+        let key="$dst/frames/$n-key.png"
+        if selected==shot.key {copy_still(root,"$n-key",key)?}
+        else if selected==shot.start {copy_still(root,"$n-first",key)?}
+        else if selected+1==shot.end {copy_still(root,"$n-last",key)?}
+        else {
+            if b.measure_only {fail bloodshot.err(.Verify,"a new interior key needs a recoverable take")}
+            let _=render(Render {dir:root.clone(),out:key.clone(),still:.Some(selected)})?
+        }
+    }
+}
+
 /// Rebuild a complete, standalone interchange package without reimporting.
 /// Reuse known frames, and render only newly selected interior pictures.
 pub fn index_take(dir:str,out:str,marks:str)
@@ -204,8 +224,6 @@ pub fn index_take(dir:str,out:str,marks:str)
     let b=load_breakdown(dir)?
     check_pair(p,b)?
     let root=std.sys.Fs.resolve(dir) catch {e=>fail bloodshot.err(.Io,"cannot resolve take")}
-    let previous:Vec<u64>=[]
-    for shot in b.shots { previous.push(shot.key) }
     if !marks.is_empty() {
         let body=bloodshot.read_text_file(local_file(marks)?)?
         let r=std.json.decode<Review>(body) catch {e=>fail bloodshot.err(.Cli,"review: ${e.format()}")}
@@ -213,8 +231,8 @@ pub fn index_take(dir:str,out:str,marks:str)
             fail bloodshot.err(.Verify,"boundary edits need a new import with --review")
         }
         for i in 0..r.shots.len() {
-            b.shots[i].key=r.shots[i].key ?? b.shots[i].key
-            r.shots[i].key=.Some(b.shots[i].key)
+            let key=r.shots[i].key ?? b.shots[i].key
+            r.shots[i].key=.Some(key)
             b.shots[i].label=r.shots[i].label.clone()
             b.shots[i].note=r.shots[i].note.clone()
         }
@@ -222,18 +240,13 @@ pub fn index_take(dir:str,out:str,marks:str)
     }
     let dst=prepare(out)?
     errdefer {std.sys.Fs.remove_tree(dst) ?? ()}
-    for j in 0..b.shots.len() {
-        let n=j+1
-        let shot=b.shots[j]
-        for name in ["first","last"] {copy_still(root,"$n-$name","$dst/frames/$n-$name.png")?}
-        let key="$dst/frames/$n-key.png"
-        if shot.key==previous[j] {copy_still(root,"$n-key",key)?}
-        else if shot.key==shot.start {copy_still(root,"$n-first",key)?}
-        else if shot.key+1==shot.end {copy_still(root,"$n-last",key)?}
-        else {
-            if b.measure_only {fail bloodshot.err(.Verify,"a new interior key needs a recoverable take")}
-            let _=render(Render {dir:root.clone(),out:key.clone(),still:.Some(shot.key)})?
-        }
+    if marks.is_empty() {
+        let original=Review {source_sha256:b.source_sha256.clone()}
+        for s in b.shots {original.shots.push(Mark {start:s.start,key:.Some(s.key)})}
+        copy_picks(root,dst,b,original)?
+    } else {
+        copy_picks(root,dst,b,b.review)?
+        for j in 0..b.shots.len() {b.shots[j].key=b.review.shots[j].key ?? b.shots[j].key}
     }
     let data=production(p,b)
     bloodshot.write_text_file("$dst/production.json",std.json.encode(data))?

@@ -1,0 +1,308 @@
+namespace rea
+
+// Keep the revision format used by existing review books. It hashes compact
+// UTF-8 JSON with sorted keys. Object order and insignificant whitespace are
+// editorially irrelevant. Repeated keys must never hide a second decision.
+priv fn book_number(text:str) -> str {
+    // The previous writer switched from fixed to scientific notation below
+    // 0.0001, with at least two exponent digits. Keep the shortest mantissa.
+    let sign=if text.starts_with("-") {"-"} else {""}
+    let digits=text[sign.len()..]
+    let e=digits.find("e") ?? digits.len()
+    if e<digits.len() {
+        let tail=digits[e+1..]
+        let shift=if tail.starts_with("-") {"-"} else {"+"}
+        let first=if tail.starts_with("-") || tail.starts_with("+") {1u64} else {0u64}
+        let pad=if tail.len()==first+1 {"0"} else {""}
+        return "$sign${digits[0..e]}e$shift$pad${tail[first..]}"
+    }
+    if !digits.starts_with("0.0000") {return text.clone()}
+    let i=2u64
+    while i<digits.len() && digits.byte(i)==48 {i+=1}
+    if i==digits.len() {return "${sign}0.0"}
+    let rest=if i+1<digits.len() {".${digits[i+1..]}"} else {""}
+    let pad=if i-1<10 {"0"} else {""}
+    "$sign${digits[i..i+1]}${rest}e-$pad${i-1}"
+}
+
+priv fn book_json(value:std.json.Value,level:u64) -> str fails {bloodshot.Error} {
+    if level>48 {fail usage("review metadata is nested too deeply")}
+    if value is .Object {keys,values} {
+        let indices:Map<str,u64>=Map.new()
+        for j in 0..keys.len() {
+            let key=keys.get(j)
+            if indices.contains(key) {fail usage("duplicate review field '$key'")}
+            indices.insert(key.clone(),j)
+        }
+        let sorted=indices.keys()
+        sorted.sort()
+        let out="{"
+        for k in sorted {
+            if out.len()>1 {out.push(",")}
+            let i=indices.get(k) ?? 0
+            out.push(std.json.encode(k))
+            out.push(":")
+            out.push(book_json(values.get(i),level+1)?)
+        }
+        out.push("}")
+        return move out
+    }
+    if value is .List {items} {
+        let out="["
+        for j in 0..items.len() {
+            if j>0 {out.push(",")}
+            out.push(book_json(items.get(j),level+1)?)
+        }
+        out.push("]")
+        return move out
+    }
+    if value is .Number {value:n} {return book_number(n.text)}
+    std.json.encode(value)
+}
+
+priv fn read_fields<T:std.Json>(value:std.json.Value) -> T fails {bloodshot.Error} {
+    std.json.decode<T>(std.json.encode(value)) catch {e=>fail usage("invalid review field: ${e.format()}")}
+}
+
+priv fn as_field<T:std.Json>(item:T) -> std.json.Value fails {bloodshot.Error} {
+    std.json.decode<std.json.Value>(std.json.encode(item)) catch {e=>fail usage("invalid review record")}
+}
+
+priv fn review_file<T:std.Json>(path:str) -> T needs {std.sys.Fs} fails {bloodshot.Error} {
+    let doc=batch_json<std.json.Value>(path)?
+    let _=book_json(doc,0)?
+    read_fields<T>(doc)?
+}
+
+priv fn book_text(value:str,limit:u64,required:bool) fails {bloodshot.Error} {
+    if value.len()>limit || (required && value.trim().is_empty()) {fail usage("expected text up to $limit bytes")}
+    for c in value.chars() {if c<32 && c!=9 && c!=10 && c!=13 {fail usage("invalid control in review text")}}
+}
+
+priv fn edit_fields() -> Vec<str> {
+    ["label","role","action","spoken","pose","gaze","contact","occlusion","camera","transition",
+        "medium","origin","alternative","reason","note"]
+}
+
+priv fn string_field(fields:Map<str,std.json.Value>,name:str) -> Option<str> {
+    let val=fields.get(name) ?? .Null
+    if val is .Str {value} {return .Some(value.clone())}
+    .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct NamedFrame {frame:u64,action:str}
+
+priv fn validate_fields(shot:Beat,fields:Map<str,std.json.Value>) fails {bloodshot.Error} {
+    for name in fields.keys_view() {
+        let val=fields.get(name) ?? .Null
+        if name=="key" {
+            let k=read_fields<u64>(val)?
+            if k<shot.start || k>=shot.end {fail usage("key frame outside ${shot.id}")}
+        } else if name=="cast" {
+            let names=read_fields<Map<str,str>>(val)?
+            for id in names.keys_view() {
+                let found=for t in shot.tracks {if t.id==id {break true}} else {false}
+                if !found {fail usage("cast references another shot")}
+                book_text(names.get(id) ?? "",128,true)?
+            }
+        } else if name=="moments" {
+            let moments=read_fields<Vec<NamedFrame>>(val)?
+            for item in moments {
+                if item.frame<shot.start || item.frame>=shot.end {fail usage("moment outside ${shot.id}")}
+                book_text(item.action,512,true)?
+            }
+        } else {
+            let text=read_fields<str>(val)?
+            if name=="certainty" {
+                if text!="unknown" && text!="possible" && text!="likely" && text!="confirmed" {fail usage("invalid certainty")}
+            } else if name=="route" {
+                if !route_ok(text) {fail usage("invalid reconstruction route")}
+            } else {
+                let known=for k in edit_fields() {if k==name {break true}} else {false}
+                if !known {fail usage("unknown decision field '$name'")}
+                book_text(text,if name=="note" {4096} else {512},false)?
+            }
+        }
+    }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Response {
+    id:str
+    revision:str
+    changes:Map<str,std.json.Value>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Answers {
+    version:u64
+    source_sha256:str
+    clock_sha256:str
+    answers:Vec<Response>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Amendment {
+    id:str
+    revision:str
+    changes:Map<str,std.json.Value>
+    by:str
+    after:str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Ledger {
+    version:u64
+    source_sha256:str
+    clock_sha256:str
+    decisions:Map<str,Map<str,std.json.Value>>
+    history:Vec<Amendment>
+}
+
+priv struct Revisions {
+    shots:Map<str,u64>=Map.new()
+    prefixes:Vec<str>=[]
+    ledger:Ledger
+}
+
+@derive(std.Json)
+priv struct SourceBeats {shots:Vec<std.json.Value>}
+
+priv fn revision_id(r:Revisions,sid:str) -> str fails {bloodshot.Error} {
+    let j=r.shots.get(sid) catch {e=>fail usage("unknown shot '$sid'")}
+    let fields=r.ledger.decisions.get(sid) ?? Map.new()
+    let text=book_json(as_field(fields)?,0)?
+    digest("${r.prefixes[j]}$text]")
+}
+
+priv fn record_change(mut r:Revisions,book:Production,item:Response,by:str) -> bool fails {bloodshot.Error} {
+    let id=item.id
+    let before=revision_id(r,id)?
+    if item.revision!=before {fail invalid_batch("stale review for $id")}
+    book_text(by,128,true)?
+    validate_fields(book.shots[r.shots.get(id) ?? 0],item.changes)?
+    if item.changes.len()==0 {return false}
+    let row=r.ledger.decisions.get(id) ?? Map.new()
+    for k in item.changes.keys_view() {row.insert(k.clone(),item.changes.get(k) ?? .Null)}
+    r.ledger.decisions.insert(id.clone(),move row)
+    let after=revision_id(r,id)?
+    if after==before {return false}
+    r.ledger.history.push(Amendment {id:id.clone(),revision:move before,changes:item.changes.clone(),by:by.clone(),after:move after})
+    true
+}
+
+priv fn revisions(root:str,b:Breakdown,book:Production,path:str) -> Revisions needs {std.sys.Fs} fails {bloodshot.Error} {
+    let r=Revisions {ledger:Ledger {version:1,decisions:Map.new(),history:[],source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone()}}
+    // Hash what the reader saw. Loading an older take into a struct can add
+    // optional defaults that were absent when its questions were issued.
+    let raw=if (try std.sys.Fs.lstat("$root/production.json")).is_ok() {
+        batch_json<SourceBeats>(member(root,"production.json")?)?
+    } else {read_fields<SourceBeats>(as_field(book)?)?}
+    if raw.shots.len()!=book.shots.len() {fail invalid_batch("shot list changed")}
+    let identity="{\"clock_sha256\":${std.json.encode(b.clock_sha256)},\"source_sha256\":${std.json.encode(b.source_sha256)}}"
+    for j in 0..book.shots.len() {
+        let s=book.shots[j]
+        let cues:Vec<Cue>=[]
+        for k in s.captions {
+            if k>=b.cues.len() {fail invalid_batch("missing cue for ${s.id}")}
+            cues.push(b.cues[k].clone())
+        }
+        let shot=book_json(raw.shots[j],0)?
+        let captions=book_json(as_field(cues)?,0)?
+        r.shots.insert(s.id.clone(),j)
+        r.prefixes.push("[$identity,$shot,$captions,")
+    }
+    if !path.is_empty() {
+        let saved=review_file<Ledger>(document(path,"decisions.json")?)?
+        batch_identity(b,saved.version,saved.source_sha256,saved.clock_sha256)?
+        for e in saved.history {
+            let item=Response {id:e.id.clone(),revision:e.revision.clone(),changes:e.changes.clone()}
+            if !record_change(mut r,book,item,e.by)? || e.after!=revision_id(r,e.id)? {
+                fail invalid_batch("review history was changed")
+            }
+        }
+        if book_json(as_field(r.ledger.decisions)?,0)?!=book_json(as_field(saved.decisions)?,0)? {
+            fail invalid_batch("review history does not reproduce these decisions")
+        }
+    }
+    move r
+}
+
+priv fn combine_answers(mut r:Revisions,b:Breakdown,book:Production,paths:Vec<str>,by:str)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let merged:Map<str,Map<str,std.json.Value>>=Map.new()
+    for path in paths {
+        let doc=review_file<Answers>(local_file(path)?)?
+        batch_identity(b,doc.version,doc.source_sha256,doc.clock_sha256)?
+        for item in doc.answers {
+            let id=item.id
+            let rev=revision_id(r,id)?
+            if item.changes.len()==0 {continue}
+            if item.revision!=rev {fail invalid_batch("stale review for $id")}
+            let row=merged.get(id) ?? Map.new()
+            for k in item.changes.keys_view() {
+                let val=item.changes.get(k) ?? .Null
+                if (try row.get(k)) is .Ok(old) && book_json(old,0)?!=book_json(val,0)? {
+                    fail invalid_batch("conflicting reviews of $id / $k")
+                }
+                row.insert(k.clone(),val.clone())
+            }
+            merged.insert(id.clone(),move row)
+        }
+    }
+    if merged.len()==0 {fail usage("no decisions in these answers")}
+    for id in merged.keys_view() {
+        let item=Response {id:id.clone(),revision:revision_id(r,id)?,changes:merged.get(id) ?? Map.new()}
+        let _=record_change(mut r,book,item,by)?
+    }
+}
+
+test "review revisions ignore object order and reject ambiguous keys" {
+    let raw=std.json.decode<std.json.Value>("{\"b\":[0.000012,-0.5],\"a\":{\"x\":1}}")?
+    assert book_json(raw,0)?=="{\"a\":{\"x\":1},\"b\":[1.2e-05,-0.5]}"
+    let collision=std.json.decode<std.json.Value>("{\"b\":1,\"b\":2}")?
+    assert (try book_json(collision,0)).is_err()
+    assert book_number("1.55e-8")=="1.55e-08"
+    assert book_number("0.0001")=="0.0001"
+}
+
+priv fn selected_cast(row:Map<str,std.json.Value>) -> Map<str,str> fails {bloodshot.Error} {
+    if (try row.get("cast")) is .Ok(names) {return read_fields<Map<str,str>>(names)?}
+    Map.new()
+}
+
+priv fn actor_tracks(root:str,p:Project,b:Breakdown,path:str,actor:str) -> Vec<str>
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let book=plan_hints(root,p,b)?
+    let r=revisions(root,b,book,path)?
+    let tracks:Vec<str>=[]
+    for s in book.shots {
+        let cast=selected_cast(r.ledger.decisions.get(s.id) ?? Map.new())?
+        for t in s.tracks {if (cast.get(t.id) ?? "")==actor {tracks.push(t.id.clone())}}
+    }
+    if tracks.is_empty() {fail usage("no reviewed tracks for this actor")}
+    move tracks
+}
+
+priv fn review_route(root:str,b:Breakdown,book:Production,path:str,prefs:Map<str,str>)
+    -> Directions needs {std.sys.Fs} fails {bloodshot.Error} {
+    let directions=Directions {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        preferred_route:.None,shots:Map.new()}
+    if (try prefs.get("route")) is .Ok(value) {directions.preferred_route=.Some(value.clone())}
+    if path.is_empty() {return move directions}
+    let r=revisions(root,b,book,path)?
+    for id in r.ledger.decisions.keys_view() {
+        let row=r.ledger.decisions.get(id) ?? Map.new()
+        directions.shots.insert(id.clone(),Direction {
+            route:string_field(row,"route"),title:string_field(row,"label"),action:string_field(row,"action"),
+            cast:selected_cast(row)?
+        })
+    }
+    move directions
+}

@@ -205,10 +205,11 @@ class Take:
         check(len(self.tracks) == sum(len(s["tracks"]) for s in self.shots.values()), "Duplicate track ID")
         self.decisions = {}
         self.history = []
+        self.review_flags = ["--reviewed", reviewed] if reviewed else []
         if reviewed:
-            from editorial import import_decisions
-
-            import_decisions(self, reviewed)
+            history = native("memory", self.root, *self.review_flags)
+            self.decisions = history["decisions"]
+            self.history = history["history"]
 
     def validate(self, obj):
         check(

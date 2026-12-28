@@ -40,26 +40,20 @@ fi
 if [[ ${1:-} == stack ]]; then
     "$root/scripts/verify-stack"
 fi
-if [[ ${1:-} == drive ]]; then
-    reviewed_actor=
-    for option in "$@"; do
-        case "$option" in
-            --actor|--reviewed|--actor=*|--reviewed=*) reviewed_actor=1 ;;
-        esac
-    done
-    if [[ -z ${reviewed_actor:-} ]]; then exec "$root/target/rea" "$@"; fi
-fi
-if [[ ${1:-} == plan || ${1:-} == remake-plan ]]; then
-    annotations=
-    for option in "$@"; do
-        case "$option" in
-            --workspace|--reviewed|--workspace=*|--reviewed=*) annotations=1 ;;
-        esac
-    done
-    if [[ -z ${annotations:-} ]]; then exec "$root/target/rea" "$@"; fi
-fi
+# Keep the picture, decisions and revision checks in one executable.
+# Only the external validator and optional speech annotations need adapters.
 case "${1:-}" in
-    study|drive|face-clip|review|apply-review|correct|prefs|memory|moments|sight|pdf|videomd|asr|stems|plan|models|remake-plan|capsule|capsule-draft|eval|diagnose|benchmark)
+    review|apply-review|correct|moments|videomd)
+        host=
+        for option in "$@"; do
+            case "$option" in
+                --check|--speech|--speech=*) host=1 ;;
+            esac
+        done
+        if [[ -z $host ]]; then exec "$root/target/rea" "$@"; fi ;;
+esac
+case "${1:-}" in
+    study|face-clip|review|apply-review|correct|moments|sight|pdf|videomd|asr|stems|models|capsule|capsule-draft|eval|diagnose|benchmark)
         interpreter="$root/target/studio/bin/python"
         [[ -x "$interpreter" ]] || interpreter=3.11
         command -v uv >/dev/null || { echo 'Install Astral uv to use the optional host tools.' >&2; exit 1; }

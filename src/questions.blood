@@ -1,0 +1,126 @@
+namespace rea
+
+@derive(std.Json)
+priv struct QuestionBook {
+    version:u64=1
+    source_sha256:str
+    clock_sha256:str
+    reader:str
+    title:str="Shot review"
+    fields:Vec<str>
+    routes:Vec<str>
+    certainty:Vec<str>
+    tasks:Vec<Map<str,std.json.Value>>=[]
+}
+
+// The reader sees track summaries and timing, never the whole track sample
+// array or paths supplied by a caller. Picture links are local fixed names.
+priv fn question(s:Beat,base:Shot,r:Revisions,c:Clock,b:Breakdown,j:u64,reader:str)
+    -> Map<str,std.json.Value> fails {bloodshot.Error} {
+    let row=r.ledger.decisions.get(s.id) ?? Map.new()
+    let fields=read_fields<Map<str,std.json.Value>>(as_field(s)?)?
+    let tracks:Vec<Map<str,std.json.Value>>=[]
+    for t in s.tracks {
+        let summary=read_fields<Map<str,std.json.Value>>(as_field(t)?)?
+        let _=summary.remove("samples")
+        tracks.push(move summary)
+    }
+    for key in ["captions","onset_ns","tracking_frame"] {let _=fields.remove(key)}
+    fields.insert("tracks",as_field(tracks)?)
+    let path=fields.remove("camera") ?? .Null
+    fields.insert("camera_path",move path)
+    fields.insert("key",as_field(chosen_key(row,s)?)?)
+    fields.insert("events",as_field(shot_events(c,b,s,row)?)?)
+    fields.insert("revision",as_field(revision_id(r,s.id)?)?)
+    fields.insert("decisions",as_field(row)?)
+    fields.insert("motion",as_field(base.motion)?)
+    fields.insert("lighting",as_field(base.lighting)?)
+    fields.insert("color",as_field(base.color)?)
+    fields.insert("evidence",as_field(base.evidence)?)
+    fields.insert("alternative",as_field("unknown capture method")?)
+    let paths:Vec<str>=[]
+    if reader!="text" {
+        for part in ["first","key","last"] {paths.push("frames/${j+1}-$part.png")}
+    }
+    fields.insert("pictures",as_field(paths)?)
+    move fields
+}
+
+priv fn video_review(root:str,out:str,b:Breakdown)
+    needs {std.tasks.Tasks,std.sys.Process,std.sys.Fs} fails {bloodshot.Error} {
+    let source=member(root,"master.mov")?
+    insist(verify_files(root,source,.Some(false))?)?
+    let cmd:Vec<str>=["-nostdin","-v","error","-xerror","-protocol_whitelist","file","-i",source.clone(),"-map","0:v:0"]
+    if b.audio_included {
+        let (ok,_)=sound_verdict(root,source,false)?
+        if !ok {fail invalid_batch("the review mix differs from this take")}
+        cmd.push("-map")
+        cmd.push("0:a:0")
+    }
+    for word in ["-map_metadata","-1","-map_chapters","-1","-vf",
+        "scale=w=960:h=960:force_original_aspect_ratio=decrease:force_divisible_by=2",
+        "-c:v","libx264","-pix_fmt","yuv420p","-preset","veryfast","-crf","18",
+        "-fps_mode","passthrough","-c:a","aac","-movflags","+faststart","-n","$out/review.mp4"] {
+        cmd.push(word.clone())
+    }
+    let _=tool("ffmpeg",move cmd,1048576)?
+}
+
+priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,reader:str,options:BookArgs)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let data=QuestionBook {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        reader:reader.clone(),title:options.title.clone(),fields:edit_fields(),routes:["shapes","layers","tracked plate","plate","Baku","typography","manual"],
+        certainty:["unknown","possible","likely","confirmed"]}
+    let answers=Answers {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),answers:[]}
+    for j in 0..book.shots.len() {
+        let s=book.shots[j]
+        data.tasks.push(question(s,b.shots[j],r,c,b,j,reader)?)
+        answers.answers.push(Response {id:s.id.clone(),revision:revision_id(r,s.id)?,changes:Map.new()})
+    }
+    bloodshot.write_text_file("$out/review_tasks.json",std.json.encode_pretty(data))?
+    bloodshot.write_text_file("$out/review_answers.json",std.json.encode_pretty(answers))?
+    let safe=std.json.encode(data).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
+    // Substitute into the trusted template before including user text.
+    // In particular, literal template markers inside a label are inert.
+    if options.standalone {single_review(out,safe,if reader=="text" {0} else {book.shots.len()})?}
+    else {
+        let view=QUESTION_VIEW.replace("@@STILLS@@","[]").replace("@@PAYLOAD@@",safe)
+        bloodshot.write_text_file("$out/report.html",view)?
+    }
+}
+
+// Keep peak working memory bounded by a single full-resolution picture.
+// Oversize books are still available as a directory with linked stills.
+priv fn single_review(out:str,json:str,count:u64) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let parts=QUESTION_VIEW.split("@@STILLS@@")
+    if parts.len()!=2 || !parts[1].contains("@@PAYLOAD@@") {fail invalid_batch("invalid review template")}
+    try {
+        let fd=std.sys.Fs.open("$out/report.html",.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd,std.bytes.of_str(parts[0]))?
+        std.sys.Fs.write_all(fd,b"[")?
+        let size=0u64
+        for i in 0..count {
+            for tag in ["first","key","last"] {
+                let name="$out/frames/${i+1}-$tag.png"
+                let length=std.sys.Fs.stat(name)?.len
+                if length>201326592-size {
+                    fail usage("embedded images exceed 256 MiB. Omit --standalone to write a folder")
+                }
+                let bytes=std.sys.Fs.read(name)?
+                if bytes.len()!=length || length<24 || bytes[0]!=137 || bytes[1]!=80 || bytes[2]!=78 || bytes[3]!=71 {
+                    fail invalid_batch("bad PNG for shot ${i+1}")
+                }
+                if size!=0 {std.sys.Fs.write_all(fd,b",")?}
+                size+=length
+                let encoded=std.enc.base64_str(bytes,.Standard)
+                std.sys.Fs.write_all(fd,std.bytes.of_str("\"$encoded\""))?
+            }
+        }
+        std.sys.Fs.write_all(fd,b"]")?
+        std.sys.Fs.write_all(fd,std.bytes.of_str(parts[1].replace("@@PAYLOAD@@",json)))?
+    } catch {
+        std.sys.IoError {..}=>fail bloodshot.err(.Io,"cannot read pictures or write the review")
+        bloodshot.Error {kind,detail}=>fail bloodshot.err(kind,detail)
+    }
+}

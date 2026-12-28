@@ -58,6 +58,8 @@ priv struct FitOptions {
 }
 
 priv struct Drive {
+    actor:str=""
+    reviewed:str=""
     tracks:Vec<str>=[]
     path:str=""
     source:str=""
@@ -90,7 +92,7 @@ priv const DRIVE_HELP:str="""
     --dry-run          check the path and write a plan without rendering
 
     Repeat --track for successive appearances. RGB is six hexadecimal digits.
-    Resolving a name from review history requires the local review adapter.
+    A named actor needs the verified review history for this take.
     """
 
 priv fn read_drive(args:Vec<str>) -> Drive fails {bloodshot.Error} {
@@ -110,6 +112,8 @@ priv fn read_drive(args:Vec<str>) -> Drive fails {bloodshot.Error} {
         match flag {
             "-o" | "--output"=> job.output=value.clone()
             "--track"=> job.tracks.push(value.clone())
+            "--actor"=> {if !job.actor.is_empty() {fail usage(DRIVE_HELP)};job.actor=value.clone()}
+            "--reviewed"=> {if !job.reviewed.is_empty() {fail usage(DRIVE_HELP)};job.reviewed=value.clone()}
             "--path"=> job.path=value.clone()
             "--source"=> job.source=value.clone()
             "--mask"=> job.mask=value.clone()
@@ -136,7 +140,10 @@ priv fn read_drive(args:Vec<str>) -> Drive fails {bloodshot.Error} {
             _=>fail usage("unknown drive option '$flag'")
         }
     }
-    if job.output.is_empty() || job.tracks.is_empty()==job.path.is_empty() || fills!=1 {fail usage(DRIVE_HELP)}
+    if job.actor.is_empty()!=job.reviewed.is_empty() {fail usage("use --actor together with --reviewed")}
+    let one=if job.actor.is_empty() {job.tracks.is_empty()!=job.path.is_empty()}
+        else {job.tracks.is_empty() && job.path.is_empty()}
+    if job.output.is_empty() || !one || fills!=1 {fail usage(DRIVE_HELP)}
     if job.art.is_empty() && !job.poses.is_empty() {fail usage("--poses requires --art")}
     let f=job.options
     if !(f.scale>0.0 && f.scale<=128.0) || f.dx.unsigned_abs()>262144 || f.dy.unsigned_abs()>262144 ||
@@ -334,6 +341,7 @@ priv fn drive_actor(args:Vec<str>)
     let b=load_breakdown(root)?
     check_pair(p,b)?
     if b.measure_only {fail usage("a measure-only study has no recovery data")}
+    if !job.actor.is_empty() {job.tracks=actor_tracks(batch_dir(root)?,p,b,job.reviewed,job.actor)?}
     let data=select_path(job,p,b)?
     if job.strict && !data.issues.is_empty() {fail usage("Review uncertain tracks before strict rendering")}
     let source=local_file(if job.source.is_empty() {"$root/master.mov"} else {job.source})?

@@ -3,7 +3,6 @@
 import bisect
 import html
 import json
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -13,7 +12,6 @@ from common import (
     Take,
     arguments,
     check,
-    digest,
     directory,
     inside,
     integer,
@@ -45,37 +43,20 @@ TEXT = (
     "reason",
     "note",
 )
-ROUTES = ("shapes", "layers", "tracked plate", "plate", "Baku", "typography", "manual")
-CERTAINTY = ("unknown", "possible", "likely", "confirmed")
-FIELDS = (*TEXT, "key", "cast", "route", "certainty", "moments")
-PREFERENCES = {
-    "reader": ("text", "pictures", "video"),
-    "route": ROUTES,
-    "sound": ("silent", "included"),
-    "captions": ("sidecar", "burn"),
-    "reviewer": (),
-    "note": (),
-}
 
 
 def configure(p, cmd):
-    if cmd == "prefs":
-        p.add_argument("--workspace", type=Path, required=True, help="private production workspace")
-        p.add_argument("key", choices=tuple(PREFERENCES), nargs="?")
-        p.add_argument("value", nargs="?")
-        p.add_argument("--unset", action="store_true")
-    elif cmd == "sight":
+    if cmd == "sight":
         p.add_argument("-o", "--output", required=True, type=Path)
         p.add_argument("--test", type=Path, help="score a challenge created earlier")
         p.add_argument("--order", help="visual sequence, e.g. circle,square,line")
         p.add_argument("--beeps", type=int)
     else:
-        arguments(p, review=True, output=cmd not in ("videomd", "memory"))
+        arguments(p, review=True, output=cmd != "videomd")
         if cmd in ("review", "apply-review", "correct", "moments", "pdf"):
             p.add_argument("--speech", type=Path, help="source-bound speech.json from rea asr PROJECT")
-        if cmd in ("videomd", "memory"):
-            p.add_argument("-o", "--output", type=Path)
         if cmd == "videomd":
+            p.add_argument("-o", "--output", type=Path)
             p.add_argument(
                 "--check", action="store_true", help="validate the existing or regenerated package"
             )
@@ -88,7 +69,8 @@ def configure(p, cmd):
             p.add_argument("answers", nargs="+", type=Path)
         if cmd == "review":
             p.add_argument("--workspace", type=Path)
-            p.add_argument("--reader", choices=PREFERENCES["reader"])
+            p.add_argument("--title")
+            p.add_argument("--reader", choices=("text", "pictures", "video"))
         if cmd == "pdf":
             p.add_argument("--title", default="Shot review", help="short title for the printed book")
             p.add_argument("--font", type=Path, help="optional local fallback font for additional scripts")
@@ -107,140 +89,6 @@ def safe_text(value, limit=512):
         f"Expected text up to {limit} bytes",
     )
     return value.strip()
-
-
-def validate_changes(shot, changes):
-    check(isinstance(changes, dict) and changes.keys() <= set(FIELDS), "Unknown decision field")
-    for field, value in changes.items():
-        if field == "key":
-            integer(value, shot["start"], shot["end"] - 1, "key frame")
-        elif field == "cast":
-            tracks = {t["id"] for t in shot["tracks"]}
-            check(isinstance(value, dict) and value.keys() <= tracks, "Cast references another shot")
-            for name in value.values():
-                check(safe_text(name, 128), "Use a nonempty cast name")
-        elif field == "moments":
-            check(isinstance(value, list), "Expected a list of editorial moments")
-            for m in value:
-                check(
-                    type(m) is dict and set(m) == {"frame", "action"} and safe_text(m["action"]),
-                    "Moments need a frame and action",
-                )
-                integer(m["frame"], shot["start"], shot["end"] - 1, "moment")
-        elif field == "certainty":
-            check(value in CERTAINTY, "Invalid certainty")
-        elif field == "route":
-            check(value in ROUTES, "Invalid reconstruction route")
-        else:
-            safe_text(value, 4096 if field == "note" else 512)
-
-
-def revision(take, sid):
-    s = take.shot(sid)
-    return digest([take.ids, s, [take.b["cues"][k] for k in s["captions"]], take.decisions.get(sid, {})])
-
-
-def record_change(take, item, by):
-    sid, expected, changes = item["id"], item["revision"], item["changes"]
-    shot = take.shot(sid)
-    check(expected == revision(take, sid), f"Stale review for {sid}. Reload the latest reviewed package")
-    validate_changes(shot, changes)
-    check(safe_text(by, 128), "Name this review")
-    if not changes:
-        return
-    prior = take.decisions.get(sid, {})
-    merged = prior | changes
-    if merged != prior:
-        take.decisions[sid] = merged
-        take.history.append(
-            {"id": sid, "revision": expected, "changes": changes, "by": by, "after": revision(take, sid)}
-        )
-
-
-def import_decisions(take, path):
-    path = Path(path)
-    doc = load(inside(path, "decisions.json") if path.is_dir() else path)
-    take.validate(doc)
-    for item in doc["history"]:
-        record_change(take, item, item["by"])
-    check(
-        doc["history"] == take.history and doc["decisions"] == take.decisions,
-        "Review history does not reproduce those decisions. Use apply-review for new edits",
-    )
-
-
-def apply(take, args, command):
-    if command == "correct":
-        row = {}
-        for item in args.set:
-            field, sep, value = item.partition("=")
-            check(sep and field in FIELDS and field not in row, f"Invalid or duplicate field {field!r}")
-            row[field] = json.loads(value) if field in ("cast", "moments", "key") else value
-        record_change(take, dict(id=args.shot, revision=revision(take, args.shot), changes=row), args.by)
-        return
-    merged = {}
-    for filename in args.answers:
-        doc = load(filename)
-        take.validate(doc)
-        check(set(doc) == {"version", "source_sha256", "clock_sha256", "answers"}, "Unexpected answer fields")
-        for item in doc["answers"]:
-            check(set(item) == {"id", "revision", "changes"}, "Expected shot ID, revision and changes")
-            sid = item["id"]
-            take.shot(sid)
-            if not item["changes"]:
-                continue
-            check(item["revision"] == revision(take, sid), f"Stale review for {sid}")
-            validate_changes(take.shot(sid), item["changes"])
-            fields = merged.setdefault(sid, {})
-            for key, value in item["changes"].items():
-                check(key not in fields or fields[key] == value, f"Conflicting reviews of {sid} / {key}")
-                fields[key] = value
-    check(merged, "No decisions in the submitted answers")
-    for sid, changes in merged.items():
-        record_change(take, dict(id=sid, revision=revision(take, sid), changes=changes), args.by)
-
-
-def read_prefs(path):
-    if not path:
-        return {}
-    file = Path(path).resolve() / "preferences.json"
-    if not file.exists():
-        return {}
-    check(not file.is_symlink(), "Preferences must be local to this workspace")
-    doc = load(file)
-    check(doc.get("version") == 1 and set(doc["preferences"]) <= PREFERENCES.keys(), "Invalid preferences")
-    for key, value in doc["preferences"].items():
-        check(
-            safe_text(value) and (not PREFERENCES[key] or value in PREFERENCES[key]), f"Bad setting for {key}"
-        )
-    return doc["preferences"]
-
-
-def preferences(args):
-    import fcntl
-
-    root = args.workspace.resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    check(args.key or not args.unset, "--unset requires a key")
-    if args.value is None and not args.unset:
-        values = read_prefs(root)
-        return {args.key: values.get(args.key)} if args.key else values
-    check(args.key and (not args.unset or args.value is None), "Use KEY VALUE or KEY --unset")
-    with (root / ".preferences.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        values = read_prefs(root)
-        if args.unset:
-            values.pop(args.key, None)
-        else:
-            value = safe_text(args.value)
-            options = PREFERENCES[args.key]
-            check(value and (not options or value in options), f"Allowed values for {args.key} are {options}")
-            values[args.key] = value
-        with tempfile.TemporaryDirectory(dir=root) as scratch:
-            temp = Path(scratch) / "preferences.json"
-            save(temp, {"version": 1, "preferences": values})
-            temp.replace(root / temp.name)
-    return values
 
 
 def speech_for(take, path):
@@ -321,41 +169,10 @@ def speech_for(take, path):
 
 
 def citations(take, shot, speech):
-    sid = shot["id"]
-    notes = take.decisions.get(sid, {})
-    start, end = shot["start"], shot["end"]
-    key = notes.get("key", shot["key"])
-    marks = [{"kind": "start", **take.moment(start)}, {"kind": "key", **take.moment(key)}]
-    if shot["peak_change"] > 0:
-        peak = shot["peak"]
-        marks.append(
-            dict(
-                kind="visual change",
-                before=peak - 1,
-                after=min(end - 1, peak + 1),
-                score=shot["peak_change"],
-                **take.moment(peak),
-            )
-        )
-    for t in shot["onset_ns"]:
-        marks.append(dict(kind="sound attack", frame=bisect.bisect_right(take.times, t) - 1, time_ns=t))
-    for m in notes.get("moments", []):
-        marks.append(dict(kind="reviewed", action=m["action"], **take.moment(m["frame"])))
-    for i in range(start + 1, end):
-        if take.frames[i - 1]["source_sha256"] == take.frames[i]["source_sha256"]:
-            if i == start + 1 or take.frames[i - 2]["source_sha256"] != take.frames[i]["source_sha256"]:
-                hold_start = i - 1
-            if i + 1 == end or take.frames[i]["source_sha256"] != take.frames[i + 1]["source_sha256"]:
-                marks.append(
-                    dict(
-                        kind="hold",
-                        end=i + 1,
-                        duration_ns=take.times[i + 1] - take.times[hold_start],
-                        **take.moment(hold_start),
-                    )
-                )
-    captions = [dict(take.b["cues"][k], kind="caption") for k in shot["captions"]]
-    for cue in captions + speech.get(sid, []):
+    # Native events use the same clock, shot boundaries and revisions in
+    # both the standalone executable and optional speech/PDF work.
+    marks = [{k: v for k, v in event.items() if v is not None} for event in shot["events"]]
+    for cue in speech.get(shot["id"], []):
         if (cue["end_ns"] <= shot["start_ns"] and cue["start_ns"] < shot["start_ns"]) or cue[
             "start_ns"
         ] >= shot["end_ns"]:
@@ -379,101 +196,33 @@ def citations(take, shot, speech):
                 continues=cue["end_ns"] > shot["end_ns"],
             )
         )
-    marks.append(dict(kind="close", **take.moment(end - 1)))
     return sorted(marks, key=lambda row: row["time_ns"])
 
 
+def questions(take):
+    if not hasattr(take, "_questions"):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch) / "brief"
+            native("review", take.root, *take.review_flags, "--reader", "text", "-o", root)
+            take._questions = load(root / "review_tasks.json")
+    return take._questions
+
+
 def tasks(take, speech):
-    for s, base in zip(take.shots.values(), take.b["shots"]):
-        sid = s["id"]
-        decisions = take.decisions.get(sid, {})
-        indexed = {
-            key: s[key]
-            for key in (
-                "id",
-                "start",
-                "end",
-                "start_ns",
-                "end_ns",
-                "peak",
-                "role_hint",
-                "medium_hint",
-                "route",
-                "boundary_hint",
-                "review",
-                "holds",
-                "tracking",
-                "base_exact",
-                "changed_fraction",
-                "detail_bytes",
-            )
-        }
-        indexed.update(
-            key=decisions.get("key", s["key"]),
-            revision=revision(take, sid),
-            decisions=decisions,
-            events=citations(take, s, speech),
-            evidence=base["evidence"],
-            motion=base["motion"],
-            camera_path=s.get("camera"),
-            lighting=base["lighting"],
-            color=base["color"],
-            alternative="unknown capture method",
-            tracks=[{key: value for key, value in t.items() if key != "samples"} for t in s["tracks"]],
-        )
-        yield indexed
+    for shot in questions(take)["tasks"]:
+        yield {**shot, "events": citations(take, shot, speech)}
 
 
-def marks(take):
-    rows = []
-    for shot, base in zip(take.shots.values(), take.b["shots"]):
-        values = take.decisions.get(shot["id"], {})
-        notes = [values.get("note", base["note"])]
-        for field in (
-            "role",
-            "action",
-            "spoken",
-            "pose",
-            "gaze",
-            "contact",
-            "occlusion",
-            "camera",
-            "transition",
-            "medium",
-            "origin",
-            "alternative",
-            "certainty",
-            "reason",
-            "route",
-        ):
-            if values.get(field):
-                notes.append(f"{field.title()} — {values[field]}")
-        for tid, name in values.get("cast", {}).items():
-            notes.append(f"{tid} — {name}")
-        for m in values.get("moments", []):
-            notes.append(f"Frame {m['frame']} — {m['action']}")
-        rows.append(
-            dict(
-                start=shot["start"],
-                key=values.get("key", shot["key"]),
-                label=values.get("label", base["label"]),
-                note="\n".join(filter(None, notes)),
-            )
-        )
-    return {"version": 1, "source_sha256": take.ids["source_sha256"], "shots": rows}
+def move_book(folder, out):
+    for item in folder.iterdir():
+        check(not (out / item.name).exists(), f"Conflicting book entry {item.name}")
+        item.rename(out / item.name)
 
 
 def write_index(take, out):
-    # The native exporter also reads older projects. Keep picture paths valid
-    # even if an editor chooses a new representative frame.
-    review = marks(take)
     with tempfile.TemporaryDirectory(dir=out) as scratch:
-        index, source = Path(scratch) / "book", Path(scratch) / "marks.json"
-        save(source, review)
-        native("index", take.root, "-o", index, "--review", source)
-        for item in index.iterdir():
-            item.rename(out / item.name)
-    save(out / "decisions.json", take.record(decisions=take.decisions, history=take.history))
+        native("videomd", take.root, *take.review_flags, "-o", Path(scratch) / "book")
+        move_book(Path(scratch) / "book", out)
 
 
 def check_book(out):
@@ -511,83 +260,26 @@ def json_script(value):
     )
 
 
-def page(take, out, args, speech, editing, extras=None):
-    rows = list(tasks(take, speech))
-    if extras:
-        for row in rows:
-            row["extras"] = extras[row["id"]]
-    prefs = read_prefs(getattr(args, "workspace", None))
-    reader = getattr(args, "reader", None) or prefs.get("reader", "pictures")
-    if editing:
-        (out / "frames").mkdir()
-        source = None
-        if reader != "text":
-            picks = {i for s in rows for i in [s["start"], s["key"], s["end"] - 1]}
-            if (take.root / "master.mov").exists():
-                with tempfile.TemporaryDirectory(dir=out) as scratch:
-                    source = take.master()
-                    extract(source, Path(scratch), picks, edge=800)
-                    for j, s in enumerate(rows, 1):
-                        for name, i in [("first", s["start"]), ("key", s["key"]), ("last", s["end"] - 1)]:
-                            shutil.copyfile(Path(scratch) / f"f{i}.png", out / f"frames/{j}-{name}.png")
-            else:
-                for j, (s, base) in enumerate(zip(rows, take.b["shots"]), 1):
-                    for name in ("first", "key", "last"):
-                        path = f"frames/{j}-{name}.png"
-                        if name == "key" and base["key"] != s["key"]:
-                            native("frame", take.root, s["key"], "-o", out / path)
-                        else:
-                            shutil.copyfile(inside(take.root, path), out / path)
-        if reader == "video":
-            from common import decode
-
-            check((take.root / "master.mov").exists(), "Video review requires a verified master")
-            decode(
-                "-i",
-                source,
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a:0?",
-                "-map_metadata",
-                "-1",
-                "-vf",
-                "scale=w=960:h=960:force_original_aspect_ratio=decrease:force_divisible_by=2",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "18",
-                "-fps_mode",
-                "passthrough",
-                "-c:a",
-                "aac",
-                "-movflags",
-                "+faststart",
-                "-n",
-                out / "review.mp4",
-            )
-    for j, s in enumerate(rows, 1):
-        s["pictures"] = (
-            [] if reader == "text" else [f"frames/{j}-{key}.png" for key in ("first", "key", "last")]
-        )
-    payload = take.record(
-        reader=reader,
-        tasks=rows,
-        fields=list(TEXT),
-        routes=ROUTES,
-        certainty=CERTAINTY,
-        title=getattr(args, "title", "") or "Shot review",
-    )
+def illustrated(out, payload):
     save(out / "review_tasks.json", payload)
-    answers = take.record(answers=[dict(id=s["id"], revision=s["revision"], changes={}) for s in rows])
-    save(out / "review_answers.json", answers)
     data = (Path(__file__).parent / "review.html").read_text()
-    (out / "report.html").write_text(data.replace("@@PAYLOAD@@", json_script(payload)))
-    return {"shots": len(rows), "reader": reader, "reviews": len(take.history)}
+    (out / "report.html").write_text(
+        data.replace("@@STILLS@@", "[]").replace("@@PAYLOAD@@", json_script(payload))
+    )
+
+
+def page(take, out, args, speech, extras):
+    rows = list(tasks(take, speech))
+    for j, row in enumerate(rows, 1):
+        row["extras"] = extras[row["id"]]
+        row["pictures"] = [f"frames/{j}-{key}.png" for key in ("first", "key", "last")]
+    payload = dict(questions(take), tasks=rows, reader="pictures", title=args.title or "Shot review")
+    illustrated(out, payload)
+    save(
+        out / "review_answers.json",
+        take.record(answers=[dict(id=s["id"], revision=s["revision"], changes={}) for s in rows]),
+    )
+    return {"shots": len(rows), "reader": "pictures", "reviews": len(take.history)}
 
 
 def moments(take, args):
@@ -932,8 +624,6 @@ def print_book(take, args, prepared=None):
 def execute(command, args):
     if command == "sight":
         return sight(args)
-    if command == "prefs":
-        return preferences(args)
     if command == "videomd" and not args.output:
         check(args.check and not args.reviewed, "Choose --check or regenerate with -o DIRECTORY")
         return check_book(args.take)
@@ -942,19 +632,35 @@ def execute(command, args):
         return print_book(take, args)
     if command == "moments":
         return moments(take, args)
-    if command == "memory":
-        result = take.record(decisions=take.decisions, history=take.history)
-        if args.output:
-            with single(args.output) as out:
-                save(out, result)
-        return result
     with directory(args.output) as out:
-        if command == "review":
-            return page(take, out, args, speech_for(take, args.speech), True)
-        if command in ("correct", "apply-review"):
-            apply(take, args, command)
-        write_index(take, out)
         if command == "videomd":
-            return check_book(out) if args.check else {"shots": len(take.shots)}
-        result = page(take, out, args, speech_for(take, args.speech), False)
-        return {**result, **check_book(out)}
+            write_index(take, out)
+            return check_book(out)
+        speech = speech_for(take, args.speech)
+        flags = [*take.review_flags]
+        if command == "review":
+            if args.title is not None:
+                flags += ["--title", args.title]
+            if args.reader:
+                flags += ["--reader", args.reader]
+            if args.workspace:
+                flags += ["--workspace", args.workspace]
+        else:
+            flags += ["--by", args.by]
+            if command == "correct":
+                flags.append(args.shot)
+                for entry in args.set:
+                    flags.extend(["--set", entry])
+            else:
+                flags.extend(args.answers)
+        with tempfile.TemporaryDirectory(dir=out) as scratch:
+            folder = Path(scratch) / "review"
+            result = native(command, take.root, *flags, "-o", folder)
+            move_book(folder, out)
+        payload = load(out / "review_tasks.json")
+        for row in payload["tasks"]:
+            row["events"] = citations(take, row, speech)
+        illustrated(out, payload)
+        if command != "review":
+            result.update(check_book(out))
+        return result

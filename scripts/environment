@@ -57,7 +57,7 @@ fi
 # Check again after taking the compiler lock. Concurrent commands on a fresh
 # checkout should not queue a full link for each waiting process.
 rea_needs_build() {
-    [[ ! -x "$root/target/rea" ]] ||
+    [[ ! -x "$root/target/rea" || "$root/scripts/studio/review.html" -nt "$root/target/rea" ]] ||
         [[ -n "$(find "$root/src" "$root/scripts" "$root/baku/rea3d" "$root/baku/revision" \
             -path "$root/scripts/studio" -prune -o -newer "$root/target/rea" -print -quit)" ]]
 }

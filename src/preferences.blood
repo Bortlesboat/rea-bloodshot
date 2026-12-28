@@ -1,0 +1,88 @@
+namespace rea
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Workspace {
+    version:u64
+    preferences:Map<str,str>
+}
+
+priv fn known_setting(name:str) -> bool {
+    name=="reader" || name=="route" || name=="sound" || name=="captions" || name=="reviewer" || name=="note"
+}
+
+priv fn setting(name:str,value:str) fails {bloodshot.Error} {
+    book_text(value,512,true)?
+    let ok=match name {
+        "reader"=>value=="text" || value=="pictures" || value=="video"
+        "route"=>route_ok(value)
+        "sound"=>value=="silent" || value=="included"
+        "captions"=>value=="sidecar" || value=="burn"
+        "note" | "reviewer"=>true
+        _=>false
+    }
+    if !ok {fail usage("invalid value for preference '$name'")}
+}
+
+priv fn workspace_defaults(path:str) -> Map<str,str> needs {std.sys.Fs} fails {bloodshot.Error} {
+    if path.is_empty() || !(try std.sys.Fs.lstat(path)).is_ok() {return Map.new()}
+    let root=batch_dir(path)?
+    if !(try std.sys.Fs.lstat("$root/preferences.json")).is_ok() {return Map.new()}
+    let doc=review_file<Workspace>(member(root,"preferences.json")?)?
+    if doc.version!=1 {fail usage("invalid preferences version")}
+    for name in doc.preferences.keys_view() {setting(name,doc.preferences.get(name) ?? "")?}
+    doc.preferences.clone()
+}
+
+priv fn workspace_cli(args:Vec<str>) needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} fails {bloodshot.Error} {
+    let help="rea prefs --workspace DIRECTORY [reader|route|sound|captions|reviewer|note [VALUE|--unset]]"
+    if args.len()==2 && (args[1]=="-h" || args[1]=="--help") {bloodshot.measure_stdout("$help\n")?;return}
+    let path=""
+    let items:Vec<str>=[]
+    let unset=false
+    let i=1u64
+    while i<args.len() {
+        let s=args[i]
+        if s=="--workspace" && path.is_empty() {path=flag_value(args,i)?;i+=1}
+        else if s=="--unset" && !unset {unset=true}
+        else if !s.starts_with("-") {items.push(s.clone())}
+        else {fail usage(help)}
+        i+=1
+    }
+    if path.is_empty() || items.len()>2 || (unset && items.len()!=1) || (!items.is_empty() && !known_setting(items[0])) {
+        fail usage(help)
+    }
+    if !unset && items.len()<2 {
+        let prefs=workspace_defaults(path)?
+        let text=if items.is_empty() {std.json.encode(prefs)} else {
+            let key=items[0]
+            let val=if (try prefs.get(key)) is .Ok(v) {std.json.encode(v)} else {"null"}
+            "{${std.json.encode(key)}:$val}"
+        }
+        bloodshot.measure_stdout("$text\n")?
+        return
+    }
+    let name=items[0]
+    if !unset {setting(name,items[1])?}
+    let _=std.sys.Fs.make_dir_all(path) catch {e=>fail bloodshot.err(.Io,"cannot create workspace")}
+    let root=batch_dir(path)?
+    let fd=std.sys.Fs.open("$root/.preferences.lock",.ReadWriteCreateNoFollow) catch {e=>fail invalid_batch("invalid preference lock")}
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd,.Exclusive) catch {e=>fail bloodshot.err(.Io,"cannot lock preferences")}
+    let doc=Workspace {version:1,preferences:workspace_defaults(root)?}
+    if unset {let _=doc.preferences.remove(name)} else {doc.preferences.insert(name.clone(),items[1].trim())}
+    let tmp=scratch(root)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    bloodshot.write_text_file("$tmp/preferences",std.json.encode_pretty(doc))?
+    std.sys.Fs.rename("$tmp/preferences","$root/preferences.json") catch {e=>fail bloodshot.err(.Io,"cannot save workspace")}
+    bloodshot.measure_stdout("${std.json.encode(doc.preferences)}\n")?
+}
+
+test "workspace preferences are scoped, typed and bounded" {
+    setting("captions","sidecar")?
+    setting("reviewer","金")?
+    assert (try setting("reader","movie")).is_err()
+    assert (try setting("route","remote")).is_err()
+    assert (try setting("sound","")).is_err()
+    assert (try setting("script","extra")).is_err()
+}

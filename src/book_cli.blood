@@ -1,0 +1,203 @@
+namespace rea
+
+priv const NOTES_HELP:str="""
+    rea review TAKE -o DIR [--reader text|pictures|video] [--workspace DIR] [--title TEXT]
+    rea review TAKE --standalone -o BOOK.html [--reader text|pictures] [--title TEXT]
+    rea apply-review TAKE ANSWERS.json ... -o DIR [--by NAME]
+    rea correct TAKE sFRAME --set FIELD=VALUE [--set FIELD=VALUE] -o DIR [--by NAME]
+    rea memory TAKE [-o LEDGER.json]
+    rea videomd TAKE -o DIR
+    rea moments TAKE -o DIR [--pictures]
+
+    Reuse a saved history with --reviewed DIR or --reviewed decisions.json.
+    Optional speech alignment and the external VideoMD validator require setup-tools.
+"""
+
+priv struct BookArgs {
+    command:str
+    take:str=""
+    out:str=""
+    workspace:str=""
+    reader:str=""
+    reviewed:str=""
+    by:str="editor"
+    answers:Vec<str>=[]
+    fields:Vec<str>=[]
+    pictures:bool=false
+    standalone:bool=false
+    title:str="Shot review"
+}
+
+priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
+    let cmd=args[0]
+    let o=BookArgs {command:cmd.clone()}
+    let seen:Map<str,bool>=Map.new()
+    let i=1u64
+    while i<args.len() {
+        let f=args[i]
+        if !f.starts_with("-") {
+            if o.take.is_empty() {o.take=f.clone()} else {o.answers.push(f.clone())}
+            i+=1
+            continue
+        }
+        let key=if f=="--output" {"-o"} else {f.clone()}
+        if key!="--set" && seen.contains(key) {fail usage("duplicate $key")}
+        seen.insert(key.clone(),true)
+        if key=="--pictures" && cmd=="moments" {o.pictures=true;i+=1;continue}
+        if key=="--standalone" && cmd=="review" {o.standalone=true;i+=1;continue}
+        let val=flag_value(args,i)?
+        if key=="-o" {o.out=move val}
+        else if key=="--reviewed" {o.reviewed=move val}
+        else if key=="--workspace" && cmd=="review" {o.workspace=move val}
+        else if key=="--title" && cmd=="review" {book_text(val,512,true)?;o.title=move val}
+        else if key=="--reader" && cmd=="review" {setting("reader",val)?;o.reader=move val}
+        else if key=="--set" && cmd=="correct" {o.fields.push(move val)}
+        else if key=="--by" && (cmd=="correct" || cmd=="apply-review") {o.by=move val}
+        else {fail usage("unknown option '$f' for $cmd")}
+        i+=2
+    }
+    if o.take.is_empty() || (cmd!="memory" && o.out.is_empty()) {fail usage(NOTES_HELP)}
+    if cmd=="correct" {
+        if o.answers.len()!=1 || o.fields.is_empty() {fail usage(NOTES_HELP)}
+    } else if (cmd=="apply-review")==o.answers.is_empty() {fail usage(NOTES_HELP)}
+    move o
+}
+
+priv fn typed_changes(fields:Vec<str>) -> Map<str,std.json.Value> fails {bloodshot.Error} {
+    let changes:Map<str,std.json.Value>=Map.new()
+    for text in fields {
+        let split=text.find("=") ?? text.len()
+        if split==0 || split>=text.len() {fail usage("expected FIELD=VALUE")}
+        let field=text[0..split]
+        if changes.contains(field) {fail usage("duplicate field '$field'")}
+        let raw=text[split+1..]
+        let value=if field=="key" || field=="moments" || field=="cast" {
+            std.json.decode<std.json.Value>(raw) catch {e=>fail usage("expected JSON for $field")}
+        } else {std.json.Value.Str {value:raw.clone()}}
+        let _=book_json(value,0)?
+        changes.insert(field.clone(),move value)
+    }
+    move changes
+}
+
+priv fn chosen_key(row:Map<str,std.json.Value>,shot:Beat) -> u64 fails {bloodshot.Error} {
+    if (try row.get("key")) is .Ok(v) {return read_fields<u64>(v)?}
+    shot.key
+}
+
+priv fn named_frames(row:Map<str,std.json.Value>) -> Vec<NamedFrame> fails {bloodshot.Error} {
+    if (try row.get("moments")) is .Ok(v) {return read_fields<Vec<NamedFrame>>(v)?}
+    []
+}
+
+priv fn annotations(book:Production,b:Breakdown,r:Revisions) -> Review fails {bloodshot.Error} {
+    let review=Review {source_sha256:book.source_sha256.clone()}
+    for j in 0..book.shots.len() {
+        let s=book.shots[j]
+        let base=b.shots[j]
+        let row=r.ledger.decisions.get(s.id) ?? Map.new()
+        let label=string_field(row,"label") ?? base.label.clone()
+        let note=string_field(row,"note") ?? base.note.clone()
+        for pair in ["role Role","action Action","spoken Spoken","pose Pose","gaze Gaze","contact Contact",
+            "occlusion Occlusion","camera Camera","transition Transition","medium Medium","origin Origin",
+            "alternative Alternative","certainty Certainty","reason Reason","route Route"] {
+            let parts=pair.split(" ")
+            let value=string_field(row,parts[0]) ?? ""
+            if !value.is_empty() {
+                if !note.is_empty() {note.push("\n")}
+                note.push("${parts[1]} — $value")
+            }
+        }
+        let cast=selected_cast(row)?
+        for id in cast.keys_view() {
+            if !note.is_empty() {note.push("\n")}
+            let actor=cast.get(id) ?? ""
+            note.push("$id — $actor")
+        }
+        for m in named_frames(row)? {
+            if !note.is_empty() {note.push("\n")}
+            note.push("Frame ${m.frame} — ${m.action}")
+        }
+        review.shots.push(Mark {start:s.start,key:.Some(chosen_key(row,s)?),label:move label,note:move note})
+    }
+    move review
+}
+
+priv fn export_index(root:str,out:str,book:Production,b:Breakdown,r:Revisions)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    fails {bloodshot.Error} {
+    let tmp=scratch(output_parent(out)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let marks="$tmp/edit.json"
+    bloodshot.write_text_file(marks,std.json.encode(annotations(book,b,r)?))?
+    index_take(root,"$tmp/files",marks)?
+    bloodshot.write_text_file("$tmp/files/decisions.json",std.json.encode_pretty(r.ledger))?
+    commit_folder("$tmp/files",out)?
+}
+
+priv fn output_record<T:std.Json>(record:T,path:str) needs {std.sys.Fs,std.os.Libc} fails {bloodshot.Error} {
+    let tmp=scratch(output_parent(path)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    bloodshot.write_text_file("$tmp/data",std.json.encode_pretty(record))?
+    publish("$tmp/data",path)?
+}
+
+priv fn book_cli(args:Vec<str>)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    fails {bloodshot.Error} {
+    if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$NOTES_HELP\n")?;return}
+    let o=book_args(args)?
+    let root=batch_dir(o.take)?
+    let _=member(root,"scene.json")?
+    let _=member(root,"breakdown.json")?
+    let p=load_project(root)?
+    let b=load_breakdown(root)?
+    check_pair(p,b)?
+    let book=plan_hints(root,p,b)?
+    let r=revisions(root,b,book,o.reviewed)?
+    if o.command=="memory" {
+        if !o.out.is_empty() {output_record(r.ledger,o.out)?}
+        bloodshot.measure_stdout("${std.json.encode(r.ledger)}\n")?
+        return
+    }
+    if o.command=="correct" {
+        let id=o.answers[0]
+        let item=Response {id:id.clone(),revision:revision_id(r,id)?,changes:typed_changes(o.fields)?}
+        let _=record_change(mut r,book,item,o.by)?
+    } else if o.command=="apply-review" {combine_answers(mut r,b,book,o.answers,o.by)?}
+    let tmp=scratch(output_parent(o.out)?)?
+    defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let out="$tmp/review"
+    if o.command=="moments" {
+        let (count,stored)=moment_package(root,out,b,p.clock,book,r,o.pictures)?
+        commit_folder(out,o.out)?
+        bloodshot.measure_stdout("{\"events\":$count,\"frames\":$stored}\n")?
+        return
+    }
+    let prefs=workspace_defaults(o.workspace)?
+    let reader=if o.reader.is_empty() {prefs.get("reader") ?? "pictures"} else {o.reader.clone()}
+    if o.standalone && reader=="video" {fail usage("standalone review supports pictures or text")}
+    if o.command=="review" {
+        let _=prepare(out)?
+        if reader!="text" {
+            copy_picks(root,out,b,annotations(book,b,r)?)?
+            if reader=="video" {video_review(root,out,b)?}
+        }
+    } else {
+        export_index(root,out,book,b,r)?
+    }
+    if o.command!="videomd" {review_page(out,book,b,p.clock,r,reader,o)?}
+    if o.standalone {publish("$out/report.html",o.out)?}
+    else {commit_folder(out,o.out)?}
+    bloodshot.measure_stdout("{\"shots\":${book.shots.len()},\"reader\":\"$reader\",\"reviews\":${r.ledger.history.len()}}\n")?
+}
+
+test "editorial actions require named shots and typed values" {
+    let cmd=book_args(["correct","takes","s4","--set","action=frame = evidence","-o","next"])?
+    let fields=typed_changes(cmd.fields)?
+    assert string_field(fields,"action")==.Some("frame = evidence")
+    assert (try typed_changes(["cast={\"a\":\"A\",\"a\":\"B\"}"])).is_err()
+    assert (try book_args(["apply-review","takes","-o","next"])).is_err()
+    assert (try book_args(["correct","takes","s0","s4","--set","label=A","-o","next"])).is_err()
+    assert (try book_args(["memory","takes","--by","other"])).is_err()
+}

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 from common import Take, check, decode, directory, inside, load, local, native, save, sha
 from editorial import check_book, moments, page, print_book, speech_for, write_index
-from plans import make_plan
 from lettering import scan
 from sound import audio_input, stream, transcribe
 
@@ -195,7 +194,7 @@ def prepare(take, out, args):
         )
     save(pack / "timeline.json", take.record(captions=take.b["cues"], shots=timeline))
     details["captions"] = len(take.b["cues"])
-    details["review"] = page(take, out, args, speech, False, extra)
+    details["review"] = page(take, out, args, speech, extra)
     details["events"] = moments(
         take, SimpleNamespace(speech=args.speech, output=out / "story", pictures=False)
     )["events"]
@@ -203,12 +202,7 @@ def prepare(take, out, args):
         details["book"] = print_book(
             take, SimpleNamespace(**{**vars(args), "output": out / "shotbook.pdf"}), out
         )
-    make_plan(
-        take,
-        SimpleNamespace(
-            output=out / "plan", workspace=None, mode="exact", patch=None, burn_captions=False, silent=False
-        ),
-    )
+    native("plan", take.root, *take.review_flags, "-o", out / "plan")
     native("clean-paths", take.root, "-o", out / "proof")
     return details
 

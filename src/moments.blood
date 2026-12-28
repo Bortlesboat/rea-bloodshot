@@ -1,0 +1,136 @@
+namespace rea
+
+// Events stay in the original presentation clock, including partial cues
+// and a long hold that would otherwise look like one frame in a proxy.
+@derive(std.Json)
+priv struct Moment {
+    kind:str
+    frame:u64
+    time_ns:u64
+    end:Option<u64>=.None
+    duration_ns:Option<u64>=.None
+    before:Option<u64>=.None
+    after:Option<u64>=.None
+    score:Option<f64>=.None
+    action:Option<str>=.None
+    text:Option<str>=.None
+    end_ns:Option<u64>=.None
+    continues:Option<bool>=.None
+}
+
+priv fn shot_events(c:Clock,b:Breakdown,s:Beat,row:Map<str,std.json.Value>) -> Vec<Moment>
+    fails {bloodshot.Error} {
+    let key=chosen_key(row,s)?
+    let events:Vec<Moment>=[Moment {kind:"start",frame:s.start,time_ns:s.start_ns},Moment {kind:"key",frame:key,time_ns:c.ns(key)}]
+    if s.peak_change>0.0 && s.peak>s.start {
+        events.push(Moment {kind:"visual change",frame:s.peak,time_ns:c.ns(s.peak),score:.Some(s.peak_change),
+            before:.Some(s.peak-1),after:.Some(std.num.min(s.end-1,s.peak+1))})
+    }
+    if s.camera is .Some(path) {
+        for turn in path.turns {
+            if turn.frame<s.start || turn.frame>=s.end || turn.time_ns!=c.ns(turn.frame) {
+                fail invalid_batch("invalid turn in ${s.id}")
+            }
+            events.push(Moment {kind:"plate turn",frame:turn.frame,time_ns:turn.time_ns,action:.Some(turn.toward.clone())})
+        }
+    }
+    for t in s.onset_ns {
+        if t<s.start_ns || t>=s.end_ns {fail invalid_batch("sound event outside ${s.id}")}
+        events.push(Moment {kind:"sound attack",time_ns:t,frame:exposure_at(c,t)})
+    }
+    for m in named_frames(row)? {
+        events.push(Moment {kind:"reviewed",time_ns:c.ns(m.frame),frame:m.frame,action:.Some(m.action.clone())})
+    }
+    let first=s.start
+    while first<s.end {
+        let last=first+1
+        while last<s.end && b.frames[last].source_sha256==b.frames[first].source_sha256 {last+=1}
+        if last>first+1 {
+            events.push(Moment {kind:"hold",frame:first,time_ns:c.ns(first),end:.Some(last),duration_ns:.Some(c.ns(last)-c.ns(first))})
+        }
+        first=last
+    }
+    for id in s.captions {
+        let cue=b.cues[id]
+        if cue.end_ns<=s.start_ns || cue.start_ns>=s.end_ns {continue}
+        let t=std.num.max(s.start_ns,cue.start_ns)
+        events.push(Moment {kind:"caption",time_ns:t,frame:exposure_at(c,t),text:.Some(cue.text.clone()),
+            end_ns:.Some(std.num.min(s.end_ns,cue.end_ns)),continues:.Some(cue.end_ns>s.end_ns)})
+    }
+    events.push(Moment {kind:"close",frame:s.end-1,time_ns:c.ns(s.end-1)})
+    events.sort_by_key() {e=>e.time_ns}
+    move events
+}
+
+@derive(std.Json)
+priv struct StoryRow {
+    id:str
+    title:Option<str>
+    role:str
+    interpretation:str
+    action:Option<str>
+    events:Vec<Moment>
+}
+
+@derive(std.Json)
+priv struct StoryBook {
+    version:u64=1
+    source_sha256:str
+    clock_sha256:str
+    shots:Vec<StoryRow>=[]
+}
+
+priv fn story_text(mut text:str,line:StoryRow,pictures:bool) {
+    let name=line.title ?? line.role.clone()
+    text.push("\n## ${line.id} · ${page_text(name)} (${line.interpretation})\n\n")
+    if line.action is .Some(value) && !value.is_empty() {text.push("${page_text(value)}\n\n")}
+    for e in line.events {
+        let time=bloodshot.measure.fmt_f(e.time_ns.to_f64()/1000000000.0,3)
+        let label="F${e.frame} · ${time}s"
+        if pictures {label="[$label](frames/f${e.frame}.png)"}
+        let detail=e.text ?? (e.action ?? "")
+        if e.duration_ns is .Some(t) {detail="${bloodshot.measure.fmt_f(t.to_f64()/1000000000.0,3)}s"}
+        text.push("- $label · ${e.kind}")
+        if !detail.is_empty() {text.push(" ${page_text(detail)}")}
+        text.push("\n")
+    }
+}
+
+priv fn moment_package(root:str,out:str,b:Breakdown,c:Clock,book:Production,r:Revisions,pictures:bool)
+    -> (u64,u64) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let _=prepare(out)?
+    let data=StoryBook {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone()}
+    let text="# Story review\n\nTimes use the take clock. Structural hints need editorial review.\n"
+    let keep=Vec.filled(b.frames.len(),false)
+    let count=0u64
+    for s in book.shots {
+        let row=r.ledger.decisions.get(s.id) ?? Map.new()
+        let entry=StoryRow {id:s.id.clone(),title:string_field(row,"label"),role:string_field(row,"role") ?? s.role_hint.clone(),
+            interpretation:if row.contains("role") {"reviewed"} else {"candidate"},action:string_field(row,"action"),
+            events:shot_events(c,b,s,row)?}
+        count+=entry.events.len()
+        if pictures {
+            for e in entry.events {
+                keep[e.frame]=true
+                if e.before is .Some(a) {keep[a]=true}
+                if e.after is .Some(z) {keep[z]=true}
+            }
+        }
+        story_text(mut text,entry,pictures)
+        data.shots.push(move entry)
+    }
+    let picks:Vec<u64>=[]
+    if pictures {
+        for i in 0..keep.len() {if keep[i] {picks.push(i)}}
+        let src=member(root,"master.mov")?
+        require_alignment(c,probe(src)?,"master")?
+        let opt=Picks {output:"$out/frames"}
+        let area=window_of("",c)?
+        let index=ContactIndex {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+            time_base:[c.num,c.den],raster:[b.width,b.height],crop:[0,0,b.width,b.height],grid_tenths:false}
+        let _=collect_pictures(c,b,opt,picks,src,area,mut index)?
+    }
+    bloodshot.write_text_file("$out/moments.json",std.json.encode_pretty(data))?
+    bloodshot.write_text_file("$out/moments.md",text)?
+    (count,picks.len())
+}

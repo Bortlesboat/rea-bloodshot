@@ -12,25 +12,25 @@ small,.muted{color:#5a697e}.meta,figcaption,.stamp{font:12px/1.6 ui-monospace,mo
 #state{margin-left:auto}button,select,input,textarea{color:inherit;font:inherit;background:white;border:1px solid #b7c3d1;border-radius:7px;padding:8px 10px;min-width:0}
 button,select{cursor:pointer}select{appearance:auto;padding-right:12px}button.primary:disabled{background:#e1e7ef;border-color:#e1e7ef;color:#526479;cursor:default}button:hover{background:#ecf2ff}button:disabled{cursor:default;color:#8a97ac}button.primary{background:var(--accent);border-color:var(--accent);color:white;font-weight:600;padding-inline:18px}
 button.primary:enabled:hover{background:#103caa}button:focus-visible,:focus-visible{outline:3px solid #70b9ff;outline-offset:2px}
-main{max-width:1720px;margin:0 auto;display:grid;grid-template-columns:185px minmax(0,1fr) minmax(295px,24vw);gap:30px;padding:28px 4vw 80px}
-nav{position:sticky;top:18px;align-self:start;max-height:calc(100vh - 36px);overflow-y:auto}
-nav button{display:block;text-align:left;border:0;background:transparent;width:100%;padding:10px 12px;margin-bottom:3px;border-radius:8px}
-nav button b{display:block}nav button[aria-current=true]{background:#e1ebff;color:#123fbc}nav button.changed b:after{content:" •";color:#00a484}
+main{max-width:1720px;margin:0 auto;display:grid;grid-template-columns:202px minmax(0,1fr) minmax(295px,24vw);gap:26px;padding:28px 4vw 80px}
+nav{position:sticky;top:18px;align-self:start;max-height:calc(100vh - 36px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c9d2df transparent}
+nav button{display:flex;gap:12px;align-items:center;text-align:left;border:0;background:transparent;width:100%;padding:8px;margin-bottom:4px;border-radius:9px;position:relative}nav img{display:block;object-fit:cover;width:38px;height:49px;flex:none;border-radius:5px;background:#d6dfe9}nav span{min-width:0}nav .stamp{display:block}nav b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}nav button[aria-current=true]{box-shadow:inset 3px 0 var(--accent)}nav button.changed:after{content:"";width:8px;height:8px;border-radius:50%;position:absolute;right:9px;top:11px;background:#00957c}
+nav button b{display:block}nav button[aria-current=true]{background:#e1ebff;color:#123fbc}
 article,aside{min-width:0}h1{font-size:clamp(24px,3vw,42px);line-height:1.12;letter-spacing:-1.3px;margin:12px 0;overflow-wrap:anywhere}h2{font-size:16px;margin:0 0 13px;letter-spacing:-.3px}
 h3{font-size:13px;letter-spacing:.4px;margin:19px 0 5px}p{margin:6px 0 13px;overflow-wrap:anywhere}section,aside{background:white;border:1px solid var(--rule);border-radius:14px;padding:19px}section{margin:18px 0}aside{align-self:start}
 #stills{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:22px 0 12px}figure{margin:0;min-width:0}figure img,video{display:block;max-height:55vh;object-fit:contain;width:100%;background:#121c2b;border-radius:9px}figcaption{margin:5px 0;color:#51657b}
 #numbers{display:flex;gap:20px;flex-wrap:wrap;border-top:1px solid var(--rule);padding-top:14px}#numbers b{display:block;font-weight:600;font-variant-numeric:tabular-nums;font-size:20px}
 #events{max-height:410px;overflow-y:auto}.event{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;border-top:1px solid #edf0f5;padding:9px 0;overflow-wrap:anywhere}
 .stamp{color:#315293}.flag{padding:8px 12px;margin:8px 0;background:#fff4d6;color:#745014;border-left:3px solid #e0a108}
-label{display:block;font-size:13px;color:#485a70;font-weight:600;margin-top:11px}select,input,textarea{display:block;margin:4px 0;width:100%;color:var(--ink);font-weight:400}textarea{resize:vertical;min-height:70px}
+label{display:block;font-size:13px;color:#485a70;font-weight:600;margin-top:11px}select,input,textarea{display:block;margin:4px 0;width:100%;color:var(--ink);font-weight:400}select{display:flex;justify-content:space-between;align-items:center}select::picker-icon{margin-inline-start:auto}textarea{resize:vertical;min-height:70px}
 details{margin-top:16px;border-top:1px solid var(--rule);padding:12px 0 0}summary{font-weight:600;cursor:pointer}
 .evidence-audio{display:block;max-width:100%;width:17rem;height:32px;margin:6px 0}.event details{margin:2px 0 0}.event summary{font-size:12px;font-weight:500}.event .stamp{display:block}
 #marks .citation{display:grid;grid-template-columns:72px minmax(0,1fr) auto;align-items:start;gap:5px;margin-top:9px}
 #marks .citation>*{margin:0}#marks button{font-size:13px;padding:8px}#marks input{padding:8px 4px}
 #marks .citation textarea{min-height:62px}
 .actions{display:flex;gap:8px;align-items:center}.actions .meta{margin-right:auto}[hidden]{display:none!important}
-@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) minmax(285px,32vw);gap:18px}nav{grid-column:1/-1;display:flex;position:static;overflow:auto}nav button{min-width:135px}}
-@media(max-width:760px){main{display:block;padding-top:15px}header{display:grid;grid-template-columns:1fr auto;gap:0 10px;padding:12px 4vw}header strong{line-height:1.2}#state{grid-area:2/1;margin-left:0}#save{grid-area:1/2/3/3;padding-inline:13px}header .muted{display:none}nav{margin-bottom:20px}aside{margin-top:20px}.event{grid-template-columns:90px minmax(0,1fr)}#numbers{gap:10px}#state{font-size:12px}figcaption{font-size:10px}}
+@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) minmax(285px,32vw);gap:18px}nav{grid-column:1/-1;display:flex;position:static;overflow:auto}nav{scroll-snap-type:x proximity;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{min-width:150px;max-width:190px;flex:none;scroll-snap-align:start;margin:0 3px 0 0}nav button[aria-current=true]{box-shadow:inset 0 -3px var(--accent)}nav img{width:35px;height:44px}}
+@media(max-width:760px){main{display:block;padding-top:15px}header{display:grid;grid-template-columns:1fr auto;gap:0 10px;padding:12px 4vw}header strong{line-height:1.2}#state{grid-area:2/1;margin-left:0}#save{grid-area:1/2/3/3;padding-inline:13px}header .muted{display:none}nav{margin-bottom:14px}aside{margin-top:20px}.event{grid-template-columns:90px minmax(0,1fr)}#numbers{gap:10px}#state{font-size:12px}figcaption{font-size:10px}}
 #book-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:48vw}
 #stills button{padding:0;display:block;width:100%;border:0;border-radius:9px;cursor:zoom-in}
 #stills button:hover{outline:3px solid #85b6ff}#stills:empty{display:none}
@@ -55,18 +55,25 @@ dialog::backdrop{background:rgb(9 18 35/.84)}
 <section><h2>On the clock</h2><div id="events"></div></section>
 <section id="paths"><h2>Tracked subjects</h2><div id="tracks"></div></section>
 </article>
-<aside><h2>Direction</h2><p class="muted">Check the evidence before accepting a suggestion. Edits stay in this page until you export.</p><div id="form"></div><h3>Key actions</h3><p class="muted">Cite the frame where each action happens.</p><div id="marks"></div><button id="cite">Add action</button></aside>
+<aside><h2>Direction</h2><p class="muted">Check each suggestion against the frames. Export your edits before closing this page.</p><div id="form"></div><h3>Key actions</h3><p class="muted">Cite the frame where each action happens.</p><div id="marks"></div><button id="cite">Add action</button></aside>
 </main>
 <dialog aria-labelledby="focus-name" id="inspector">
 <div id="tray"><strong id="focus-name"></strong><button id="in">In</button><button id="key">Key</button><button id="out">Out</button><button id="scale" aria-label="Toggle actual size">1:1</button><button id="close" aria-label="Close inspector">Close</button></div>
 <div id="focus-box" tabindex="0"><img id="focus-image" alt=""></div>
 </dialog>
+<script id="inline" type="application/json">@@STILLS@@</script>
 <script id="payload" type="application/json">@@PAYLOAD@@</script>
 <script>
 "use strict"
 const $=id=>document.getElementById(id),data=JSON.parse($("payload").textContent)
 $("book-title").textContent=data.title
 document.title=data.title+" · Rea"
+const art=JSON.parse($("inline").textContent)
+if(art.length){
+ data.tasks.forEach((s,i)=>{s.pictures=s.pictures.map((_,j)=>"data:image/png;base64,"+art[i*3+j])})
+ $("inline").remove()
+ art.length=0
+}
 let current=0,inspected=0
 function inspect(j){
  const wasOpen=$("inspector").open
@@ -117,7 +124,9 @@ const titles={label:"Shot title",key:"Key frame",role:"Story beat",action:"Visib
 function sync(){
  let n=0
  edits.forEach((e,i)=>{let changed=Object.keys(e).length>0
- $("shots").children[i].classList.toggle("changed",changed)
+ const btn=$("shots").children[i]
+ btn.classList.toggle("changed",changed)
+ btn.querySelector("b").textContent=(e.label??data.tasks[i].decisions.label)||("Shot "+pad(i+1))
  if(changed)n++})
  const count=data.tasks.length+(data.tasks.length===1?" shot":" shots")
  $("state").textContent=n? n+" edited · "+count:count
@@ -125,8 +134,16 @@ function sync(){
 }
 data.tasks.forEach((s,i)=>{
  const btn=add($("shots"),"button")
- add(btn,"b","Shot "+pad(i+1))
- add(btn,"span",secs(s.start_ns)+" – "+secs(s.end_ns),"stamp")
+ if(s.pictures.length){
+ const img=add(btn,"img")
+ img.loading="lazy"
+ img.alt=""
+ img.src=s.pictures[1]
+ }
+ const copy=add(btn,"span")
+ add(copy,"b",s.decisions.label||("Shot "+pad(i+1)))
+ add(copy,"span",secs(s.start_ns),"stamp")
+ btn.title="Shot "+pad(i+1)+" · "+secs(s.start_ns)+" – "+secs(s.end_ns)
  btn.onclick=()=>show(i)
 })
 function show(i){
@@ -135,7 +152,7 @@ function show(i){
  Array.from($("shots").children).forEach((el,j)=>el.setAttribute("aria-current",String(i===j)))
  if(innerWidth<=1100){
  const bar=$("shots"),target=bar.children[i]
- bar.scrollTo({left:target.offsetLeft-bar.offsetLeft-12,behavior:"instant"})
+ bar.scrollTo({left:Math.max(0,target.offsetLeft-bar.offsetLeft),behavior:"instant"})
  }
  if(innerWidth>1100){
  const bar=$("shots"),active=bar.children[i]
@@ -146,7 +163,7 @@ function show(i){
  $("prev").disabled=i===0
  $("next").disabled=i+1===data.tasks.length
  $("interval").textContent="SHOT "+pad(i+1)+"   /   "+secs(s.start_ns)+" – "+secs(s.end_ns)
- $("headline").textContent=e.label||a.label||("Shot "+pad(i+1))
+ $("headline").textContent=(e.label??a.label)||("Shot "+pad(i+1))
  const beat=e.role||a.role||("Suggested beat · "+s.role_hint)
  const medium=e.medium||a.medium||a.origin||(s.medium_hint!=="unknown"?s.medium_hint:"")
  $("hint").textContent=[beat,e.transition||s.boundary_hint,medium].filter(Boolean).join("   /   ")

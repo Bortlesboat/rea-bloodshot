@@ -11,7 +11,7 @@ priv const BATCH_HELP:str="""
         [--patch PATCH.mov] [--no-assemble]
     rea assemble PROJECT BUILD -o MASTER.mov [--silent]
 
-    Use --reviewed DECISIONS or --workspace PREFS with plan for optional Studio annotations.
+    Use --reviewed DECISIONS or --workspace PREFS with plan for local annotations.
     --results accepts complete sFRAME.mov replacements in edit mode.
     A dry run never creates output. A partial build keeps a manifest for --resume.
     Each output needs a fresh destination. Keep local caches and projects private.
@@ -26,6 +26,8 @@ priv struct BatchArgs {
     burn:bool=false
     silent:bool=false
     notes:str=""
+    reviewed:str=""
+    workspace:str=""
     cache:str=""
     resume:str=""
     results:str=""
@@ -64,6 +66,8 @@ priv fn batch_args(args:Vec<str>) -> BatchArgs fails {bloodshot.Error} {
         else if f=="--patch" && (plan || build) {opts.patch=move v}
         else if f=="--mode" && plan {opts.mode=move v}
         else if f=="--directions" && plan {opts.notes=move v}
+        else if f=="--reviewed" && plan {opts.reviewed=move v}
+        else if f=="--workspace" && plan {opts.workspace=move v}
         else if f=="--cache" && build {opts.cache=move v}
         else if f=="--resume" && build {opts.resume=move v}
         else if f=="--results" && build {opts.results=move v}
@@ -172,8 +176,7 @@ priv struct Recipe {
     jobs:Vec<ShotJob>
 }
 
-// Studio replays the optional review history and validates revision hashes
-// before passing directions. These fields never choose code or input files.
+// Reviewed choices and explicit directions never choose code or input files.
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 priv struct Direction {
@@ -266,6 +269,10 @@ priv fn plan_hints(root:str,p:Project,b:Breakdown) -> Production needs {std.sys.
             shot.start_ns!=s.start_ns || shot.end_ns!=s.end_ns {
             fail invalid_batch("production shot boundaries changed")
         }
+        if shot.key<shot.start || shot.key>=shot.end || shot.peak<shot.start || shot.peak>=shot.end {
+            fail invalid_batch("production key or peak falls outside a shot")
+        }
+        for k in shot.captions {if k>=b.cues.len() {fail invalid_batch("unknown caption in production index")}}
         for t in shot.tracks {
             if seen.contains(t.id) {fail invalid_batch("duplicate track ID")}
             seen.insert(t.id.clone(),true)
@@ -276,13 +283,18 @@ priv fn plan_hints(root:str,p:Project,b:Breakdown) -> Production needs {std.sys.
 
 priv fn plan_body(root:str,p:Project,b:Breakdown,args:BatchArgs) -> Recipe
     needs {std.sys.Fs} fails {bloodshot.Error} {
-    let opts=JobOptions {mode:args.mode.clone(),silent:args.silent,burn_captions:args.burn,patch_sha256:patch_hash(args.patch)?}
+    if !args.notes.is_empty() && (!args.reviewed.is_empty() || !args.workspace.is_empty()) {
+        fail usage("choose either --directions or a reviewed plan")
+    }
+    let prefs=workspace_defaults(args.workspace)?
+    let silent=args.silent || (prefs.get("sound") ?? "")=="silent"
+    let burn=args.burn || (prefs.get("captions") ?? "")=="burn"
+    let opts=JobOptions {mode:args.mode.clone(),silent,burn_captions:burn,patch_sha256:patch_hash(args.patch)?}
     job_options(opts)?
     if opts.burn_captions {let _=batch_cues(root)?}
     let data=plan_hints(root,p,b)?
     let notes=if args.notes.is_empty() {
-        Directions {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
-            preferred_route:.None,shots:Map.new()}
+        review_route(root,b,data,args.reviewed,prefs)?
     } else {batch_json<Directions>(local_file(args.notes)?)?}
     batch_identity(b,notes.version,notes.source_sha256,notes.clock_sha256)?
     let used=0u64

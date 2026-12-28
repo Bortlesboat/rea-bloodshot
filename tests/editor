@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Signed-off shot notes, local review and assembly need no model services.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/rea"
+tmp="$(mktemp -d "$root/target/review.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+reject() {
+    if "$rea" "$@" >unexpected 2>why; then
+        echo "Unexpected success for $*" >&2
+        exit 1
+    fi
+    grep -q '^rea: ' why || { cat why >&2; exit 1; }
+}
+video() { ffmpeg -nostdin -v error -n -xerror -filter_threads 1 -threads 1 "$@"; }
+ok() { jq -e "$2" "$1" >/dev/null; }
+
+video -f lavfi -i 'testsrc2=size=160x96:rate=24:duration=1' \
+    -f lavfi -i 'anullsrc=r=48000:cl=stereo:d=1' \
+    -c:v png -pix_fmt rgb24 -threads:v 1 -c:a pcm_s16le original.mov
+printf '1\n00:00:00,350 --> 00:00:00,625\nFirst turn\n\n' >words.srt
+"$rea" remake original.mov --sound --cuts 0,12 --srt words.srt -o take >out
+# Concurrent updates must preserve the other editor's setting.
+"$rea" prefs --workspace room reader text >p1 &
+left=$!
+"$rea" prefs --workspace room route Baku >p2 &
+right=$!
+wait "$left"
+wait "$right"
+"$rea" prefs --workspace room >prefs
+ok prefs '.reader=="text" and .route=="Baku"'
+"$rea" prefs --workspace room reader --unset >prefs
+ok prefs '.=={"route":"Baku"}'
+reject prefs --workspace room reader pending
+mkdir crossed
+ln -s "$tmp/room/preferences.json" crossed/preferences.json
+reject prefs --workspace crossed reader text
+"$rea" review take --reader text -o text >book
+ok text/review_tasks.json '.reader=="text" and (.tasks|length)==2 and all(.tasks[];.pictures==[])'
+test -z "$(find text -name '*.png' -print -quit)"
+"$rea" review take --reader video -o video >book
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 video/review.mp4)" = 24
+test "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 video/review.mp4)" = aac
+cmp text/review_answers.json video/review_answers.json
+test "$(find video -name '*.png' |wc -l)" -eq 6
+"$rea" review take --standalone --title 'Local </script><img id=intruder> @@STILLS@@' -o one.html >book
+grep -Fq 'iVBORw0KGgo' one.html
+if grep -Fq '<img id=intruder>' one.html; then exit 1; fi
+reject review take --standalone --reader video -o bad
+reject review take --standalone --title late -o one.html
+jq '.answers[0].changes={"action":"test = value","key":3,"note":"before </script> after"}' text/review_answers.json >a
+jq '.answers[0].changes={"action":"second"}' text/review_answers.json >conflict
+jq '.answers[0].changes={"route":"manual","moments":[{"frame":6,"action":"turn"}]}' text/review_answers.json >b
+reject apply-review take a conflict -o bad
+for rule in 'del(.version)' '.version=2' '.source_sha256=""' '.clock_sha256=""' \
+    '.answers[0].id="s99"' '.answers[0].changes.key=12' \
+    '.answers[0].changes.key=-1' '.answers[0].changes.key=true' \
+    '.answers[0].changes.cast={"unknown":"prop"}' '.answers[0].changes.unknown=true'; do
+    jq "$rule" a >invalid
+    reject apply-review take invalid -o bad
+done
+"$rea" apply-review take a b --by Editor -o approved >book
+ok approved/decisions.json '.history|length==1 and .[0].by=="Editor"'
+ok approved/production.json '.shots[0].key==3'
+"$rea" frame take 3 -o sample.png
+cmp approved/frames/1-key.png sample.png
+reject apply-review take a --reviewed approved -o bad
+reject correct take s12 --set 'moments=[{"frame":11,"action":"too early"}]' -o bad
+reject correct take s0 --set 'key=2' --set 'key=3' -o bad
+"$rea" correct take s12 --reviewed approved --set 'label=Arrival' --set 'role=ending' -o final >book
+"$rea" memory take --reviewed final >history
+ok history '(.history|length)==2 and .decisions.s12.label=="Arrival" and .decisions.s0.key==3'
+for rule in 'del(.version)' '.history[0].by=""' '.history[0].after=""' \
+    '.decisions.s0.key=4' '.history[1].revision=""' '.history[1].changes.route="manual"'; do
+    jq "$rule" history >invalid
+    reject memory take --reviewed invalid
+    reject plan take --reviewed invalid -o bad
+done
+"$rea" moments take --reviewed final --pictures -o story >count
+ok story/moments.json '.shots[1].interpretation=="reviewed" and
+    all(.shots[];.events|map(.time_ns)|.==sort) and
+    ([.shots[].events[]|select(.kind=="caption")|.continues]==[true,false]) and
+    any(.shots[0].events[];.kind=="reviewed" and .frame==6)'
+test -s story/frames/f6.png
+"$rea" plan take --reviewed final --workspace room -o plan >summary
+ok plan/plan.json '.jobs[0].route=="manual" and .jobs[1].route=="Baku" and .jobs[1].title=="Arrival"'
+"$rea" videomd take --reviewed final -o handoff >summary
+cmp final/decisions.json handoff/decisions.json
+cmp final/production.json handoff/production.json
+test ! -e bad
+echo 'PASS  native review, offline pictures, timed speech cues, approval replay, concurrent preferences and edits'

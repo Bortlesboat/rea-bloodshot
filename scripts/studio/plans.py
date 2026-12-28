@@ -4,13 +4,9 @@ import importlib.util
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
-from common import ROOT, Take, arguments, native, save, sha
-from editorial import read_prefs
-
-MODES = ("exact", "edit", "base")
+from common import ROOT, Take, arguments, sha
 
 
 def configure(p, cmd):
@@ -21,18 +17,10 @@ def configure(p, cmd):
             help="explicitly download optional speech weights, never uploads media",
         )
         return
-    if cmd in ("remake-plan", "plan"):
-        arguments(p, review=True)
-        p.add_argument("--mode", choices=MODES, default="exact")
-        p.add_argument("--workspace", type=Path)
-        p.add_argument("--burn-captions", action="store_true")
-        p.add_argument("--silent", action="store_true")
-        p.add_argument("--patch", type=Path)
-    else:
-        arguments(p, review=True)
-        p.add_argument("--keep-source-text", action="store_true")
-        if cmd == "capsule-draft":
-            p.add_argument("--name", default="rea-bloodshot")
+    arguments(p, review=True)
+    p.add_argument("--keep-source-text", action="store_true")
+    if cmd == "capsule-draft":
+        p.add_argument("--name", default="rea-bloodshot")
 
 
 def models(args):
@@ -70,40 +58,10 @@ def models(args):
     return data
 
 
-def make_plan(take, args):
-    prefs = read_prefs(args.workspace)
-    flags = ["--mode", args.mode, "-o", args.output]
-    if args.patch:
-        flags.extend(["--patch", args.patch])
-    if args.burn_captions or prefs.get("captions") == "burn":
-        flags.append("--burn-captions")
-    if args.silent or prefs.get("sound") == "silent":
-        flags.append("--silent")
-    if not take.decisions and "route" not in prefs:
-        return native("plan", take.root, *flags)
-    # History replay and preference validation belong to the review tool.
-    # The native planner accepts only the choices relevant to the shot list.
-    shots = {
-        sid: {
-            "route": edit.get("route"),
-            "title": edit.get("label"),
-            "action": edit.get("action"),
-            "cast": edit.get("cast", {}),
-        }
-        for sid, edit in take.decisions.items()
-    }
-    with tempfile.TemporaryDirectory() as tmp:
-        directions = Path(tmp) / "choices.json"
-        save(directions, take.record(preferred_route=prefs.get("route"), shots=shots))
-        return native("plan", take.root, *flags, "--directions", directions)
-
-
 def execute(command, args):
     if command == "models":
         return models(args)
     take = Take(args.take, args.reviewed)
-    if command in ("plan", "remake-plan"):
-        return make_plan(take, args)
     from capsule import export
 
     return export(take, args, command == "capsule-draft")
