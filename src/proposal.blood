@@ -1,0 +1,87 @@
+namespace rea
+
+// Compare a motion proposal with the last rendered hold on an evenly
+// spaced sample. A large deficit is a reason to keep the hold. Always
+// measure promising or uncertain proposals on the real Bloodshot draw.
+priv fn unhelpful_move(m:Motion,held:[u8],raw:[u8],w:u64,h:u64) -> bool {
+    if w<8 || h<8 || w*h*4!=held.len() || raw.len()!=held.len() || !(m.zoom>=0.25 && m.zoom<=4.0) {return false}
+    let angle=m.angle*0.017453292519943295
+    let a=std.f64.cos(angle)/m.zoom
+    let b=std.f64.sin(angle)/m.zoom
+    let mx=(w-1).to_f64()*0.5
+    let my=(h-1).to_f64()*0.5
+    let step=std.num.max(1u64,std.f64.sqrt((w*h).to_f64()/8192.0).to_u64())
+    // Stagger the samples by row. Both disjoint grids must agree before
+    // we drop a proposal. This test never generates any delivery pixels.
+    let count=[0u64,0u64]
+    let base=[0.0f64,0.0]
+    let trial=[0.0f64,0.0]
+    let y=step/2
+    let row=0u64
+    while y<h {
+        let dy=y.to_f64()-my-m.y
+        let group=row%2
+        let x=(step/2+row*17)%step
+        row+=1
+        while x<w {
+            let dx=x.to_f64()-mx-m.x
+            let i=(y*w+x)*4
+            let u=mx+a*dx+b*dy
+            let v=my-b*dx+a*dy
+            // Skip the edge antialiasing band. The GPU owns edge coverage.
+            if u>=0.0 && v>=0.0 && u<(w-1).to_f64() && v<(h-1).to_f64() {
+                let sx=u.to_u64()
+                let sy=v.to_u64()
+                let j=(sy*w+sx)*4
+                let right=u-sx.to_f64()
+                let bottom=v-sy.to_f64()
+                for c in 0..3 {
+                    let n=j+w*4+c
+                    let hi=held[j+c].to_f64()*(1.0-right)+held[j+c+4].to_f64()*right
+                    let lo=held[n].to_f64()*(1.0-right)+held[n+4].to_f64()*right
+                    let src=raw[i+c].to_f64()
+                    base[group]+=(src-held[i+c].to_f64()).abs()
+                    trial[group]+=(src-hi*(1.0-bottom)-lo*bottom).abs()
+                }
+                count[group]+=3
+            } else if u < -1.0 || v < -1.0 || u>w.to_f64() || v>h.to_f64() {
+                for c in 0..3 {
+                    let src=raw[i+c].to_f64()
+                    base[group]+=(src-held[i+c].to_f64()).abs()
+                    trial[group]+=src
+                }
+                count[group]+=3
+            }
+            x+=step
+        }
+        y+=step
+    }
+    if base[0]+base[1]==0.0 && std.bytes.common_prefix_len(held,raw)==held.len() {return true}
+    for k in 0..2 {
+        // Leave close calls to the renderer. Values are summed absolute
+        // byte errors over RGB. Guard against noise in nearly flat shots.
+        if count[k]<512 || trial[k]<=base[k]*1.04+count[k].to_f64()*0.125 {return false}
+    }
+    true
+}
+
+test "a camera probe rejects a false slide but defers close calls" {
+    let frame=Vec.filled(64*48*4,255u8)
+    let moved=Vec.filled(frame.len(),0u8)
+    for y in 0..48 {
+        for x in 0..64 {
+            let i=(64*y+x)*4
+            for c in 0..3 {
+                frame[i+c]=(if x<24 {10u8} else {230u8})
+                moved[i+c]=(if x<32 {10u8} else {230u8})
+            }
+            moved[i+3]=255
+        }
+    }
+    let right=Motion {x:8.0,inliers:30}
+    assert !unhelpful_move(right,frame,moved,64,48)
+    assert unhelpful_move(Motion {x:-8.0,inliers:30},frame,moved,64,48)
+    assert !unhelpful_move(Motion {},frame,moved,64,48)
+    assert unhelpful_move(right,frame,frame,64,48)
+    assert !unhelpful_move(right,[],frame,64,48)
+}

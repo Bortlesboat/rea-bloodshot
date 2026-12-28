@@ -59,10 +59,29 @@ pub fn probe(path: str) -> Clock needs { std.sys.Process } fails { bloodshot.Err
 /// every demuxer to one lossless display-oriented take. This 30 Hz working clock
 /// is strictly ordinal. Delivery always uses the untouched source time base.
 pub fn conform(path: str, target: str) needs { std.sys.Process } fails { bloodshot.Error } {
+    ordinal_roll(path,target,false)?
+}
+
+// Skip two channel reorders and the QTRLE round trip on short imports.
+// Only the temporary ordinal roll switches codec. Its uncompressed pixel
+// payload is capped at 2 GiB. Delivery, plate and correction formats stay fixed.
+priv fn plain_roll(pixels:u64) -> bool {
+    pixels>0 && pixels<=2*1024*1024*1024/4
+}
+
+test "the ordinal scratch cap counts all four channels of every exposure" {
+    assert plain_roll(2u64*1024*1024*1024/4)
+    assert !plain_roll(2u64*1024*1024*1024/4+1)
+    assert !plain_roll(0)
+    assert !plain_roll(2160*3840*180)
+}
+
+priv fn ordinal_roll(path:str,target:str,plain:bool) needs {std.sys.Process} fails {bloodshot.Error} {
+    let (codec,pixel)=if plain {("rawvideo","bgra")} else {("qtrle","argb")}
     let _ = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-n", "-filter_threads", "1",
         "-protocol_whitelist", "file", "-i", path.clone(), "-map", "0:v:0", "-map_metadata", "-1",
         "-an", "-sn", "-dn", "-vf", "format=bgra,settb=1/30,setpts=N", "-fps_mode", "passthrough",
-        "-enc_time_base:v", "1/30", "-c:v", "qtrle", "-pix_fmt", "argb", "-video_track_timescale",
+        "-enc_time_base:v", "1/30", "-c:v", codec.clone(), "-pix_fmt", pixel.clone(), "-video_track_timescale",
         "30000", "-f", "mov", target.clone()], 1048576)?
 }
 

@@ -291,6 +291,13 @@ priv fn fill_pairs(dir:str,mut film:bloodshot.Scene<Rig>,mut src:bloodshot.Video
         }
         if i==shot.key {still(dir,shot.number,"key",w,h,raw)?}
         if i+1==shot.end {still(dir,shot.number,"last",w,h,raw)?}
+        let candidate=film.rig.project.poses[i]
+        if candidate.plate is .Some(k) && !candidate.separated && candidate.drawing.is_none() &&
+            candidate.motion.inliers>0 && film.rig.project.origin(k).is_none() && film.rig.project.plates[k]!=i &&
+            unhelpful_move(candidate.motion,held.view_of(),raw,w,h) {
+            film.rig.project.poses[i].motion=Motion {}
+            report.rejected_motion+=1
+        }
         cache.read(mut reader,mut film,i,mut work,mut pairs[offset].base)?
         let pose=film.rig.project.poses[i]
         if pose.plate is .Some(k) && pose.drawing.is_none() && film.rig.project.origin(k).is_none() {

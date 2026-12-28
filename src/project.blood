@@ -75,16 +75,17 @@ pub fn summarize(p: Project, b: Breakdown) -> Summary {
 // fingerprint the original while Bloodshot scans the lossless conform.
 priv fn read_input(src:str,take:str,move clock:Clock,options:Import,hash:str)
     -> (Scan,Review) needs {std.sys.Process,std.sys.Fs,bloodshot.Host} fails {bloodshot.Error} {
-    conform(src,take)?
+    // checked_clock bounds both the canvas and the presentation count.
+    let pixels=clock.width*clock.height*clock.pts.len()
+    ordinal_roll(src,take,plain_roll(pixels))?
     let video=bloodshot.VideoSource.open(take)?
     defer video.close()
     reviewed_scan(mut video,move clock,options,hash)?
 }
 
-priv fn analyze(dir: str, src: str, move clock: Clock, options: Import)
+priv fn analyze(dir: str, src: str, move clock: Clock, options: Import, hash:str)
     -> Study needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
-    let hash = file_digest(src)?
     let aac: Option<AacCopy> = if options.copy_aac {
         let proof = aac_copy(src)?
         retain_aac(src, dir, proof)?
@@ -164,12 +165,12 @@ pub fn decompose(path: str, output: str, options: Import)
     -> Study needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let src = local_file(path)?
-    let clock = probe(src)?
+    let (clock,hash)=all {probe(src)?,file_digest(src)?}
     checked_clock(clock)?
     let dir = prepare(output)?
     errdefer { std.sys.Fs.remove_tree(dir) ?? () }
     std.sys.Fs.create_dir("$dir/detail") catch { e => fail bloodshot.err(.Io, "cannot create detail directory") }
-    analyze(dir, src, move clock, options)?
+    analyze(dir, src, move clock, options, hash)?
 }
 
 pub fn prepare(output: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
