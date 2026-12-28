@@ -219,16 +219,31 @@ priv fn selections(review:Review,frames:u64) -> Vec<u64> {
     move want
 }
 
+// FFmpeg can reject a flat sum at just 101 terms. Branch on the median
+// ordinal instead. Each frame visits at most ten splits for 768 picks.
+// The caller supplies sorted unique ordinals and a nonempty half-open range.
+priv fn survey_match(ids:Vec<u64>,lo:u64,hi:u64) -> str {
+    let first=ids[lo]
+    let last=ids[hi-1]
+    if hi-lo==1 {return "eq(n,$first)"}
+    if last-first==hi-lo-1 {return "between(n,$first,$last)"}
+    let mid=(lo+hi)/2
+    let left=survey_match(ids,lo,mid)
+    let right=survey_match(ids,mid,hi)
+    "if(lt(n,${ids[mid]}),$left,$right)"
+}
+
 // Emit each distinct source ordinal at most once. Bound the filter size
 // on dense edits, then read sequentially if the selection would be large.
 priv fn survey_reader(src:str,want:Vec<u64>,subset:bool) -> std.sys.IoChild
     needs {std.sys.Process} fails {bloodshot.Error} {
     if !subset {return plane_reader(src,"bgra",false)?}
-    let terms:Vec<str>=[]
+    let ids:Vec<u64>=[]
     for i in 0..want.len() {
-        if i==0 || want[i]!=want[i-1] {terms.push("eq(n,${want[i]})")}
+        if i==0 || want[i]!=want[i-1] {ids.push(want[i])}
     }
-    let choose=std.text.join(terms,"+")
+    if ids.is_empty() {fail usage("storyboard has no frame selections")}
+    let choose=survey_match(ids,0,ids.len())
     let cmd=std.sys.command("ffmpeg")
     cmd.args=["-nostdin","-v","error","-xerror","-filter_threads","1","-protocol_whitelist","file",
         "-i",src.clone(),"-map","0:v:0","-an","-sn","-dn","-vf","select='$choose',format=bgra",

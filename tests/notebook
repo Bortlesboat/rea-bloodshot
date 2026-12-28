@@ -94,6 +94,32 @@ ff -i dense.mkv -vf 'select=eq(n\,9)' -frames:v 1 -pix_fmt bgra -f rawvideo fram
 ff -i dense/frames/4-last.png -pix_fmt bgra -f rawvideo still9.raw
 cmp frame9.raw still9.raw
 echo 'PASS  duplicate roles, sparse selections and dense storyboard pictures agree with source ordinals'
+
+# Cross the FFmpeg expression limit and then the sparse/sequential cutoff.
+# Each frame has a unique color. Decode the source once in presentation order.
+ff -f lavfi -i "nullsrc=s=64x40:r=25,format=gbrp,geq=r='mod(N,256)':g='floor(N/256)':b='X+Y'" \
+    -frames:v 1024 -threads:v 1 -pix_fmt bgr0 -c:v ffv1 counter.mkv
+ff -i counter.mkv -threads:v 1 -pix_fmt bgra -f framehash -hash sha256 - |
+    awk '/^0,/ {print $NF}' > counter.sha
+test "$(sort -u counter.sha | wc -l)" -eq 1024
+cuts=$(seq -s , 0 4 1020)
+for shots in 256 257; do
+    if [[ $shots == 257 ]]; then cuts+=,1023; fi
+    book="counter-$shots"
+    rea survey counter.mkv --cuts "$cuts" -o "$book"
+    jq -e --argjson n "$shots" '(.shots | length) == $n' "$book/review.json" >/dev/null
+    jq -Rrn --slurpfile review "$book/review.json" '
+        [inputs] as $hash | $review[0].shots as $s |
+        range(0; $s|length) as $i |
+        $hash[$s[$i].start], $hash[$s[$i].key], $hash[($s[$i+1].start // 1024) - 1]
+    ' counter.sha > expected.sha
+    for ((i=1; i<=shots; ++i)); do
+        printf '%s\n' "$book/frames/$i-"{first,key,last}.png
+    done | xargs cat | ff -f image2pipe -c:v png -i - -threads:v 1 -pix_fmt bgra -f framehash -hash sha256 - |
+        awk '/^0,/ {print $NF}' > actual.sha
+    cmp expected.sha actual.sha
+done
+echo 'PASS  all 768 sparse and 771 sequential storyboard pictures match their source frames'
 rm "$src" take/master.mov
 sha256sum take/{breakdown,review,production,scene}.json take/frames/* >original.sha
 jq '.shots[0].key=null | .shots[1].key=5 | .shots[2].key=11' notes.json >edit.json
