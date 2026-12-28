@@ -197,6 +197,10 @@ pub fn mux(dir: str, movie: str, folder: str, report: AudioProof, scale: u64) ->
     }
     let common = scale / a * ticks
     let timescale = if common <= 2147483647 { common } else { scale }
+    if report.aac is .Some(track) && track.movie_timescale>0 {
+        if track.movie_timescale>2147483647 {fail aac_clock_error()}
+        timescale=track.movie_timescale
+    }
     // Container selection needs stream headers only. Delivery verifies
     // every picture and its final time after the sound has been attached.
     let tracks=streams(movie)?

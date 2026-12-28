@@ -88,7 +88,7 @@ priv fn analyze(dir: str, src: str, move clock: Clock, options: Import, hash:str
     fails { bloodshot.Error } {
     let aac: Option<AacCopy> = if options.copy_aac {
         let proof = aac_copy(src)?
-        retain_aac(src, dir, proof)?
+        retain_aac(src, dir, mut proof)?
         .Some(move proof)
     } else { .None }
     let filename = std.path.file_name(src) ?? "input"

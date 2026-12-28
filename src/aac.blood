@@ -8,6 +8,7 @@ pub struct AacCopy {
     pub packets: u64
     pub sample_rate: u64
     pub samples: u64
+    pub movie_timescale: u64 = 0
 }
 
 // Hash the exact packet list, including negative priming timestamps, the
@@ -66,11 +67,93 @@ pub fn require_aac(dir: str, proof: AacCopy) -> str needs { std.sys.Process, std
     audio
 }
 
-pub fn retain_aac(source: str, dir: str, proof: AacCopy) needs { std.sys.Process, std.sys.Fs } fails { bloodshot.Error } {
+// Some sources trim the presentation inside a final AAC packet, on a
+// coarser movie clock. A remux on the sample clock can retain every packet
+// yet undo the edit. Consult mvhd only on that discrepancy. Skip media by
+// bounded seeks and never treat a four-byte match inside a packet as a box.
+priv fn aac_clock_error() -> bloodshot.Error {
+    bloodshot.err(.Audio,"cannot preserve the AAC presentation clock. Use --sound for PCM")
+}
+
+priv fn movie_child(fd:std.os.Fd,start:u64,stop:u64,kind:str) -> (u64,u64)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let at=start
+    let bytes=std.bytes.Bytes.with_capacity(16)
+    for _ in 0..4096u64 {
+        if at>stop || stop-at<8 {break}
+        let span=std.num.min(16u64,stop-at)
+        bytes.clear()
+        let n=std.sys.Fs.read_at(fd,at,span,mut bytes) catch {e=>fail aac_clock_error()}
+        if n!=span {break}
+        let head=bytes.view_of()
+        let size=std.bytes.load_u32_be(head,0).to_u64()
+        let header=8u64
+        if size==1 {
+            if n<16 {break}
+            header=16
+            size=std.bytes.load_u64_be(head,8)
+        } else if size==0 {size=stop-at}
+        if size<header || size>stop-at {break}
+        if std.bytes.cmp(head[4..8],kind)==.Equal {return (at+header,at+size)}
+        at+=size
+    }
+    fail aac_clock_error()
+}
+
+priv fn movie_scale(bytes:[u8]) -> u64 fails {bloodshot.Error} {
+    if bytes.len()<24 || bytes[0]>1 {fail aac_clock_error()}
+    let pos=if bytes[0]==1 {20u64} else {12u64}
+    let scale=std.bytes.load_u32_be(bytes,pos).to_u64()
+    if scale==0 || scale>2147483647 {fail aac_clock_error()}
+    scale
+}
+
+priv fn source_movie_scale(source:str) -> u64 needs {std.sys.Fs} fails {bloodshot.Error} {
+    let fd=std.sys.Fs.open(source,.Read) catch {e=>fail aac_clock_error()}
+    defer std.sys.Fs.close_quiet(move fd)
+    let length=std.sys.Fs.size(fd) catch {e=>fail aac_clock_error()}
+    let (start,end)=movie_child(fd,0,length,"moov")?
+    let (a,b)=movie_child(fd,start,end,"mvhd")?
+    if b-a<24 {fail aac_clock_error()}
+    let bytes=std.bytes.Bytes.with_capacity(24)
+    let _=std.sys.Fs.read_at(fd,a,24,mut bytes) catch {e=>fail aac_clock_error()}
+    movie_scale(bytes.view_of())?
+}
+
+priv fn copy_audio_track(source:str,path:str,scale:u64) needs {std.sys.Process} fails {bloodshot.Error} {
     let _ = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-n", "-protocol_whitelist", "file",
         "-i", source.clone(), "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
-        "-c:a", "copy", "-movie_timescale", "${proof.sample_rate}", "-f", "ipod", "$dir/audio.m4a"], 1048576)?
-    let _ = require_aac(dir, proof)?
+        "-c:a", "copy", "-movie_timescale", "$scale", "-f", "ipod", path.clone()], 1048576)?
+}
+
+pub fn retain_aac(source:str,dir:str,mut proof:AacCopy) needs {std.sys.Process,std.sys.Fs} fails {bloodshot.Error} {
+    let path="$dir/audio.m4a"
+    copy_audio_track(source,path,proof.sample_rate)?
+    if matches_aac(proof,path)? {return}
+    let scale=source_movie_scale(source)?
+    if scale==proof.sample_rate {fail aac_clock_error()}
+    let _=std.sys.Fs.remove(path) catch {e=>fail aac_clock_error()}
+    copy_audio_track(source,path,scale)?
+    let _=require_aac(dir,proof)?
+    proof.movie_timescale=scale
+}
+
+test "AAC presentation clock reads both mvhd versions and rejects an invalid scale" {
+    let data=Vec.filled(24,0u8)
+    assert (try movie_scale(data)).is_err()
+    data[14]=3
+    data[15]=232
+    assert movie_scale(data)?==1000
+    data[0]=1
+    assert (try movie_scale(data)).is_err()
+    data[22]=187
+    data[23]=128
+    assert movie_scale(data)?==48000
+    assert (try movie_scale(data[..23])).is_err()
+    data[20]=128
+    assert (try movie_scale(data)).is_err()
+    data[0]=2
+    assert (try movie_scale(data)).is_err()
 }
 
 test "AAC copy checks priming, packet duration and the declared sample count" {

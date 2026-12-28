@@ -55,6 +55,31 @@ for hz in 48000 44100; do
         echo "PASS  $hz Hz priming, short last packet, replay and changed packet duration"
     )
 done
+# A 1 kHz movie clock truncates a 48 kHz track 32 samples before its
+# final packet ends. A sample-clock copy would quietly undo that edit.
+mkdir trimmed
+(
+    cd trimmed
+    encode -f lavfi -i 'testsrc2=size=96x64:rate=25:duration=0.44' \
+        -f lavfi -i 'sine=frequency=512:sample_rate=48000:duration=1' \
+        -c:v libx264 -threads 1 -pix_fmt yuv420p -af 'atrim=end_sample=21152' \
+        -c:a aac -movie_timescale 1000 input.mp4
+    packets input.mp4 >wanted
+    jq -e '.streams[0].duration_ts==21120 and (.packets[-1]|.pts+.duration)==21152' wanted >/dev/null
+    encode -i input.mp4 -map 0 -c copy -movie_timescale 48000 longer.mp4
+    reject verify input.mp4 longer.mp4 --aac
+    jq -e '.audio_matches and .exact==false and .aac_packets_match==false' verdict >/dev/null
+    "$rea" remake input.mp4 --copy-aac --native --cuts 0 -o take >log
+    jq -e '.aac.samples==21120 and .aac.movie_timescale==1000' take/breakdown.json >/dev/null
+    check take/audio.m4a
+    check take/master.mov
+    "$rea" verify input.mp4 take/master.mov --native --aac >>log
+    unlink input.mp4
+    unlink take/master.mov
+    "$rea" render take -o replay.mov >>log
+    check replay.mov
+    echo 'PASS  a trimmed AAC edit outlives import, native mux and replay'
+)
 cd 48000
 "$rea" section take 0 11 -o section.mov >log
 jq --arg file "$PWD/section.mov" --arg sha "$(sha256sum section.mov | cut -d' ' -f1)" \
