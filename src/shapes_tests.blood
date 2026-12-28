@@ -288,3 +288,15 @@ test "sampled disks reject inconsistent bounds and excessive diameter" {
     box.diameter=16
     assert !valid_disk(box)
 }
+
+test "palette approximation cannot turn a blended circle into binary stripes" {
+    let pixels=traceFrame(96,96) { x,y =>
+        let dx=2.0*x.to_f64()-95.0
+        let dy=2.0*y.to_f64()-95.0
+        let r=dx*dx+dy*dy
+        if r<=2116.0 {0xf0e0d0} else if r<=2220.0 {0x2a3344} else {0x112233}
+    }
+    let .Some(d)=fit_palette(pixels.view_of(),96,96) else {assert false;return}
+    assert d.fitted && d.shapes.len()==1 && d.shapes[0].kind=="circle"
+    assert d.shapes[0].diameter==0
+}

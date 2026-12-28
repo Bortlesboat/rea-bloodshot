@@ -173,6 +173,10 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
         } else {
             "${count - held - 1} changes and $held holds across $count frames"
         }
+    if locked>0 && camera_path(p,frames,start,end) is .Some(path) {
+        if path.measured>0 {motion.push(". ${camera_note(path)}")}
+        else if path.unknown>0 {motion.push(". No reliable adjacent transforms")}
+    }
     let plan = if stencil {
         "Change the recovered color in film.blood or adjust the silhouette and path in scene.json. The portable timeline uses a transparent still with position keys."
     } else if layered>0 {

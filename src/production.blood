@@ -22,6 +22,7 @@ pub struct Beat {
     pub holds: u64
     pub tracking_frame: Option<u64> = .None
     pub tracking: Option<Motion> = .None
+    pub camera: Option<CameraPath> = .None
     pub tracks: Vec<Performance> = []
     pub changed_fraction: f64
     pub base_exact: u64
@@ -114,6 +115,16 @@ priv fn beat(p: Project,b: Breakdown,j: u64, cue_start: u64, onset_start: u64) -
         boundary_hint:visual_boundary(b,shot.start),medium_hint:medium,route,
         peak,peak_change:high,holds,captions:move cues,base_exact:exact,detail_bytes:shot.detail_bytes,
         changed_fraction:shot.changed_pixels.to_f64()/pixels,tracks:performances(p.poses,shot.start,shot.end) }
+    result.camera=camera_path(p,b.frames,shot.start,shot.end)
+    if result.camera is .Some(path) {
+        if path.turn_count>0 {
+            let t=path.turns[0]
+            result.review.push("Inspect the plate turn ${t.toward} at frame ${t.frame}. Check the background against the subject.")
+        }
+        if path.measured>0 && path.unknown>path.key_changes {
+            result.review.push("${path.unknown} intervals lack comparable transforms. Check the missing motion before interpolating.")
+        }
+    }
     if travel>=0.0 {
         result.tracking_frame=.Some(anchor)
         result.tracking=.Some(p.poses[anchor].motion)

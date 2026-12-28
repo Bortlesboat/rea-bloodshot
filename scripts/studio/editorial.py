@@ -3,7 +3,6 @@
 import bisect
 import html
 import json
-import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -21,7 +20,6 @@ from common import (
     load,
     local,
     native,
-    probe,
     run,
     save,
     sha,
@@ -71,11 +69,8 @@ def configure(p, cmd):
         p.add_argument("--test", type=Path, help="score a challenge created earlier")
         p.add_argument("--order", help="visual sequence, e.g. circle,square,line")
         p.add_argument("--beeps", type=int)
-    elif cmd == "provenance":
-        p.add_argument("source", type=Path)
-        p.add_argument("-o", "--output", type=Path)
     else:
-        arguments(p, review=cmd != "clean-paths", output=cmd not in ("videomd", "memory"))
+        arguments(p, review=True, output=cmd not in ("videomd", "memory"))
         if cmd in ("review", "apply-review", "correct", "moments", "pdf"):
             p.add_argument("--speech", type=Path, help="source-bound speech.json from rea asr PROJECT")
         if cmd in ("videomd", "memory"):
@@ -420,6 +415,7 @@ def tasks(take, speech):
             events=citations(take, s, speech),
             evidence=base["evidence"],
             motion=base["motion"],
+            camera_path=s.get("camera"),
             lighting=base["lighting"],
             color=base["color"],
             alternative="unknown capture method",
@@ -647,76 +643,6 @@ def moments(take, args):
             lines.append("")
         (out / "moments.md").write_text("\n".join(lines))
     return {"events": sum(len(s["events"]) for s in rows), "frames": len(pictures) if args.pictures else 0}
-
-
-def provenance(source):
-    path = local(source)
-    data = probe(
-        path,
-        "format=format_name,duration:format_tags:stream=codec_type,codec_name,pix_fmt,avg_frame_rate,r_frame_rate,width,height,channels,sample_rate:stream_tags",
-    )
-    hints, tags = [], {}
-    for i, item in enumerate([data["format"], *data["streams"]]):
-        for name, value in item.pop("tags", {}).items():
-            key = name.lower()
-            if key in (
-                "encoder",
-                "writing_application",
-                "software",
-                "make",
-                "model",
-                "com.apple.quicktime.make",
-                "com.apple.quicktime.model",
-                "com.apple.quicktime.software",
-            ):
-                tags[f"{i}.{key}"] = re.sub(r"(\S*[/\\]\S*)", "[path]", value)[:160]
-            for marker in ("c2pa", "content credentials", "aigc", "ai_generated", "digitalSourceType"):
-                if marker.lower() in f"{name} {value}".lower():
-                    hints.append(marker)
-    return dict(
-        version=1,
-        sha256=sha(path),
-        container=data["format"],
-        streams=data["streams"],
-        metadata=tags,
-        tag_hints=sorted(set(hints)),
-        capture_method="unknown",
-        note="Container tags can be rewritten. No provenance signature was verified.",
-    )
-
-
-def redacted(take, output):
-    # Explicit whitelist. Never walk an arbitrary project tree or copy private pixels.
-    data = take.record(
-        frames=take.n,
-        width=take.w,
-        height=take.h,
-        duration_ns=take.times[-1],
-        audio_included=take.b["audio_included"],
-        shots=[],
-    )
-    for s in take.shots.values():
-        data["shots"].append(
-            {
-                k: s[k]
-                for k in (
-                    "id",
-                    "start",
-                    "end",
-                    "key",
-                    "start_ns",
-                    "end_ns",
-                    "base_exact",
-                    "detail_bytes",
-                    "changed_fraction",
-                    "holds",
-                )
-            }
-        )
-    with directory(output) as out:
-        save(out / "proof.json", data)
-        (out / "SHA256SUMS").write_text(sha(out / "proof.json") + "  proof.json\n")
-    return {"shots": len(data["shots"]), "media": False, "text": False}
 
 
 def sight(args):
@@ -1008,12 +934,6 @@ def execute(command, args):
         return sight(args)
     if command == "prefs":
         return preferences(args)
-    if command == "provenance":
-        result = provenance(args.source)
-        if args.output:
-            with single(args.output) as out:
-                save(out, result)
-        return result
     if command == "videomd" and not args.output:
         check(args.check and not args.reviewed, "Choose --check or regenerate with -o DIRECTORY")
         return check_book(args.take)
@@ -1022,8 +942,6 @@ def execute(command, args):
         return print_book(take, args)
     if command == "moments":
         return moments(take, args)
-    if command == "clean-paths":
-        return redacted(take, args.output)
     if command == "memory":
         result = take.record(decisions=take.decisions, history=take.history)
         if args.output:

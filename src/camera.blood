@@ -1,0 +1,218 @@
+namespace rea
+
+/// A turn is the last frame before a sustained reversal of the visible
+/// plate on one axis. These are image coordinates. Neither the tracked
+/// layer nor its motion is proof of how the camera was operated.
+@derive(std.Json)
+pub struct Turn {
+    pub frame:u64
+    pub time_ns:u64
+    pub axis:str
+    pub toward:str
+}
+
+@derive(std.Json)
+pub struct CameraPath {
+    pub intervals:u64
+    pub measured:u64=0
+    pub holds:u64=0
+    pub unknown:u64=0
+    pub key_changes:u64=0
+    pub duration_ns:u64=0
+    pub min_confidence:Option<f64>=.None
+    pub travel_px:f64=0.0
+    pub dx_px:f64=0.0
+    pub dy_px:f64=0.0
+    pub zoom_travel_pct:f64=0.0
+    pub rotation_travel_deg:f64=0.0
+    pub peak_px_s:f64=0.0
+    pub peak_frame:Option<u64>=.None
+    pub turn_count:u64=0
+    pub turns:Vec<Turn>=[]
+}
+
+@derive(Copy)
+priv struct Traverse {
+    established:bool=false
+    positive:bool=false
+    run:bool=false
+    steps:u64=0
+    amount:f64=0.0
+    pivot:u64=0
+}
+
+// Ignore subpixel jitter and require two steps on each leg. A one-frame
+// wobble, the first observed movement and a new key cannot produce a turn.
+priv fn consider_turn(mut path:CameraPath,mut trend:Traverse,frames:Vec<Frame>,i:u64,
+    change:f64,minimum:f64,axis:str,negative:str,positive:str) {
+    if change.abs()<minimum/32.0 {return}
+    let rising=change>0.0
+    if trend.steps==0 || trend.run!=rising {
+        trend.pivot=i-1
+        trend.steps=0
+        trend.amount=0.0
+        trend.run=rising
+    }
+    trend.steps+=1
+    trend.amount+=change.abs()
+    if trend.steps<2 || trend.amount<minimum {return}
+    if trend.established && trend.positive!=rising {
+        path.turn_count+=1
+        if path.turns.len()<16 {
+            let index=trend.pivot
+            let toward=if rising {positive.clone()} else {negative.clone()}
+            path.turns.push(Turn {frame:index,time_ns:frames[index].time_ns,axis:axis.clone(),toward:move toward})
+            let j=path.turns.len()-1
+            while j>0 && path.turns[j-1].frame>path.turns[j].frame {
+                path.turns.swap(j-1,j)
+                j-=1
+            }
+        }
+    }
+    trend.established=true
+    trend.positive=rising
+}
+
+priv fn anchor_ok(m:Motion) -> bool {
+    m.inliers>=10 && m.confidence>=0.7 && m.confidence<=1.0 && m.zoom>=0.25 && m.zoom<=4.0
+}
+
+priv fn usable_pair(p:Project,i:u64) -> bool {
+    let .Some(k)=p.poses[i].plate else {return false}
+    if p.poses[i-1].plate!=.Some(k) || k>=p.plates.len() || !anchor_ok(p.poses[i].motion) {return false}
+    p.plates[k]==i-1 || anchor_ok(p.poses[i-1].motion)
+}
+
+// The input clock, not the project preview frame rate, determines speed.
+// Never subtract estimates with different origins. A missing fit stays
+// unknown even when the renderer successfully corrected the whole picture.
+priv fn camera_path(p:Project,frames:Vec<Frame>,start:u64,end:u64) -> Option<CameraPath> {
+    if end<=start+1 {return .None}
+    let any=for j in start..end {if p.poses[j].plate.is_some() {break true}} else {false}
+    if !any {return .None}
+    let data=CameraPath {intervals:end-start-1}
+    let trends=[Traverse {},Traverse {},Traverse {},Traverse {}]
+    for i in (start+1)..end {
+        let replaced=p.poses[i-1].plate!=p.poses[i].plate
+        if replaced {data.key_changes+=1}
+        let t=frames[i].time_ns
+        let last=frames[i-1].time_ns
+        let held=frames[i-1].source_sha256==frames[i].source_sha256
+        if held {data.holds+=1}
+        if !usable_pair(p,i) || t<=last {
+            if !held {data.unknown+=1}
+            for j in 0..trends.len() {trends[j]=Traverse {}}
+            continue
+        }
+        if held {continue}
+        let prev=p.poses[i-1].motion
+        let curr=p.poses[i].motion
+        let dx=curr.x-prev.x
+        let dy=curr.y-prev.y
+        let distance=std.f64.sqrt(dx*dx+dy*dy)
+        let zoom=100.0*(curr.zoom/prev.zoom-1.0)
+        let rotation=curr.angle-prev.angle
+        rotation-=360.0*(rotation/360.0).round()
+        let speed=distance*1000000000.0/(t-last).to_f64()
+        let confidence=if p.plates[p.poses[i].plate ?? 0]==i-1 {curr.confidence}
+            else {std.num.min(prev.confidence,curr.confidence)}
+        data.min_confidence=.Some(std.num.min(data.min_confidence ?? 1.0,confidence))
+        data.measured+=1
+        data.duration_ns+=t-last
+        data.travel_px+=distance
+        data.dx_px+=dx
+        data.dy_px+=dy
+        data.zoom_travel_pct+=zoom.abs()
+        data.rotation_travel_deg+=rotation.abs()
+        if speed>data.peak_px_s {
+            data.peak_px_s=speed
+            data.peak_frame=.Some(i)
+        }
+        consider_turn(mut data,mut trends[0],frames,i,dx,4.0,"x","left","right")
+        consider_turn(mut data,mut trends[1],frames,i,dy,4.0,"y","up","down")
+        consider_turn(mut data,mut trends[2],frames,i,zoom,1.0,"scale","smaller","larger")
+        consider_turn(mut data,mut trends[3],frames,i,rotation,1.0,"rotation","counterclockwise","clockwise")
+    }
+    .Some(move data)
+}
+
+priv fn camera_note(path:CameraPath) -> str {
+    let note="Plate travel ${bloodshot.measure.fmt_f(path.travel_px,1)} px over ${path.measured}/${path.intervals} intervals"
+    if path.peak_frame is .Some(i) {
+        note.push(", peak ${bloodshot.measure.fmt_f(path.peak_px_s,1)} px/s at f$i")
+    }
+    if path.zoom_travel_pct>=1.0 {note.push(", cumulative scale change ${bloodshot.measure.fmt_f(path.zoom_travel_pct,1)}%")}
+    if path.rotation_travel_deg>=1.0 {note.push(", rotation travel ${bloodshot.measure.fmt_f(path.rotation_travel_deg,1)}°")}
+    if !path.turns.is_empty() {
+        let t=path.turns[0]
+        note.push(", turns ${t.toward} at f${t.frame}")
+    }
+    if path.unknown>0 {note.push(", ${path.unknown} unmeasured")}
+    if path.holds>0 {note.push(", ${path.holds} holds")}
+    move note
+}
+
+priv fn camera_samples(n:u64) -> Vec<Frame> {
+    let frames:Vec<Frame>=[]
+    for i in 0..n {
+        frames.push(Frame {time_ns:i*50000000,source_sha256:"i$i",base_sha256:"",changed_pixels:0,
+            max_error:0,mae:0.0,sampled_ssim:1.0,detail_bytes:0,luma:0.0,edge:0.0,change:0.1,
+            static_fraction:0.0,color:""})
+    }
+    move frames
+}
+
+priv fn camera_poses(shifts:Vec<f64>) -> Project {
+    let p=track_example()
+    p.poses=[]
+    p.clock.pts=[]
+    for i in 0..shifts.len() {
+        let m=if i==0 {Motion {}} else {Motion {x:shifts[i],confidence:0.9,inliers:20}}
+        p.poses.push(Pose {plate:.Some(0),motion:m})
+        p.clock.pts.push(i.to_i64())
+    }
+    move p
+}
+
+test "camera evidence uses presentation times, wraps rotation and reports the last frame before a turn" {
+    let p=camera_poses([0.0,-3.0,-6.0,-3.0,0.0])
+    let f=camera_samples(5)
+    f[1].time_ns=25000000
+    p.poses[1].motion.angle=179.0
+    p.poses[2].motion.angle= -179.0
+    p.poses[3].motion.angle= -178.0
+    p.poses[4].motion.angle= -177.0
+    p.poses[1].motion.zoom=1.1
+    let .Some(c)=camera_path(p,f,0,5) else {assert false;return}
+    assert c.measured==4 && c.unknown==0 && c.travel_px==12.0 && c.dx_px==0.0 && c.peak_px_s==120.0
+    assert c.peak_frame==.Some(1) && c.turn_count==1 && c.turns[0].frame==2
+    assert c.turns[0].time_ns==100000000 && c.turns[0].toward=="right"
+    assert c.rotation_travel_deg==183.0 && c.zoom_travel_pct>19.0 && c.zoom_travel_pct<20.0
+    assert c.duration_ns==200000000 && c.min_confidence==.Some(0.9)
+    assert camera_note(c).contains("right at f2")
+    let .Some(last)=camera_path(p,f,2,5) else {assert false;return}
+    assert last.turn_count==0 && last.travel_px==6.0 && last.peak_px_s==60.0
+}
+
+test "camera evidence never crosses a new key, failed fit, repeated clock or graphic" {
+    let p=camera_poses([0.0,3.0,6.0,0.0,-3.0,-6.0,-9.0,-12.0,-15.0,-18.0])
+    let f=camera_samples(10)
+    p.plates.push(3)
+    for j in 3..10u64 {p.poses[j].plate=.Some(1)}
+    p.poses[3].motion=Motion {}
+    p.poses[5].motion.confidence=0.1
+    f[8].time_ns=f[7].time_ns
+    f[9].source_sha256=f[8].source_sha256.clone()
+    let .Some(c)=camera_path(p,f,0,10) else {assert false;return}
+    assert c.measured==4 && c.key_changes==1 && c.unknown==4 && c.holds==1 && c.turn_count==0
+    assert c.travel_px==12.0 && c.peak_px_s==60.0
+    for pose in mut p.poses {pose.plate=.None}
+    assert camera_path(p,f,0,10).is_none()
+}
+
+test "jitter and a single opposing impulse do not create camera directions" {
+    let p=camera_poses([0.0,3.0,7.0,6.2,5.5,13.0,12.0,18.0])
+    let f=camera_samples(8)
+    let .Some(c)=camera_path(p,f,0,8) else {assert false;return}
+    assert c.measured==7 && c.turn_count==0 && c.turns.is_empty()
+}

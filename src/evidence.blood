@@ -1,0 +1,167 @@
+namespace rea
+
+// Export a fixed schema. No source filename, label, free text, image or
+// attachment is copied, even when the take contains other private files.
+@derive(std.Json)
+priv struct PublicInterval {
+    id:str
+    start:u64
+    end:u64
+    key:u64
+    start_ns:u64
+    end_ns:u64
+    base_exact:u64
+    detail_bytes:u64
+    changed_fraction:f64
+    holds:u64
+}
+
+@derive(std.Json)
+priv struct Measures {
+    version:u64=1
+    source_sha256:str
+    clock_sha256:str
+    frames:u64
+    width:u64
+    height:u64
+    duration_ns:u64
+    audio_included:bool
+    shots:Vec<PublicInterval>=[]
+}
+
+priv fn clean_package(path:str,out:str) -> u64 needs {std.sys.Fs} fails {bloodshot.Error} {
+    let root=batch_dir(path)?
+    let _=member(root,"scene.json")?
+    let _=member(root,"breakdown.json")?
+    let p=load_project(root)?
+    let b=load_breakdown(root)?
+    check_pair(p,b)?
+    if !batch_digest(b.source_sha256) || !batch_digest(b.clock_sha256) {fail usage("invalid take digest")}
+    let data=plan_hints(root,p,b)?
+    let stats=Measures {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),frames:b.frames.len(),
+        width:b.width,height:b.height,duration_ns:b.duration_ns,audio_included:b.audio_included}
+    for j in 0..data.shots.len() {
+        let s=data.shots[j]
+        let count=s.end-s.start
+        if s.key<s.start || s.key>=s.end || s.holds>=count || s.base_exact>count ||
+            !(s.changed_fraction>=0.0 && s.changed_fraction<=1.0) {
+            fail invalid_batch("invalid measurements for shot $j")
+        }
+        stats.shots.push(PublicInterval {id:"s${s.start}",start:s.start,end:s.end,key:s.key,start_ns:s.start_ns,
+            end_ns:s.end_ns,base_exact:s.base_exact,detail_bytes:s.detail_bytes,changed_fraction:s.changed_fraction,holds:s.holds})
+    }
+    let tmp=scratch(output_parent(out)?)?
+    errdefer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let proof="$tmp/proof.json"
+    bloodshot.write_text_file(proof,std.json.encode_pretty(stats))?
+    let sha=file_digest(proof)?
+    bloodshot.write_text_file("$tmp/SHA256SUMS","$sha  proof.json\n")?
+    commit_folder(tmp,out)?
+    stats.shots.len()
+}
+
+@derive(std.Json)
+priv struct CaptureProbe {
+    format:Map<str,std.json.Value>
+    streams:Vec<Map<str,std.json.Value>>
+}
+
+@derive(std.Json)
+priv struct CaptureHints {
+    version:u64=1
+    sha256:str
+    container:Map<str,std.json.Value>
+    streams:Vec<Map<str,std.json.Value>>
+    metadata:Map<str,str>=Map.new()
+    tag_hints:Vec<str>=[]
+    capture_method:str="unknown"
+    note:str="Container tags can be rewritten. No provenance signature was verified."
+}
+
+priv fn safe_tag(value:str) -> str {
+    // Drop the whole value when it might be a local filename or a URL.
+    // Replacing individual words can leak parts of paths containing spaces.
+    if value.contains("/") || value.contains("\\") {return "[path]"}
+    let output=""
+    let size=0u64
+    for c in value.chars() {
+        if size>=160 {break}
+        if c>=32 && c!=127 {output.push_scalar(c)} else {output.push(" ")}
+        size+=1
+    }
+    move output
+}
+
+priv fn read_tags(mut tags:Map<str,str>,mut hints:Vec<str>,source:Option<std.json.Value>,i:u64)
+    fails {bloodshot.Error} {
+    let .Some(value)=source else {return}
+    let .Object {keys,values}=value else {fail usage("malformed media tags")}
+    for j in 0..keys.len() {
+        let key=std.text.ascii_lower_str(keys.get(j))
+        let text=values.get(j).as_str() ?? ""
+        if key=="encoder" || key=="writing_application" || key=="software" || key=="make" || key=="model" ||
+            key=="com.apple.quicktime.make" || key=="com.apple.quicktime.model" || key=="com.apple.quicktime.software" {
+            tags.insert("$i.$key",safe_tag(text))
+        }
+        let pair=std.text.ascii_lower_str("$key $text")
+        for marker in ["aigc","ai_generated","c2pa","content credentials","digitalSourceType"] {
+            let known=for prior in hints {if prior==marker {break true}} else {false}
+            if !known && pair.contains(std.text.ascii_lower_str(marker)) {hints.push(marker.clone())}
+        }
+    }
+}
+
+priv fn inspect_tags(path:str) -> CaptureHints needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let file=local_file(path)?
+    let sha=file_digest(file)?
+    let fields="format=format_name,duration:format_tags:stream=codec_type,codec_name,pix_fmt,avg_frame_rate,r_frame_rate,width,height,channels,sample_rate:stream_tags"
+    let bytes=tool("ffprobe",["-v","error","-protocol_whitelist","file","-show_entries",fields,"-of","json",file.clone()],16777216)?
+    let data=std.json.decode_bytes<CaptureProbe>(bytes.view_of()) catch {e=>fail usage("invalid metadata")}
+    let tags:Map<str,str>=Map.new()
+    let hints:Vec<str>=[]
+    read_tags(mut tags,mut hints,data.format.remove("tags"),0)?
+    for i in 0..data.streams.len() {
+        read_tags(mut tags,mut hints,data.streams[i].remove("tags"),i+1)?
+    }
+    hints.sort()
+    if file_digest(file)?!=sha {fail invalid_batch("source changed while reading tags")}
+    CaptureHints {sha256:move sha,container:data.format.clone(),streams:data.streams.clone(),metadata:move tags,tag_hints:move hints}
+}
+
+priv fn export_evidence(args:Vec<str>) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc} fails {bloodshot.Error} {
+    let clean=args[0]=="clean-paths"
+    let help=if clean {"rea clean-paths PROJECT -o DIRECTORY"} else {"rea provenance SOURCE [-o REPORT.json]"}
+    if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {bloodshot.measure_stdout("$help\n")?;return}
+    let source=""
+    let output=""
+    let i=1u64
+    while i<args.len() {
+        if (args[i]=="-o" || args[i]=="--output") && output.is_empty() {output=flag_value(args,i)?;i+=1}
+        else if source.is_empty() && !args[i].starts_with("-") {source=args[i].clone()}
+        else {fail usage(help)}
+        i+=1
+    }
+    if source.is_empty() || (clean && output.is_empty()) {fail usage(help)}
+    if clean {
+        let count=clean_package(source,output)?
+        bloodshot.measure_stdout("{\"shots\":$count,\"media\":false,\"text\":false}\n")?
+        return
+    }
+    let report=inspect_tags(source)?
+    let text=std.json.encode_pretty(report)
+    if !output.is_empty() {
+        let tmp=scratch(output_parent(output)?)?
+        defer {std.sys.Fs.remove_tree(tmp) ?? ()}
+        bloodshot.write_text_file("$tmp/report",text)?
+        publish("$tmp/report",output)?
+    }
+    bloodshot.measure_stdout("${std.json.encode(report)}\n")?
+}
+
+test "capture hints omit whole paths and bound free text" {
+    assert safe_tag("Editor /private/Name With Spaces/One.mov")=="[path]"
+    assert safe_tag("C:\\user\\film.mp4")=="[path]"
+    assert safe_tag("Example\nEditor")=="Example Editor"
+    assert batch_digest(digest("example"))
+    assert !batch_digest("x") && !batch_digest("/path")
+}

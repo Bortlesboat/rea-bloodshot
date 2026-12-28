@@ -1,6 +1,6 @@
 # Rea for Bloodshot
 
-Make an original film in [Blood](https://github.com/anomalyco/blood), or take apart a local video and check a reconstruction against every decoded frame. Rea uses the [Baku Blood SDK](https://github.com/anomalyco/baku/tree/b47416b2015f4be54db95f5518f5403a0974dfb9/bindings/blood) for 3D scenes and [Bloodshot](https://github.com/anomalyco/bloodshot) for drawing, editing, rendering and quality checks. FFmpeg handles codecs and the independent decode. Processing stays local.
+Make an original film in [Blood](https://github.com/anomalyco/blood), or take apart a local video and check a reconstruction against every decoded frame. Rea uses the [Baku Blood SDK](https://github.com/anomalyco/baku/tree/2334f84cc8db348f18654f1c3ccdcdec9f6e7e75/bindings/blood) for 3D scenes and [Bloodshot](https://github.com/anomalyco/bloodshot) for drawing, editing, rendering and quality checks. FFmpeg handles codecs and the independent decode. Processing stays local.
 
 [Read the setup and 3D guide](docs/baku.md) before the first build. Setup builds the native Baku host from the pinned source on Linux x86-64. Allow time for a Rust build on a fresh machine. The scene language is Blood. The compiler versions for the Baku CLI and the film workspace are isolated.
 
@@ -16,7 +16,7 @@ git fetch --no-tags upstream dev
 git diff --stat "$(cat scripts/BLOODSHOT_REV)" upstream/dev
 ```
 
-This is a clean-room reimplementation of the local reconstruction workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/f0de8e6273ab102b415348ef4f769ad586683484/docs/en/cli.md). The source, algorithms and tests here were written independently. Shot decisions and corrections live in each project. The core needs no service account, model download or daemon. The [production guide](docs/production.md) covers frame analysis, signed-off changes, substitution, sound and shot-level rebuilds. The [comparison](docs/coverage.md) maps the upstream commands to real outcomes and states the remaining gaps.
+This is a clean-room reimplementation of the local reconstruction workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/docs/en/cli.md). The source, algorithms and tests here were written independently. Shot decisions and corrections live in each project. The core needs no service account, model download or daemon. The [production guide](docs/production.md) covers frame analysis, signed-off changes, substitution, sound and shot-level rebuilds. The [comparison](docs/coverage.md) maps the upstream commands to real outcomes and states the remaining gaps.
 
 ```sh
 ./rea setup
@@ -45,7 +45,7 @@ Use a new output path each time. Keep the entire take private. Its key pictures,
 | Inspect an actor | `./rea drive take --track f0-l0 --paint 008cff --dry-run -o path` | Source-bound placements for a track found in `production.json`. |
 | Send a review copy | `./rea study take --title "First edit" -o book` | An offline shot editor, PDF, timed evidence and replay instructions. |
 
-The native film path uses Blood, Baku and Bloodshot. It runs without Python. Install the optional review, model and interchange tools with `./rea setup-tools` using [Astral uv](https://docs.astral.sh/uv/). For local OCR run `./rea setup-ocr`. Speech recognition needs separately cached weights. A study can preserve the original words, distinguish uncertain onsets, link audio previews to exact samples and align outlined captions. No default cloud jobs or uploads.
+The native film path uses Blood, Baku and Bloodshot. Import, tracking, [camera measurements](docs/production.md#read-the-camera-path), the offline report, [parallel shot rebuilds](docs/production.md#rebuild-only-dependent-shots), assembly, verification and redacted proofs run without Python. Install the optional review, model and interchange tools with `./rea setup-tools` using [Astral uv](https://docs.astral.sh/uv/). For local OCR run `./rea setup-ocr`. Speech recognition needs separately cached weights. A study can preserve the original words, distinguish uncertain onsets, link audio previews to exact samples and align outlined captions. No default cloud jobs or uploads.
 
 For the shot book alone, `survey` writes `VIDEO.md`, the visual notebook and timestamped evidence in Blood. For transcription, a printable PDF or structured editorial decisions, use Studio. A compact study still needs temporary space during import. Its retained package omits the detail archive and master. Keep the original movie.
 

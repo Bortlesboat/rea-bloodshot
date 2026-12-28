@@ -23,9 +23,7 @@ MODULES = {
         "moments",
         "sight",
         "pdf",
-        "clean-paths",
         "videomd",
-        "provenance",
     ],
     "sound": ["asr", "stems"],
     "plans": [

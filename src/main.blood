@@ -24,6 +24,8 @@ priv const HELP: str = """
       rea bind PROJECT BINDING.json -o PATCH.mov
       rea survey VIDEO -o OUT [--marks-only | --scrub] [--title TITLE] [--sound] [--srt FILE] [--threshold 0.12 | --cuts 0,23,84 | --review FILE | --shot-map FILE]
       rea probe VIDEO
+      rea provenance VIDEO [-o REPORT.json]
+      rea clean-paths PROJECT -o DIRECTORY
       rea audit VIDEO [--loop] [--strict] [--sound] [--reference VIDEO]
       rea render PROJECT -o MASTER.mov [--edit [--patch VIDEO] [--burn-captions] | --base] [--silent]
       rea film PROJECT -o MASTER.mov [--edit [--patch VIDEO] [--burn-captions] | --base] [--silent]
@@ -42,9 +44,9 @@ priv const HELP: str = """
 
     Local analysis and production tools (run any command with --help)
       rea study VIDEO_OR_PROJECT -o OUT [--compact] [--sound] [--srt FILE] [--asr] [--ocr eng]
-      rea provenance | face-clip
+      rea face-clip
       rea sight | review | apply-review | correct | prefs | memory | moments
-      rea asr | stems | videomd | pdf | clean-paths
+      rea asr | stems | videomd | pdf
       rea models
       rea capsule-draft | capsule | diagnose | eval | benchmark
 
@@ -232,6 +234,7 @@ pub fn run(args: Vec<str>) -> u8
     }
     if args.len() < 2 { fail usage("missing input. Use rea --help") }
     match args[0] {
+        "clean-paths" | "provenance" => export_evidence(args)?
         "plan" | "remake-plan" | "remake-run" | "assemble" => batch_command(args)?
         "report" => rebuild_report(args)?
         "track" => track_subject(args)?

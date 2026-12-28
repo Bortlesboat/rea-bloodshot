@@ -121,6 +121,11 @@ priv fn fit_palette(px: [u8], w: u64, h: u64) -> Option<Drawing> {
         } else { false })
         if echo { changed += size } else { layers.push(shape.clone()) }
     }
+    // A perfect chord fit on a quantized mask does not establish a
+    // hard-edged source. Switching to a stack of binary scan lines for
+    // one such exposure makes a smooth zoom flicker. Reserve that model
+    // for disks measured directly from the original samples.
+    for layer in mut layers { layer.diameter=0 }
     drawing.shapes = move layers
     drawing.fitted = true
     drawing.coverage = std.num.max(0.0, drawing.coverage - changed.to_f64() / area.to_f64())

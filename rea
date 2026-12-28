@@ -59,7 +59,7 @@ if [[ ${1:-} == plan || ${1:-} == remake-plan ]]; then
     if [[ -z ${annotations:-} ]]; then exec "$root/target/rea" "$@"; fi
 fi
 case "${1:-}" in
-    study|drive|face-clip|review|apply-review|correct|prefs|memory|moments|sight|pdf|clean-paths|videomd|provenance|asr|stems|plan|models|remake-plan|capsule|capsule-draft|eval|diagnose|benchmark)
+    study|drive|face-clip|review|apply-review|correct|prefs|memory|moments|sight|pdf|videomd|asr|stems|plan|models|remake-plan|capsule|capsule-draft|eval|diagnose|benchmark)
         interpreter="$root/target/studio/bin/python"
         [[ -x "$interpreter" ]] || interpreter=3.11
         command -v uv >/dev/null || { echo 'Install Astral uv to use the optional host tools.' >&2; exit 1; }

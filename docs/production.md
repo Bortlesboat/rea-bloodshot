@@ -144,6 +144,21 @@ Restore a compact review using exactly the same source and original `--sound` se
 
 The last command is for a take with saved native planes. On a display-only take use `--bgra`. A compact book cannot restore missing footage. The full book contains source pictures, potentially dialogue, and private review notes. Share only the minimum evidence authorized for the recipient.
 
+## Read the camera path
+
+Select a shot by its start frame. To examine a turn near frame 60 in the layers fixture, point `--source` at the input used for the take. A take with a verified master can use that file by default.
+
+```sh
+jq '.shots[] | select(.id == "s40") | {camera,review}' take/production.json
+./rea frames take --source layers.mkv --at 58,59,60,61,62 -o turn
+```
+
+The `camera` field describes the tracked image. Axes point right and down. Angles increase clockwise. Travel adds the distances between consecutive plate centers. The signed displacement sums only comparable steps. Peak speed uses each pair of presentation timestamps. Zoom and rotation travel sum the absolute relative scale changes and the shorter arcs in degrees. A moving subject can pull an anchor. Check the background before calling this a physical camera move.
+
+- `measured` counts changing intervals with comparable transforms on one plate. A tracked sample needs at least ten inliers, confidence of at least 0.7 and a scale from 0.25 to 4. Each actual key supplies the local origin.
+- `holds` counts identical adjacent source pictures. `unknown` counts the remaining intervals. Keys, failed estimates and clock gaps never connect two runs. `key_changes` is a separate count and can overlap a hold or an unknown interval. A null camera field means the shot lacks an image plate or a second frame.
+- `turns` gives the pivot, source time, axis and new direction. Each leg needs at least two steps totaling four pixels, a one percent scale change or one degree of rotation. The first 16 events are included. `turn_count` counts all accepted events. Inspect `scene.json` for each transform.
+
 ## Direct the shot
 
 ```sh
@@ -157,6 +172,8 @@ The last command is for a take with saved native planes. On a display-only take 
 ./rea videomd take --reviewed round-two --check -o handoff
 ./rea clean-paths take -o measures
 ```
+
+Both `./rea clean-paths take -o measures` and `./rea provenance input.mp4` run in Blood. The first emits a fixed set of numeric measurements, take identifiers and a checksum. It excludes free text, source names and pictures. The second reports selected container clues and drops path-bearing tag values. It cannot authenticate a recording. Keep capture metadata private unless it has been checked separately.
 
 Use `--reader text` to omit pictures, `pictures` for local stills or `video` for a local proxy with available sound. Answer only what you can support. Cite a contact, gaze change, hold, occlusion or payoff at its visible frame. Title, key, story role, camera, method, origin and certainty are editable. No editor name is inferred. The browser keeps edits in memory until you export. A change carries the revision of the affected shot. Reusing an out-of-date answer, merging contradictory answers or editing the saved history by hand fails.
 
@@ -285,7 +302,7 @@ Use `--source input.mp4` with a take that has no master for sampling or tracking
 ## Rebuild only dependent shots
 
 ```sh
-./rea plan take --reviewed reviewed -o plan
+./rea plan take -o plan
 ./rea remake-run take plan --dry-run
 ./rea remake-run take plan --workers 2 --cache cache --no-assemble -o first-pass
 ./rea assemble take first-pass -o assembled.mov
@@ -294,7 +311,9 @@ Use `--source input.mp4` with a take that has no master for sampling or tracking
 ./rea remake-run take type --workers 2 --cache cache -o type-pass
 ```
 
-`plan` and `remake-plan` create the same local job format. The three modes are `exact` for source checks, `edit` for intentional changes and `base` for examining the underlying reconstruction. Supply the same `--patch` during planning and execution if painting a timed layer. After a change generate a fresh plan and use the same cache. The cache includes inputs to each shot. A change to a caption invalidates shots using that cue. Cross-shot dependencies may require more work. Use `--shots s0,s24` to select missing renders, `--resume first-pass` to reuse a completed build or `--results approved` to supply approved silent `sFRAME.mov` parts on their original exposure clocks in edit mode. Inspect the resulting `assembly.json` and verification before release. Keep all private cache, work, review and output folders secure. `assemble` writes one new MOV.
+The commands above run in Blood without the Studio environment. `plan` and `remake-plan` create the same local job format. Add `--reviewed reviewed` or `--workspace production` to use editorial choices. The review adapter checks the history and passes the selected directions to the native planner. The three modes are `exact` for source checks, `edit` for intentional changes and `base` for examining the underlying reconstruction. Supply the same `--patch` during planning and execution if painting a timed layer. After a change generate a fresh plan and use the same cache. The cache includes inputs to each shot. A change to a caption invalidates shots using that cue. Cross-shot dependencies may require more work. Use `--shots s0,s24` to select missing renders, `--resume first-pass` to reuse a completed build or `--results approved` to supply approved silent `sFRAME.mov` parts on their original exposure clocks in edit mode. Inspect the resulting `assembly.json` and verification before release. Keep all private cache, work, review and output folders secure. `assemble` writes one new MOV.
+
+Use one to eight workers. Start with two and check memory and available disk before increasing the count. Each worker runs a native `section` process. Concurrent builders can use the same private cache. The first builder writes a receipt and the others check the file digest before copying. A damaged receipt triggers a rebuild of that shot. Editing a result never edits the cache. Changing the executable, decoding tools, dependent media, clock, correction bytes or active edits can invalidate work. A saved `assembly.json` binds the exact bytes of `plan.json`. Reformatting that file invalidates the assembly.
 
 When you join sections with `stitch`, Rea checks each file and its clock, decodes the frames and compares them with the finished movie. A section in Rea’s own layout can reuse its compressed PNG frames. The entire index must match the expected layout, and each frame needs the original three PNG chunks with valid sizes and checksums. A foreign index or additional PNG chunks trigger re-encoding of the affected pictures. This keeps ancillary text and profiles out of the new track. The output still needs to pass the pixel and timing checks.
 

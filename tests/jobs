@@ -24,6 +24,22 @@ ff -f lavfi -i "nullsrc=s=160x96:r=24:d=1,format=gbrap,geq=r=45:g=68:b=184:a='14
     -c:v qtrle -pix_fmt argb -threads:v 1 'new fill.mov'
 "$rea" decompose scene.mov --cuts 0,6,12,18 --sound -o 'local take' >summary
 accept summary '.shots==4 and .frames==24 and .audio_included'
+printf '%s\n' 'Private Transcript' >'local take/extra.txt'
+"$rea" clean-paths 'local take' -o public >notice
+accept notice '.shots==4 and (.media|not) and (.text|not)'
+(cd public && sha256sum --check SHA256SUMS)
+test "$(find public -mindepth 1 |wc -l)" -eq 2
+accept public/proof.json '.audio_included and .frames==24 and .shots[1].id=="s6"'
+if grep -E 'local take|Private Transcript|scene.mov' public/proof.json; then exit 1; fi
+reject clean-paths 'local take' -o public
+ff -i scene.mov -c copy -metadata 'software=/private/Name With Spaces/film.mov' \
+    -metadata 'comment=C2PA hint' -f matroska labeled.mkv
+"$rea" provenance labeled.mkv -o tags.json >tags
+test "$(wc -l <tags)" -eq 1
+jq -se '.[0]==.[1]' tags tags.json >/dev/null
+accept tags '.capture_method=="unknown" and .tag_hints==["c2pa"] and .metadata."0.software"=="[path]"'
+if grep -E 'Name With Spaces|hint"|private/' tags.json; then exit 1; fi
+reject provenance labeled.mkv -o tags.json
 "$rea" plan 'local take' -o plan >overview
 accept overview '.jobs==4 and .duration_ns==1000000000'
 run() { "$rea" remake-run 'local take' "$@"; }

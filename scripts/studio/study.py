@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from common import Take, check, decode, directory, inside, load, local, native, save, sha
-from editorial import check_book, moments, page, print_book, redacted, speech_for, write_index
+from editorial import check_book, moments, page, print_book, speech_for, write_index
 from plans import make_plan
 from lettering import scan
 from sound import audio_input, stream, transcribe
@@ -209,7 +209,7 @@ def prepare(take, out, args):
             output=out / "plan", workspace=None, mode="exact", patch=None, burn_captions=False, silent=False
         ),
     )
-    redacted(take, out / "proof")
+    native("clean-paths", take.root, "-o", out / "proof")
     return details
 
 

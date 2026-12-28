@@ -70,6 +70,15 @@ def check(take, source):
     shots = json.loads((take / "production.json").read_text())["shots"]
     assert all("covered and uncovered" in " ".join(x["review"]) for x in shots)
     assert "were estimated" in " ".join(shots[-1]["review"])
+    middle = shots[1]["camera"]
+    assert middle["measured"] == middle["intervals"] == 39 and middle["unknown"] == 0
+    assert middle["travel_px"] == 117 and middle["turn_count"] == 1
+    assert middle["turns"] == [
+        dict(frame=60, time_ns=evidence["frames"][60]["time_ns"], axis="x", toward="right")
+    ]
+    assert all(x["camera"]["turn_count"] == 0 for x in (shots[0], shots[2]))
+    assert "right at f60" in evidence["shots"][1]["motion"]
+    assert "right at frame 60" in " ".join(shots[1]["review"])
     masks = np.stack([geometry(i) for i in range(120)])
     assert len({p["roll"] for p in pieces}) == 1
     roll = pieces[0]["roll"]
