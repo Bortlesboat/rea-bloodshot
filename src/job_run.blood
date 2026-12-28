@@ -1,0 +1,156 @@
+namespace rea
+
+priv fn choose_jobs(args:BatchArgs,plan:Recipe,b:Breakdown,p:Project,root:str,engine:str,cache:str)
+    -> (BatchReport,Vec<ExportJob>) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let opts=plan.options
+    if patch_hash(args.patch)?!=opts.patch_sha256 {fail usage("supply the exact patch declared at planning")}
+    let previous:Map<str,SavedShot>=Map.new()
+    let resume=if args.resume.is_empty() {""} else {batch_dir(args.resume)?}
+    if !resume.is_empty() {
+        let index=read_index(resume,b,plan)?
+        for r in index.parts {previous.insert(r.id.clone(),r.clone())}
+    }
+    let selected=Vec.filled(plan.jobs.len(),args.shots.is_empty())
+    if !args.shots.is_empty() {
+        for id in args.shots.split(",") {
+            let k=known_shot(plan,id)?
+            if selected[k] {fail usage("duplicate --shots ID")}
+            selected[k]=true
+        }
+    }
+    let provided:Map<str,str>=Map.new()
+    if !args.results.is_empty() {
+        let folder=batch_dir(args.results)?
+        let files=std.sys.Fs.list(folder) catch {e=>fail usage("cannot inspect results")}
+        for f in files {
+            if !f.name.ends_with(".mov") {continue}
+            let sid="${f.name[0..f.name.len()-4]}"
+            let _=known_shot(plan,sid)?
+            provided.insert(sid,member(folder,f.name)?)
+        }
+        if provided.len()==0 {fail usage("no .mov results found")}
+    }
+    let totals=summarize(p,b)
+    let report=BatchReport {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        workers:args.workers,dry_run:args.dry,display_detail_bytes:totals.detail_bytes,native_detail_bytes:totals.native_detail_bytes}
+    let inputs=key_inputs(root,engine,opts)?
+    let items:Vec<ExportJob>=[]
+    for i in 0..plan.jobs.len() {
+        let j=plan.jobs[i]
+        let file=provided.get(j.id) ?? ""
+        let hash:Option<str>=if file.is_empty() {Option.None<str>} else {.Some(file_digest(file)?)}
+        let key=content_key(mut inputs,p,b,opts,j,hash)?
+        let row=ProgressItem {id:j.id.clone(),start:j.start,end:j.end,key:key.clone(),status:"pending",external:hash.clone()}
+        let entry=ExportJob {item:move row,overlays:j.overlays.clone()}
+        if hash is .Some(hex) {
+            entry.item.status="supplied"
+            entry.origin=file.clone()
+            entry.expected=hex.clone()
+        } else if previous.get_cloned(j.id) is .Some(prev) && key==prev.key {
+            if (try original_part(resume,prev)) is .Ok(path) {
+                entry.item.status="resume"
+                entry.origin=move path
+                entry.expected=prev.sha256.clone()
+            }
+        }
+        if entry.item.status=="pending" {
+            if !cache.is_empty() && (try read_cached(cache_dir(cache,key),key)).is_ok() {entry.item.status="cached"}
+            else if selected[i] {entry.item.status="render";report.render_frames+=j.end-j.start}
+        }
+        report.jobs.push(entry.item.clone())
+        items.push(move entry)
+    }
+    let size=b.width*b.height*4
+    if report.render_frames>std.u64.MAX/size {fail invalid_batch("render byte estimate exceeds u64")}
+    report.raw_render_bytes=report.render_frames*size
+    (move report,move items)
+}
+
+priv fn write_batch(root:str,engine:str,args:BatchArgs,p:Project,b:Breakdown)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Stdio} fails {bloodshot.Error} {
+    let file=document(args.path,"plan.json")?
+    let plan=batch_json<Recipe>(file)?
+    check_recipe(b,plan)?
+    let cache=cache_root(args.cache)?
+    let (report,items)=choose_jobs(args,plan,b,p,root,engine,cache)?
+    if args.dry {
+        bloodshot.measure_stdout("${std.json.encode(report)}\n")?
+        return
+    }
+    let parent=output_parent(args.out)?
+    let name=std.path.file_name(args.out) catch {e=>fail usage("expected an output directory")}
+    let dest=std.path.join(parent,name)
+    if cache==dest || cache.starts_with("$dest/") {fail usage("keep the cache outside the new build")}
+    let tmp=scratch(parent)?
+    errdefer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    let settings=RunSettings {root:root.clone(),dest:tmp.clone(),engine:engine.clone(),patch:args.patch.clone(),
+        options:plan.options.clone(),cache:move cache}
+    std.sys.Fs.create_dir_mode("$tmp/parts",448u32) catch {e=>fail bloodshot.err(.Io,"cannot create parts directory")}
+    bloodshot.write_text_file("$tmp/plan.json",std.json.encode_pretty(plan))?
+    let index=BuildIndex {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        plan_sha256:file_digest("$tmp/plan.json")?,parts:[]}
+    let first=0u64
+    let errors=""
+    while first<items.len() {
+        let stop=std.num.min(items.len(),first+args.workers)
+        let finished=shot_batch(settings,items.view_of()[first..stop])
+        if finished.len()!=stop-first {fail invalid_batch("incomplete worker response")}
+        for done in move finished {
+            if done.progress.id!=report.jobs[first].id {fail invalid_batch("out-of-order worker result")}
+            if done.progress.status=="failed" {
+                report.failed+=1
+                errors.push("\n${done.progress.id} — ${done.problem}")
+            }
+            if done.part is .Some(part) {index.parts.push(move part)}
+            report.jobs[first]=move done.progress
+            first+=1
+        }
+    }
+    bloodshot.write_text_file("$tmp/assembly.json",std.json.encode_pretty(index))?
+    report.complete=index.parts.len()==plan.jobs.len()
+    if (try patch_hash(args.patch)) is .Ok(hash) && hash==plan.options.patch_sha256 {
+        if report.complete && !args.skip && report.failed==0 {
+            let finish=JoinJob {root:root.clone(),engine:engine.clone(),folder:tmp.clone(),out:"$tmp/master.mov",silent:false}
+            match try assembled_master(move finish) {
+                .Ok(verdict)=>{
+                    bloodshot.write_text_file("$tmp/verification.json",std.json.encode_pretty(verdict))?
+                    report.assembled=true
+                    report.master_sha256=.Some(file_digest("$tmp/master.mov")?)
+                }
+                .Err(e)=>{report.failed+=1;errors.push("\nassembly — ${e.detail}")}
+            }
+        }
+    } else {report.failed+=1;errors.push("\npatch changed during build")}
+    bloodshot.write_text_file("$tmp/build.json",std.json.encode_pretty(report))?
+    commit_folder(tmp,args.out)?
+    if report.failed>0 {fail invalid_batch("published partial build for --resume$errors")}
+    bloodshot.measure_stdout("${std.json.encode(report)}\n")?
+}
+
+priv fn batch_command(args:Vec<str>)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Stdio} fails {bloodshot.Error} {
+    if args.len()==2 && (args[1]=="--help" || args[1]=="-h") {
+        bloodshot.measure_stdout("$BATCH_HELP\n")?
+        return
+    }
+    let opts=batch_args(args)?
+    let root=batch_dir(opts.dir)?
+    let _=member(root,"scene.json")?
+    let _=member(root,"breakdown.json")?
+    if args[0]=="assemble" {
+        let join=JoinJob {root:root.clone(),engine:local_file("/proc/self/exe")?,folder:batch_dir(opts.path)?,
+            out:opts.out.clone(),silent:opts.silent}
+        let verdict=assembled_master(move join)?
+        bloodshot.measure_stdout("${std.json.encode(verdict)}\n")?
+        return
+    }
+    let p=load_project(root)?
+    let b=load_breakdown(root)?
+    check_pair(p,b)?
+    if args[0]=="remake-run" {
+        write_batch(root,local_file("/proc/self/exe")?,opts,p,b)?
+    } else {
+        write_plan(root,p,b,opts)?
+        bloodshot.measure_stdout("{\"mode\":\"${opts.mode}\",\"jobs\":${b.shots.len()},\"duration_ns\":${b.duration_ns}}\n")?
+    }
+}

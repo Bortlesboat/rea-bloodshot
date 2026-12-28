@@ -1,0 +1,172 @@
+namespace rea
+
+// Hash only inputs that can affect the silent section in this interval.
+// Never trust plate/roll lists supplied in an editable plan. Read them back
+// from the scene, and hash shared media once for this pass.
+priv struct KeyInputs {
+    host:str
+    archive:str
+    cues:Vec<Cue>
+    shared:Map<str,str>=Map.new()
+}
+
+priv fn key_inputs(root:str,engine:str,o:JobOptions) -> KeyInputs
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let cues=if o.burn_captions {batch_cues(root)?} else {[]}
+    let build=tool("ffmpeg",["-version"],65536)?
+    let adapter=digest(build.view_of())
+    let host=digest("section-v1/${file_digest(engine)?}/$adapter")
+    KeyInputs {host:move host,archive:root.clone(),cues:move cues}
+}
+
+priv fn KeyInputs.shared_file(mut data:KeyInputs,name:str) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    if data.shared.get_cloned_str(name) is .Some(previous) {return previous}
+    let hex=file_digest(member(data.archive,name)?)?
+    data.shared.insert(name.clone(),hex.clone())
+    move hex
+}
+
+priv fn content_key(mut inputs:KeyInputs,p:Project,b:Breakdown,o:JobOptions,job:ShotJob,external:Option<str>) -> str
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let a=job.start
+    let z=job.end
+    let marks:Vec<str>=[inputs.host.clone(),b.source_sha256.clone(),b.clock_sha256.clone(),"$a-$z",
+        o.mode.clone(),std.json.encode(o.patch_sha256)]
+    if external is .Some(hash) {
+        if !batch_digest(hash) || o.mode!="edit" || !job.overlays.is_empty() ||
+            o.patch_sha256.is_some() || o.burn_captions {
+            fail usage("an external result must be a complete edited shot without patches, captions or job overlays")
+        }
+        marks.push("replacement $hash")
+        return digest(std.json.encode(marks))
+    }
+    let (plates,rolls,_)=resources(p,a,z)
+    if !plates.is_empty() {
+        marks.push("plates")
+        marks.push(digest(std.json.encode(p.plates)))
+        marks.push(digest(std.json.encode(p.panorama)))
+        marks.push(inputs.shared_file("plates.mov")?)
+    }
+    for k in rolls {
+        marks.push("art-$k")
+        marks.push(digest(std.json.encode(p.rolls[k])))
+        marks.push(inputs.shared_file("frames/art-$k.mov")?)
+    }
+    for piece in p.pieces {
+        if piece.start<z && piece.end>a {marks.push("piece ${digest(std.json.encode(piece))}")}
+    }
+    for item in p.overlays {
+        if item.start<z && item.end>a {marks.push("overlay ${digest(std.json.encode(item))}")}
+    }
+    marks.push("extras ${digest(std.json.encode(job.overlays))}")
+    for cue in inputs.cues {
+        if cue.start_ns<job.out_ns && cue.end_ns>job.in_ns {
+            marks.push("cue ${digest(std.json.encode(cue))}")
+        }
+    }
+    for i in a..z {
+        let f=b.frames[i]
+        marks.push(digest(std.json.encode(p.poses[i])))
+        marks.push(f.source_sha256.clone())
+        marks.push(f.base_sha256.clone())
+        if o.mode!="base" && f.detail_bytes!=0 {
+            let file=member(inputs.archive,"detail/$i.zst")?
+            marks.push("detail $i ${file_digest(file)?}")
+        }
+    }
+    digest(std.json.encode(marks))
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Receipt {
+    key:str
+    sha256:str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SavedShot {
+    id:str
+    start:u64
+    end:u64
+    file:str
+    key:str
+    sha256:str
+    external:Option<str>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct BuildIndex {
+    version:u64
+    source_sha256:str
+    clock_sha256:str
+    plan_sha256:str
+    parts:Vec<SavedShot>
+}
+
+priv fn known_shot(plan:Recipe,sid:str) -> u64 fails {bloodshot.Error} {
+    for i in 0..plan.jobs.len() {if plan.jobs[i].id==sid {return i}}
+    fail usage("unknown shot '$sid'")
+}
+
+priv fn read_index(root:str,b:Breakdown,plan:Recipe) -> BuildIndex needs {std.sys.Fs} fails {bloodshot.Error} {
+    let index=batch_json<BuildIndex>(member(root,"assembly.json")?)?
+    batch_identity(b,index.version,index.source_sha256,index.clock_sha256)?
+    let seen=Vec.filled(plan.jobs.len(),false)
+    for item in index.parts {
+        let j=known_shot(plan,item.id)?
+        let job=plan.jobs[j]
+        if seen[j] || item.start!=job.start || item.end!=job.end || item.file!="parts/${job.id}.mov" ||
+            !batch_digest(item.key) || !batch_digest(item.sha256) {
+            fail invalid_batch("unexpected build range, file or duplicate shot")
+        }
+        if item.external is .Some(supplied) && supplied!=item.sha256 {fail invalid_batch("external shot changed")}
+        seen[j]=true
+    }
+    move index
+}
+
+priv fn original_part(root:str,r:SavedShot) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    let path=member(root,r.file)?
+    if file_digest(path)?!=r.sha256 {fail invalid_batch("corrupt render for ${r.id}")}
+    path
+}
+
+priv struct JoinJob {
+    root:str
+    engine:str
+    folder:str
+    out:str
+    silent:bool
+}
+
+priv fn assembled_master(move request:JoinJob) -> Verdict
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {bloodshot.Error} {
+    let JoinJob {root,engine,folder,out,silent}=move request
+    let p=load_project(root)?
+    let b=load_breakdown(root)?
+    check_pair(p,b)?
+    let file=member(folder,"plan.json")?
+    let plan=batch_json<Recipe>(file)?
+    check_recipe(b,plan)?
+    let index=read_index(folder,b,plan)?
+    if file_digest(file)?!=index.plan_sha256 {fail invalid_batch("plan changed since the last build")}
+    if index.parts.len()!=plan.jobs.len() {fail usage("complete the remaining shots before assembly")}
+    let inputs=key_inputs(root,engine,plan.options)?
+    let parts:Vec<Part>=[]
+    for i in 0..plan.jobs.len() {
+        let record=index.parts[i]
+        let job=plan.jobs[i]
+        if record.id!=job.id {fail invalid_batch("reordered build parts")}
+        if record.key!=content_key(mut inputs,p,b,plan.options,job,record.external)? {
+            fail invalid_batch("stale render for ${job.id}")
+        }
+        let path=original_part(folder,record)?
+        parts.push(Part {start:job.start,end:job.end,file:move path,sha256:record.sha256.clone()})
+    }
+    let spec=Assembly {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),parts:move parts}
+    let config=JoinOptions {edited:plan.options.mode!="exact",silent:silent || plan.options.silent}
+    stitch_spec(root,p,b,spec,out,config)?
+}

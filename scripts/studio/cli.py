@@ -32,8 +32,6 @@ MODULES = {
         "plan",
         "models",
         "remake-plan",
-        "remake-run",
-        "assemble",
         "capsule",
         "capsule-draft",
     ],

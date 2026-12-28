@@ -13,6 +13,10 @@ priv const HELP: str = """
       rea reframe PROJECT VIDEO (--ordinal | --crop PATH.json) -o ROLL.mov
       rea section PROJECT FIRST STOP -o PART.mov [--edit [--patch VIDEO] [--burn-captions] | --base]
       rea stitch PROJECT PARTS.json -o MASTER.mov [--edit] [--silent]
+      rea plan PROJECT -o PLAN [--mode exact|edit|base] [--burn-captions] [--patch FILE]
+      rea remake-plan PROJECT -o PLAN [same options]
+      rea remake-run PROJECT PLAN [-o BUILD] [--workers 1..8] [--cache DIR] [--resume DIR] [--dry-run]
+      rea assemble PROJECT BUILD -o MASTER.mov [--silent]
       rea cues CAPTIONS.srt
       rea index PROJECT -o PACKAGE [--review FILE]
       rea track PROJECT (--ink RRGGBB | --roi X,Y,W,H) -o OUT [--help]
@@ -41,7 +45,7 @@ priv const HELP: str = """
       rea provenance | face-clip
       rea sight | review | apply-review | correct | prefs | memory | moments
       rea asr | stems | videomd | pdf | clean-paths
-      rea plan | models | remake-plan | remake-run | assemble
+      rea models
       rea capsule-draft | capsule | diagnose | eval | benchmark
 
     Native film tools
@@ -194,6 +198,12 @@ priv fn export_video(args: Vec<str>)
         if flag == "-o" || flag == "--output" { job.out = flag_value(args, i)?; i += 1 }
         else if flag == "--silent" { job.silent = true }
         else if flag == "--burn-captions" { job.captions = true }
+        else if flag == "--overlays" && args[0]=="section" {
+            if !job.additions.is_empty() {fail usage("provide --overlays only once")}
+            job.additions=batch_json<Vec<Overlay>>(local_file(flag_value(args,i)?)?)?
+            if job.additions.is_empty() {fail usage("empty overlays file")}
+            i+=1
+        }
         else if flag == "--patch" {
             if job.patch.is_some() { fail usage("provide --patch only once") }
             job.patch = .Some(flag_value(args, i)?)
@@ -222,6 +232,7 @@ pub fn run(args: Vec<str>) -> u8
     }
     if args.len() < 2 { fail usage("missing input. Use rea --help") }
     match args[0] {
+        "plan" | "remake-plan" | "remake-run" | "assemble" => batch_command(args)?
         "report" => rebuild_report(args)?
         "track" => track_subject(args)?
         "drive" => drive_actor(args)?

@@ -517,6 +517,16 @@ def editorial():
     )
     assert len(read("corrected/decisions.json")["history"]) == 2
     assert read("corrected/production.json")["shots"][1]["key"] == 25
+    rea("prefs", "--workspace", "show", "route", "manual")
+    rea("prefs", "--workspace", "show", "sound", "silent")
+    rea("plan", "stills", "--workspace", "show", "--reviewed", "corrected", "-o", "combined")
+    choices = read("combined/plan.json")
+    assert choices["options"]["silent"]
+    first, second = choices["jobs"][:2]
+    assert (first["route"], first["route_source"]) == ("manual", "preference")
+    assert (second["route"], second["route_source"]) == ("Baku", "review")
+    assert (second["title"], second["action"]) == ("Red reveal", "Cross the stage")
+    assert rea("remake-run", "stills", "combined", "--dry-run")["render_frames"] == N
     rea("videomd", "corrected", "--check")
     rea("videomd", "stills", "--reviewed", "corrected", "--check", "-o", "regenerated")
     rea("clean-paths", "stills", "-o", "small")

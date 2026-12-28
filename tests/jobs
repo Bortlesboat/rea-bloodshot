@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Exercise the local batch CLI before any of the optional adapters are set up.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/rea"
+tmp="$(mktemp -d "$root/target/jobs.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+accept() { jq -e "$2" "$1" >/dev/null; }
+reject() {
+    if "$rea" "$@" >unexpected 2>diagnostic; then
+        echo "Unexpected success for $*" >&2
+        exit 1
+    fi
+    grep -q '^rea: ' diagnostic || { cat diagnostic >&2; exit 1; }
+}
+ff() { ffmpeg -nostdin -v error -n -xerror -filter_threads 1 -threads 1 "$@"; }
+
+ff -f lavfi -i 'testsrc2=s=160x96:r=24:d=1' -f lavfi -i 'anullsrc=r=48000:cl=stereo:d=1' \
+    -c:v png -pix_fmt rgb24 -threads:v 1 -c:a pcm_s16le scene.mov
+ff -f lavfi -i "nullsrc=s=160x96:r=24:d=1,format=gbrap,geq=r=45:g=68:b=184:a='144*lt(X,80)'" \
+    -c:v qtrle -pix_fmt argb -threads:v 1 'new fill.mov'
+"$rea" decompose scene.mov --cuts 0,6,12,18 --sound -o 'local take' >summary
+accept summary '.shots==4 and .frames==24 and .audio_included'
+"$rea" plan 'local take' -o plan >overview
+accept overview '.jobs==4 and .duration_ns==1000000000'
+run() { "$rea" remake-run 'local take' "$@"; }
+run plan --dry-run --workers 2 --cache 'private store' -o probe >estimate
+accept estimate '.dry_run and .render_frames==24 and .raw_render_bytes==1474560'
+test ! -e 'private store'
+test ! -e probe
+for rule in '.jobs[2].id="s5"' '.jobs[1].out_ns=0' '.options.silence=true' \
+    '.jobs[0].route="other"' '.source_sha256=""' '.jobs[1].end=7' '.options.mode="edit-all"'; do
+    jq "$rule" plan/plan.json >bad.json
+    reject remake-run 'local take' bad.json --dry-run
+done
+reject remake-run 'local take' plan --shots s0,s0 --dry-run
+reject remake-run 'local take' plan --shots s4 --dry-run
+reject remake-run 'local take' plan --cache nested/store -o nested
+test ! -e nested
+# Concurrent builders must be able to share a fresh cache. A cache entry
+# never aliases an editable working file, even under simultaneous misses.
+run plan --cache 'private store' --workers 2 -o first >a &
+left=$!
+run plan --cache 'private store' --workers 2 -o second >b &
+right=$!
+wait "$left"
+wait "$right"
+cmp first/master.mov second/master.mov
+accept first/verification.json '.exact and .audio_matches and .timing_errors==0'
+jq -se '([.[].jobs[]|select(.status=="render")]|length)==4 and
+    ([.[].jobs[]|select(.status=="cached")]|length)==4' a b >/dev/null
+test "$(find 'private store' -name '*.mov' -type f |wc -l)" -eq 4
+key="$(jq -r '.jobs[0].key' a)"
+cache="private store/${key:0:2}/$key"
+test ! first/parts/s0.mov -ef "$cache.mov"
+# A damaged receipt must never cause a false cache hit.
+printf 'broken' >"$cache.json"
+run plan --cache 'private store' --dry-run >repair
+accept repair '.render_frames==6 and .jobs[0].status=="render"'
+run plan --cache 'private store' -o repaired >result
+cmp first/master.mov repaired/master.mov
+mv first/parts/s0.mov external.mov
+ln -s "$PWD/external.mov" first/parts/s0.mov
+reject assemble 'local take' first -o redirected.mov
+test ! -e redirected.mov
+run plan --shots s0 --resume first -o resumed >again
+accept again '.assembled and .render_frames==6 and .jobs[0].status=="render"'
+cmp second/master.mov resumed/master.mov
+cp second/assembly.json index
+jq '.parts[0].file="../external.mov"' index >second/assembly.json
+reject assemble 'local take' second -o escaped.mov
+cp index second/assembly.json
+printf '\n' >>second/plan.json
+reject assemble 'local take' second -o altered.mov
+test ! -e escaped.mov
+test ! -e altered.mov
+
+"$rea" remake-plan 'local take' --mode edit --patch 'new fill.mov' -o paint >overview
+reject remake-run 'local take' paint --dry-run
+reject remake-run 'local take' paint --patch scene.mov --dry-run
+run paint --workers 2 --patch 'new fill.mov' --no-assemble -o dyed >work
+accept work '.complete and (.assembled|not) and .failed==0'
+"$rea" assemble 'local take' dyed -o combined.mov >result
+accept result '.matched_frames==0 and .timing_errors==0 and .audio_matches'
+"$rea" render 'local take' --edit --patch 'new fill.mov' -o direct.mov >direct
+"$rea" verify direct.mov combined.mov --bgra --sound >verified
+accept verified '.exact and .matched_frames==24 and .audio_matches'
+echo 'PASS  native shot planning, two concurrent builds, cache recovery, resume, manifest checks and timed patch'

@@ -8,6 +8,7 @@ pub struct Render {
     pub silent: bool = false
     pub captions: bool = false
     pub patch: Option<str> = .None
+    pub additions: Vec<Overlay> = []
     pub first: u64 = 0
     pub stop: Option<u64> = .None
 }
@@ -205,6 +206,15 @@ pub fn render(job: Render) -> Option<Verdict>
     }
     let project = load_project(job.dir)?
     direct_scene(mut project)
+    if !job.additions.is_empty() {
+        if !(job.mode is .Edit) {fail usage("section overlays require --edit")}
+        for o in job.additions {
+            if o.start<job.first || o.end>(job.stop ?? project.poses.len()) {
+                fail usage("overlay must stay inside its shot")
+            }
+            project.overlays.push(o.clone())
+        }
+    }
     let b = load_breakdown(job.dir)?
     check_pair(project, b)?
     if b.measure_only && !(job.mode is .Base) {

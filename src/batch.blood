@@ -1,0 +1,353 @@
+namespace rea
+
+// Shot boundaries, content keys and cache decisions live next to the renderer.
+// Routes describe editorial intent. Every local job actually runs a Bloodshot
+// section, unless the caller explicitly supplies a completed silent shot.
+priv const BATCH_HELP:str="""
+    rea plan PROJECT -o PLAN [--mode exact|base|edit] [--patch PATCH.mov] [--burn-captions] [--silent]
+    rea remake-plan PROJECT -o PLAN [same options]
+    rea remake-run PROJECT PLAN [-o BUILD] [--dry-run] [--workers 1..8]
+        [--cache DIRECTORY] [--shots s0,s24] [--resume BUILD] [--results DIRECTORY]
+        [--patch PATCH.mov] [--no-assemble]
+    rea assemble PROJECT BUILD -o MASTER.mov [--silent]
+
+    Use --reviewed DECISIONS or --workspace PREFS with plan for optional Studio annotations.
+    --results accepts complete sFRAME.mov replacements in edit mode.
+    A dry run never creates output. A partial build keeps a manifest for --resume.
+    Each output needs a fresh destination. Keep local caches and projects private.
+"""
+
+priv struct BatchArgs {
+    dir:str=""
+    path:str=""
+    out:str=""
+    mode:str="exact"
+    patch:str=""
+    burn:bool=false
+    silent:bool=false
+    notes:str=""
+    cache:str=""
+    resume:str=""
+    results:str=""
+    shots:str=""
+    workers:u64=1
+    dry:bool=false
+    skip:bool=false
+}
+
+priv fn batch_args(args:Vec<str>) -> BatchArgs fails {bloodshot.Error} {
+    let plan=args[0]=="plan" || args[0]=="remake-plan"
+    let build=args[0]=="remake-run"
+    let opts=BatchArgs {}
+    let used:Vec<str>=[]
+    let i=1u64
+    while i<args.len() {
+        let f=if args[i]=="--output" {"-o"} else {args[i]}
+        if !f.starts_with("-") && !f.is_empty() {
+            if opts.dir.is_empty() {opts.dir=f.clone()}
+            else if !plan && opts.path.is_empty() {opts.path=f.clone()}
+            else {fail usage("unexpected argument '$f'")}
+            i+=1
+            continue
+        }
+        for k in used {if k==f {fail usage("supply '$f' once")}}
+        used.push(f.clone())
+        let flag=true
+        if f=="--silent" && !build {opts.silent=true}
+        else if f=="--burn-captions" && plan {opts.burn=true}
+        else if f=="--dry-run" && build {opts.dry=true}
+        else if f=="--no-assemble" && build {opts.skip=true}
+        else {flag=false}
+        if flag {i+=1;continue}
+        let v=flag_value(args,i)?
+        if f=="-o" {opts.out=move v}
+        else if f=="--patch" && (plan || build) {opts.patch=move v}
+        else if f=="--mode" && plan {opts.mode=move v}
+        else if f=="--directions" && plan {opts.notes=move v}
+        else if f=="--cache" && build {opts.cache=move v}
+        else if f=="--resume" && build {opts.resume=move v}
+        else if f=="--results" && build {opts.results=move v}
+        else if f=="--shots" && build {opts.shots=move v}
+        else if f=="--workers" && build {
+            opts.workers=std.num.parse_u64(v) ?? 0
+            if opts.workers<1 || opts.workers>8 {fail usage("invalid choice for --workers, use 1 through 8")}
+        } else {fail usage("unknown option '$f' for ${args[0]}")}
+        i+=2
+    }
+    if opts.dir.is_empty() || (!plan && opts.path.is_empty()) || (!opts.dry && opts.out.is_empty()) {
+        fail usage(BATCH_HELP)
+    }
+    move opts
+}
+
+priv fn invalid_batch(why:str) -> bloodshot.Error {bloodshot.err(.Verify,why)}
+
+priv fn batch_dir(path:str) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    let folder=std.sys.Fs.resolve(path) catch {e=>fail usage("cannot open '$path'")}
+    let info=std.sys.Fs.stat(folder) catch {e=>fail usage("cannot inspect '$path'")}
+    if !(info.kind is .Dir) {fail usage("expected a directory '$path'")}
+    folder
+}
+
+// Names below a bundle root are generated from checked frame indices and
+// digests. Compare the resolved file too, including intermediate directories.
+priv fn member(root:str,name:str) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    let path=std.path.join(root,name)
+    let file=local_file(path)?
+    if file!=path {fail invalid_batch("redirected file '$name'")}
+    file
+}
+
+priv fn batch_json<T:std.Json>(path:str) -> T needs {std.sys.Fs} fails {bloodshot.Error} {
+    let raw=bloodshot.read_text_file(path)?
+    std.json.decode<T>(raw) catch {e=>fail usage("$path: ${e.format()}")}
+}
+
+priv fn document(path:str,name:str) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    let stat=std.sys.Fs.stat(path) catch {e=>fail usage("cannot locate '$path'")}
+    if stat.kind is .Dir {member(batch_dir(path)?,name)?} else {local_file(path)?}
+}
+
+priv fn batch_digest(s:str) -> bool {
+    if s.len()!=64 {return false}
+    for i in 0..64u64 {
+        let x=s.byte(i)
+        if !(x>=48 && x<=57 || x>=97 && x<=102) {return false}
+    }
+    true
+}
+
+priv fn batch_identity(b:Breakdown,version:u64,source:str,clock:str) fails {bloodshot.Error} {
+    if version!=1 || source!=b.source_sha256 || clock!=b.clock_sha256 {
+        fail invalid_batch("source, clock or version differs from this take")
+    }
+}
+
+priv fn route_ok(name:str) -> bool {
+    name=="shapes" || name=="layers" || name=="tracked plate" || name=="plate" ||
+        name=="Baku" || name=="typography" || name=="manual"
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct JobOptions {
+    mode:str
+    silent:bool
+    burn_captions:bool
+    patch_sha256:Option<str>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ShotJob {
+    id:str
+    start:u64
+    end:u64
+    in_ns:u64
+    out_ns:u64
+    route:str
+    route_source:str
+    title:Option<str>
+    action:Option<str>
+    cast:Map<str,str>
+    tracks:Vec<str>
+    plate_indices:Vec<u64>
+    roll_indices:Vec<u64>
+    regions:u64
+    caption_ids:Vec<u64>
+    onset_ns:Vec<u64>
+    approval_notes:Vec<str>
+    changed_fraction:f64
+    base_exact:u64
+    overlays:Vec<Overlay>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Recipe {
+    version:u64
+    source_sha256:str
+    clock_sha256:str
+    options:JobOptions
+    jobs:Vec<ShotJob>
+}
+
+// Studio replays the optional review history and validates revision hashes
+// before passing directions. These fields never choose code or input files.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Direction {
+    route:Option<str>=.None
+    title:Option<str>=.None
+    action:Option<str>=.None
+    cast:Map<str,str>=Map.new()
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Directions {
+    version:u64
+    source_sha256:str
+    clock_sha256:str
+    preferred_route:Option<str>
+    shots:Map<str,Direction>
+}
+
+priv fn job_options(o:JobOptions) fails {bloodshot.Error} {
+    if o.mode!="base" && o.mode!="exact" && o.mode!="edit" {fail usage("use --mode exact, base or edit")}
+    if o.mode!="edit" && (o.burn_captions || o.patch_sha256.is_some()) {
+        fail usage("use --mode edit for patches or burned captions")
+    }
+    if o.patch_sha256 is .Some(s) && !batch_digest(s) {fail usage("expected a patch SHA-256")}
+}
+
+priv fn check_recipe(b:Breakdown,plan:Recipe) fails {bloodshot.Error} {
+    batch_identity(b,plan.version,plan.source_sha256,plan.clock_sha256)?
+    job_options(plan.options)?
+    if plan.jobs.len()!=b.shots.len() {fail usage("incomplete plan")}
+    for j in 0..b.shots.len() {
+        let job=plan.jobs[j]
+        let s=b.shots[j]
+        if job.id!="s${s.start}" || job.start!=s.start || job.end!=s.end ||
+            job.in_ns!=s.start_ns || job.out_ns!=s.end_ns {
+            fail invalid_batch("plan shot IDs, order or interval changed")
+        }
+        if !route_ok(job.route) {fail usage("unknown route for ${job.id}")}
+        if !job.overlays.is_empty() && plan.options.mode!="edit" {fail usage("overlays require --mode edit")}
+        for o in job.overlays {
+            if o.start<job.start || o.end>job.end || o.start>=o.end {fail usage("overlay must stay inside its shot")}
+        }
+    }
+}
+
+priv fn batch_cues(root:str) -> Vec<Cue> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let body=bloodshot.read_text_file(member(root,"captions.srt")?)?
+    parse_captions(body) catch {e=>fail usage(e.detail)}
+}
+
+priv fn patch_hash(file:str) -> Option<str> needs {std.sys.Fs} fails {bloodshot.Error} {
+    if file.is_empty() {.None} else {.Some(file_digest(local_file(file)?)?)}
+}
+
+priv fn each_resource(mut ids:Vec<u64>,key:u64) {
+    for id in ids {if id==key {return}}
+    ids.push(key)
+}
+
+priv fn resources(p:Project,a:u64,z:u64) -> (Vec<u64>,Vec<u64>,u64) {
+    let plates:Vec<u64>=[]
+    let rolls:Vec<u64>=[]
+    let count=0u64
+    for i in a..z {
+        if p.poses[i].plate is .Some(k) {each_resource(mut plates,k)}
+    }
+    for piece in p.pieces {
+        if piece.start<z && piece.end>a {
+            count+=1
+            each_resource(mut rolls,piece.roll)
+        }
+    }
+    plates.sort()
+    rolls.sort()
+    (move plates,move rolls,count)
+}
+
+priv fn plan_hints(root:str,p:Project,b:Breakdown) -> Production needs {std.sys.Fs} fails {bloodshot.Error} {
+    if !(try std.sys.Fs.lstat("$root/production.json")).is_ok() {return production(p,b)}
+    let data=batch_json<Production>(member(root,"production.json")?)?
+    batch_identity(b,data.version,data.source_sha256,data.clock_sha256)?
+    if data.shots.len()!=b.shots.len() || data.width!=b.width || data.height!=b.height ||
+        data.frames!=b.frames.len() || data.duration_ns!=b.duration_ns {fail invalid_batch("production geometry or length changed")}
+    let seen:Map<str,bool>=Map.new()
+    for j in 0..b.shots.len() {
+        let shot=data.shots[j]
+        let s=b.shots[j]
+        if shot.start!=s.start || shot.end!=s.end || shot.id!="s${s.start}" ||
+            shot.start_ns!=s.start_ns || shot.end_ns!=s.end_ns {
+            fail invalid_batch("production shot boundaries changed")
+        }
+        for t in shot.tracks {
+            if seen.contains(t.id) {fail invalid_batch("duplicate track ID")}
+            seen.insert(t.id.clone(),true)
+        }
+    }
+    move data
+}
+
+priv fn plan_body(root:str,p:Project,b:Breakdown,args:BatchArgs) -> Recipe
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let opts=JobOptions {mode:args.mode.clone(),silent:args.silent,burn_captions:args.burn,patch_sha256:patch_hash(args.patch)?}
+    job_options(opts)?
+    if opts.burn_captions {let _=batch_cues(root)?}
+    let data=plan_hints(root,p,b)?
+    let notes=if args.notes.is_empty() {
+        Directions {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+            preferred_route:.None,shots:Map.new()}
+    } else {batch_json<Directions>(local_file(args.notes)?)?}
+    batch_identity(b,notes.version,notes.source_sha256,notes.clock_sha256)?
+    let used=0u64
+    let jobs:Vec<ShotJob>=[]
+    for s in data.shots {
+        if notes.shots.contains(s.id) {used+=1}
+        let brief=notes.shots.get(s.id) ?? Direction {}
+        let origin=if brief.route.is_some() {"review"} else if notes.preferred_route.is_some() {"preference"} else {"inferred"}
+        let route=brief.route ?? (notes.preferred_route ?? s.route.clone())
+        let (plates,rolls,count)=resources(p,s.start,s.end)
+        let tracks:Vec<str>=[]
+        for t in s.tracks {tracks.push(t.id.clone())}
+        jobs.push(ShotJob {
+            id:s.id.clone(),start:s.start,end:s.end,in_ns:s.start_ns,out_ns:s.end_ns,
+            route:route.clone(),route_source:origin,title:brief.title.clone(),action:brief.action.clone(),cast:brief.cast.clone(),
+            tracks:move tracks,plate_indices:move plates,roll_indices:move rolls,regions:count,
+            caption_ids:s.captions.clone(),onset_ns:s.onset_ns.clone(),approval_notes:s.review.clone(),
+            changed_fraction:s.changed_fraction,base_exact:s.base_exact,overlays:[]
+        })
+    }
+    if used!=notes.shots.len() {fail usage("directions refer to an unknown shot")}
+    let plan=Recipe {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        options:move opts,jobs:move jobs}
+    check_recipe(b,plan)?
+    move plan
+}
+
+priv fn plan_percent(n:f64) -> str {
+    let milli=(std.num.clamp(n,0.0,1.0)*100000.0+0.5).to_u64()
+    let frac=milli%1000
+    let pad=if frac<10 {"00"} else if frac<100 {"0"} else {""}
+    "${milli/1000}.${pad}${frac}%"
+}
+
+priv fn plan_table(plan:Recipe,n:u64) -> str {
+    let body="# Shot plan\n\n$n pictures across ${plan.jobs.len()} shots · ${plan.options.mode} · local execution\n\n"
+    body.push("Each job renders the current Bloodshot scene. The route describes the suggested technique. Supply a finished silent shot for an independently authored sequence.\n\n")
+    body.push("| ID | Frames | Suggested route | Objects | Base match | Corrected area |\n")
+    body.push("| --- | --- | --- | ---: | ---: | ---: |\n")
+    for j in plan.jobs {
+        body.push("| ${j.id} | ${j.start}–${j.end-1} | ${j.route} | ${j.tracks.len()} | ${j.base_exact} | ${plan_percent(j.changed_fraction)} |\n")
+    }
+    move body
+}
+
+priv fn commit_folder(from:str,out:str) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let _=output_parent(out)?
+    std.sys.Fs.rename(from,out) catch {e=>fail bloodshot.err(.Io,"cannot publish '$out'")}
+}
+
+priv fn write_plan(root:str,p:Project,b:Breakdown,args:BatchArgs)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let plan=plan_body(root,p,b,args)?
+    let tmp=scratch(output_parent(args.out)?)?
+    errdefer {std.sys.Fs.remove_tree(tmp) ?? ()}
+    bloodshot.write_text_file("$tmp/plan.json",std.json.encode_pretty(plan))?
+    bloodshot.write_text_file("$tmp/plan.md",plan_table(plan,b.frames.len()))?
+    commit_folder(tmp,args.out)?
+}
+
+test "batch flags and ordinals" {
+    let args=batch_args(["remake-run","take","plan","--workers","3","--dry-run","--shots","s0,s4"])?
+    assert args.workers==3 && args.dry && args.shots=="s0,s4"
+    assert (try batch_args(["plan","take","-o","first","--output","second"])).is_err()
+    assert (try batch_args(["assemble","take","-o","x.mov"])).is_err()
+    assert (try batch_args(["remake-run","take","plan","--workers","9","--dry-run"])).is_err()
+    assert plan_percent(0.0)=="0.000%" && plan_percent(0.99999999)=="100.000%" && plan_percent(0.01307)=="1.307%"
+}

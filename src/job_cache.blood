@@ -1,0 +1,168 @@
+namespace rea
+
+@derive(std.Json)
+priv struct ProgressItem {
+    id:str
+    start:u64
+    end:u64
+    key:str
+    status:str
+    external:Option<str>=.None
+    elapsed_s:f64=0.0
+    reason:Option<str>=.None
+}
+
+@derive(std.Json)
+priv struct BatchReport {
+    version:u64=1
+    source_sha256:str
+    clock_sha256:str
+    workers:u64
+    dry_run:bool
+    render_frames:u64=0
+    raw_render_bytes:u64=0
+    display_detail_bytes:u64
+    native_detail_bytes:u64
+    complete:bool=false
+    assembled:bool=false
+    master_sha256:Option<str>=.None
+    failed:u64=0
+    jobs:Vec<ProgressItem>=[]
+}
+
+priv struct ExportJob {
+    item:ProgressItem
+    overlays:Vec<Overlay>
+    origin:str=""
+    expected:str=""
+}
+
+priv struct RunSettings {
+    root:str
+    dest:str
+    engine:str
+    patch:str
+    options:JobOptions
+    cache:str
+}
+
+priv fn cache_dir(cache:str,key:str) -> str {std.path.join(cache,"${key[0..2]}")}
+
+priv fn cache_root(value:str) -> str needs {std.sys.Fs} fails {bloodshot.Error} {
+    if value.is_empty() {return ""}
+    if (try std.sys.Fs.lstat(value)).is_ok() {return batch_dir(value)?}
+    let full=if std.path.is_abs(value) {value.clone()} else {std.path.join(batch_dir(".")?,value)}
+    let path=std.path.normalize(full)
+    let prefix=path.clone()
+    while !(try std.sys.Fs.lstat(prefix)).is_ok() {
+        let parent=std.path.parent(prefix) catch {e=>fail usage("invalid cache path")}
+        if parent==prefix || parent.is_empty() {fail usage("invalid cache parent")}
+        prefix=move parent
+    }
+    std.path.join(batch_dir(prefix)?,std.path.relative(prefix,path))
+}
+
+priv fn read_cached(dir:str,key:str) -> Receipt needs {std.sys.Fs} fails {bloodshot.Error} {
+    let proof=batch_json<Receipt>(member(dir,"$key.json")?)?
+    if proof.key!=key || proof.sha256!=file_digest(member(dir,"$key.mov")?)? {fail invalid_batch("corrupt cache")}
+    move proof
+}
+
+priv fn clone_part(source:str,out:str,expected:str) needs {std.sys.Fs} fails {bloodshot.Error} {
+    let _=std.sys.Fs.copy_file(source,out) catch {e=>fail bloodshot.err(.Io,"cannot copy build part")}
+    if file_digest(out)?!=expected {fail invalid_batch("part changed while copying")}
+}
+
+priv fn issue_render(s:RunSettings,job:ExportJob,out:str) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let cmd:Vec<str>=["section",s.root.clone(),"${job.item.start}","${job.item.end}","-o",out.clone()]
+    if s.options.mode!="exact" {cmd.push("--${s.options.mode}")}
+    if s.options.burn_captions {cmd.push("--burn-captions")}
+    if !s.patch.is_empty() {cmd.push("--patch");cmd.push(s.patch.clone())}
+    let additions="${s.dest}/${job.item.id}.json"
+    if !job.overlays.is_empty() {
+        bloodshot.write_text_file(additions,std.json.encode(job.overlays))?
+        cmd.push("--overlays")
+        cmd.push(additions.clone())
+    }
+    defer {if !job.overlays.is_empty() {std.sys.Fs.remove(additions) ?? ()}}
+    let _=tool(s.engine,move cmd,1048576)?
+}
+
+// Cache writers hold an advisory lock per digest. Publish the receipt last.
+// A crash at any earlier step leaves either a verified hit or a cache miss.
+// Materialize a private copy, never a hard link writable through the build.
+priv fn cached_render(s:RunSettings,job:ExportJob,out:str) -> (str,str)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let key=job.item.key
+    let dir=cache_dir(s.cache,key)
+    let _=std.sys.Fs.make_dir_all(dir) catch {e=>fail bloodshot.err(.Io,"cannot prepare cache")}
+    if batch_dir(dir)?!=dir {fail invalid_batch("invalid cache shard")}
+    let fd=std.sys.Fs.open("$dir/$key.lock",.ReadWriteCreateNoFollow) catch {e=>fail invalid_batch("invalid cache lock")}
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd,.Exclusive) catch {e=>fail bloodshot.err(.Io,"cannot lock cache")}
+    let movie="$dir/$key.mov"
+    let (state,record)=if (try read_cached(dir,key)) is .Ok(hit) {("cached",move hit)} else {
+        if job.item.status=="cached" {fail invalid_batch("cache changed after planning")}
+        let scratchpad=scratch(dir)?
+        defer {std.sys.Fs.remove_tree(scratchpad) ?? ()}
+        let take="$scratchpad/part.mov"
+        let receipt="$scratchpad/record.json"
+        issue_render(s,job,take)?
+        let result=Receipt {key:key.clone(),sha256:file_digest(take)?}
+        bloodshot.write_text_file(receipt,std.json.encode(result))?
+        std.sys.Fs.rename(take,movie) catch {e=>fail bloodshot.err(.Io,"cannot store shot")}
+        std.sys.Fs.rename(receipt,"$dir/$key.json") catch {e=>fail bloodshot.err(.Io,"cannot store receipt")}
+        ("render",read_cached(dir,key)?)
+    }
+    clone_part(movie,out,record.sha256)?
+    (state,record.sha256.clone())
+}
+
+priv fn produce(s:RunSettings,job:ExportJob,out:str) -> (str,str)
+    needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    if !job.origin.is_empty() {
+        clone_part(job.origin,out,job.expected)?
+        return (job.item.status.clone(),job.expected.clone())
+    }
+    if !s.cache.is_empty() {return cached_render(s,job,out)?}
+    issue_render(s,job,out)?
+    ("render",file_digest(out)?)
+}
+
+priv struct ShotResult {
+    progress:ProgressItem
+    part:Option<SavedShot>=.None
+    problem:str=""
+}
+
+priv fn run_shot(s:RunSettings,j:ExportJob) -> ShotResult needs {std.sys.Fs,std.sys.Process,std.sys.Clock} {
+    let result=ShotResult {progress:j.item.clone()}
+    if j.item.status=="pending" {return move result}
+    let start=std.sys.Clock.now()
+    let file="parts/${j.item.id}.mov"
+    let path="${s.dest}/$file"
+    match try produce(s,j,path) {
+        .Ok(tuple)=>{
+            let (status,hash)=move tuple
+            result.progress.status=move status
+            result.part=.Some(SavedShot {id:j.item.id.clone(),start:j.item.start,end:j.item.end,file:move file,
+                key:j.item.key.clone(),sha256:move hash,external:j.item.external.clone()})
+        }
+        .Err(e)=>{
+            std.sys.Fs.remove(path) ?? ()
+            result.progress.status="failed"
+            result.progress.reason=.Some("shot export failed")
+            result.problem=e.detail.clone()
+        }
+    }
+    result.progress.elapsed_s=(std.sys.Clock.now()-start).to_f64()/1000000000.0
+    move result
+}
+
+// Native decoders and Vulkan contexts are confined to their own child.
+// Bounded batches complete in source order, even when a worker fails.
+priv fn shot_batch(s:RunSettings,items:[ExportJob]) -> Vec<ShotResult>
+    needs {std.tasks.Tasks,std.sys.Fs,std.sys.Process,std.sys.Clock} {
+    if items.len()==1 {return [run_shot(s,items[0])]}
+    std.tasks.par_map(items) {job=>run_shot(s,job)}
+}

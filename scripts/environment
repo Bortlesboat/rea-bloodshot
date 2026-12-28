@@ -53,3 +53,11 @@ if [[ -d "$WGPU_HOME/lib" ]]; then
     export LIBRARY_PATH="$WGPU_HOME/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
     export LD_LIBRARY_PATH="$WGPU_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
+
+# Check again after taking the compiler lock. Concurrent commands on a fresh
+# checkout should not queue a full link for each waiting process.
+rea_needs_build() {
+    [[ ! -x "$root/target/rea" ]] ||
+        [[ -n "$(find "$root/src" "$root/scripts" "$root/baku/rea3d" "$root/baku/revision" \
+            -path "$root/scripts/studio" -prune -o -newer "$root/target/rea" -print -quit)" ]]
+}

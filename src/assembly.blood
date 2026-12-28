@@ -189,14 +189,19 @@ pub struct JoinOptions {
 
 pub fn stitch_parts(dir:str,manifest:str,out:str,options:JoinOptions) -> Verdict
     needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {bloodshot.Error} {
-    let edited=options.edited
-    let silent=options.silent
-    if !out.ends_with(".mov") {fail bloodshot.err(.Cli,"assembly requires a .mov destination")}
     let b=load_breakdown(dir)?
     let p=load_project(dir)?
     check_pair(p,b)?
     let raw=bloodshot.read_text_file(local_file(manifest)?)?
     let plan=std.json.decode<Assembly>(raw) catch {e=>fail bloodshot.err(.Cli,"assembly: ${e.format()}")}
+    stitch_spec(dir,p,b,plan,out,options)?
+}
+
+priv fn stitch_spec(dir:str,p:Project,b:Breakdown,plan:Assembly,out:str,options:JoinOptions) -> Verdict
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {bloodshot.Error} {
+    let edited=options.edited
+    let silent=options.silent
+    if !out.ends_with(".mov") {fail bloodshot.err(.Cli,"assembly requires a .mov destination")}
     validate_layout(plan,b)?
     let tmp=scratch(output_parent(out)?)?
     defer {std.sys.Fs.remove_tree(tmp) ?? ()}

@@ -13,6 +13,10 @@ if command -v flock >/dev/null; then
     exec 9>"$target/build.lock"
     flock 9
 fi
+if [[ "$mode" == ensure ]]; then
+    if ! rea_needs_build; then exit 0; fi
+    mode=build
+fi
 if [[ "$mode" == setup && -z "${REA_NATIVE:-}" ]]; then
     "$root/scripts/native-linux"
     . "$root/scripts/environment"
