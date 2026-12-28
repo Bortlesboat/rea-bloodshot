@@ -47,6 +47,12 @@ fi
 # Keep the picture, decisions and revision checks in one executable.
 # Only the external validator and optional speech annotations need adapters.
 case "${1:-}" in
+    face-clip)
+        landmark=
+        for option in "$@"; do
+            case "$option" in --model|--model=*) landmark=1 ;; esac
+        done
+        if [[ -z $landmark ]]; then exec "$root/target/rea" "$@"; fi ;;
     models)
         if [[ ${2:-} != --fetch-speech && ${2:-} != --fetch-speech=* ]]; then
             exec "$root/target/rea" "$@"

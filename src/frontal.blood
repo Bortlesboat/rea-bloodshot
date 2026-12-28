@@ -1,0 +1,108 @@
+namespace rea
+
+// This reader accepts one fixed, public OpenCV data file. No general XML,
+// includes or arbitrary classifier programs. It is the same set of learned
+// rectangles that ships in the optional cv2 package.
+priv const FRONTAL_SHA:str="0f7d4527844eb514d4a4948e822da90fbb16a34a0bbbbc6adc6498747a5aafb0"
+priv const FRONTAL_XML:str="haarcascade_frontalface_default.xml"
+
+@derive(Copy)
+priv struct BoxSum {offset:u64=0,w:u64=0,rows:u64=0}
+priv struct HaarNode {
+    body:BoxSum
+    a:BoxSum
+    b:BoxSum
+    gain:i64
+    cutoff:f64
+    low:f64
+    high:f64
+}
+@derive(Copy)
+priv struct HaarStep {begin:u64,end:u64,pass:f64}
+priv struct FrontalModel {steps:Vec<HaarStep>=[],weights:Vec<HaarNode>=[]}
+
+priv fn cascade_sum(text:str,stride:u64) -> BoxSum fails {bloodshot.Error} {
+    let parts=text.split("</_>")[0].trim().split(" ")
+    if parts.len()!=5 {fail usage("bad cascade rectangle")}
+    let x=std.num.parse_u64(parts[0]) ?? 25
+    let y=std.num.parse_u64(parts[1]) ?? 25
+    let w=std.num.parse_u64(parts[2]) ?? 25
+    let h=std.num.parse_u64(parts[3]) ?? 25
+    if x>24 || y>24 || w>24-x || h>24-y || w*h==0 {fail usage("cascade bounds")}
+    BoxSum {offset:x+y*stride,w,rows:h*stride}
+}
+
+priv fn cascade_weight(value:str) -> f64 fails {bloodshot.Error} {
+    std.num.parse_f64(value.trim()) catch {e=>fail usage("bad frontal classifier coefficient")}
+}
+
+priv fn frontal_model(stride:u64) -> FrontalModel needs {std.sys.Fs} fails {bloodshot.Error} {
+    let root=install_root()?
+    let path="$root/target/native/host/usr/share/opencv4/haarcascades/$FRONTAL_XML"
+    let file=if (try local_file(path)).is_ok() {path.clone()} else {
+        "$root/target/studio/lib/python3.11/site-packages/cv2/data/$FRONTAL_XML"
+    }
+    let meta=std.sys.Fs.stat(file) catch {e=>fail usage("missing frontal cascade. Run ./rea setup")}
+    if meta.len>1048576 {fail usage("unexpected cascade size")}
+    let xml=bloodshot.read_text_file(file)?
+    if digest(xml)!=FRONTAL_SHA {fail usage("unexpected frontal cascade. Check opencv-data")}
+    let body=xml.split("<features>")
+    let rects=body[1].split("<rects>")
+    let steps=body[0].split("<stageThreshold>")
+    let result=FrontalModel {}
+    for i in 1..steps.len() {
+        let floor=cascade_weight(steps[i].split("</stageThreshold>")[0])?
+        let first=result.weights.len()
+        let nodes=steps[i].split("<internalNodes>")
+        for j in 1..nodes.len() {
+            let item=nodes[j].split("<leafValues>")
+            let factors=item[0].split("</internalNodes>")[0].trim().split(" ")
+            let leaves=item[1].split("</leafValues>")[0].trim().split(" ")
+            let k=std.num.parse_u64(factors[2]) ?? 9999
+            if k!=result.weights.len() || k+1>=rects.len() {fail usage("bad cascade feature")}
+            let cells=rects[k+1].split("</rects>")[0].split("<_>")
+            let a=cascade_sum(cells[2],stride)?
+            let b=if cells.len()==4 {cascade_sum(cells[3],stride)?} else {BoxSum{}}
+            let gain=if cells[2].contains(" 3.</_>") {3i64} else {2i64}
+            result.weights.push(HaarNode {body:cascade_sum(cells[1],stride)?,a,b,gain,
+                cutoff:cascade_weight(factors[3])?,low:cascade_weight(leaves[0])?,high:cascade_weight(leaves[1])?})
+        }
+        result.steps.push(HaarStep {begin:first,end:result.weights.len(),pass:floor-1e-5})
+    }
+    if result.steps.len()!=25 || result.weights.len()!=2913 {fail usage("incomplete frontal cascade")}
+    move result
+}
+
+priv fn box_total(s:Vec<i64>,rect:BoxSum,base:u64) -> i64 {
+    let l=base+rect.offset
+    let r=l+rect.w
+    (s[r+rect.rows]-s[l+rect.rows])-(s[r]-s[l])
+}
+
+// The feature rectangles are measured against the standard deviation
+// inside the window's one-pixel border. Constant walls need no classifier.
+priv fn frontal_passes(m:FrontalModel,sum:Vec<i64>,square:Vec<i64>,stride:u64,pos:u64) -> u64 {
+    let core=BoxSum {offset:stride+1,w:22,rows:22*stride}
+    let luma=box_total(sum,core,pos)
+    let var_n=484*box_total(square,core,pos)-luma*luma
+    if var_n<100*484*484 {return 0}
+    let norm=std.f64.sqrt(var_n.to_f64())
+    for i in 0..m.steps.len() {
+        let step=m.steps[i]
+        let score=0.0
+        for j in step.begin..step.end {
+            let f=m.weights[j]
+            let v=box_total(sum,f.a,pos)*f.gain-box_total(sum,f.body,pos)
+            if f.b.w!=0 {v+=2*box_total(sum,f.b,pos)}
+            score+=if v.to_f64()<norm*f.cutoff {f.low} else {f.high}
+        }
+        if score<step.pass {return i}
+    }
+    m.steps.len()
+}
+
+test "summed windows measure contrast in a fixed stride" {
+    let sums:Vec<i64>=[0,0,0,0,0,0,2,4,4,4,0,3,6,9,9]
+    assert box_total(sums,BoxSum {offset:1,w:2,rows:10},0)==6
+    assert box_total(sums,BoxSum {w:1,rows:5},6)==1
+}

@@ -1,0 +1,144 @@
+namespace rea
+
+// Sample each pyramid level from the original grey image, then use a
+// fixed pitch for its integral planes. The classifier's corner addresses
+// stay constant across levels and shots. Only two rows of source pixels
+// are in use at a time.
+@derive(Copy)
+priv struct AxisPoint {start:u64,next:u64,weight:i64}
+
+priv fn pyramid_axis(src:u64,dest:u64) -> Vec<AxisPoint> {
+    let points=Vec.with_capacity<AxisPoint>(dest)
+    for i in 0..dest {
+        let t=(2*i+1)*src*128/dest-128
+        let a=t/256
+        points.push(AxisPoint {start:a,next:std.num.min(a+1,src-1),weight:(t%256).to_i64()})
+    }
+    move points
+}
+
+priv struct AreaTable {stride:u64,s:Vec<i64>,ss:Vec<i64>}
+
+priv fn integrate(g:bloodshot.GrayImage,w:u64,h:u64,mut table:AreaTable) {
+    let stride=table.stride
+    let cols=pyramid_axis(g.width,w)
+    let rows=pyramid_axis(g.height,h)
+    for y in 0..h {
+        let row=rows[y]
+        let hi=row.start*g.width
+        let lo=row.next*g.width
+        let pos=(y+1)*stride+1
+        let sum=0i64
+        let sq=0i64
+        for x in 0..w {
+            let col=cols[x]
+            let a=g.pixels[hi+col.start].to_i64()*(256-col.weight)+g.pixels[hi+col.next].to_i64()*col.weight
+            let b=g.pixels[lo+col.start].to_i64()*(256-col.weight)+g.pixels[lo+col.next].to_i64()*col.weight
+            let value=(a*(256-row.weight)+b*row.weight+32768)/65536
+            sum+=value
+            sq+=value*value
+            let at=pos+x
+            table.s[at]=table.s[at-stride]+sum
+            table.ss[at]=table.ss[at-stride]+sq
+        }
+    }
+}
+
+@derive(Copy)
+priv struct FaceBox {cx:f64,cy:f64,side:f64,votes:u64=1}
+
+priv fn peer_box(a:FaceBox,b:FaceBox) -> bool {
+    let d=0.2*std.f64.min(a.side,b.side)
+    let delta=(a.side-b.side).abs()*0.5
+    std.f64.max((a.cx-b.cx).abs(),(a.cy-b.cy).abs())+delta<=d
+}
+
+priv fn box_root(ids:Vec<u64>,k:u64) -> u64 {
+    let i=k
+    while ids[i]!=i {i=ids[i]}
+    i
+}
+
+priv fn merge_boxes(boxes:Vec<FaceBox>) -> Vec<FaceBox> {
+    let n=boxes.len()
+    let ids=Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        let index=i
+        for j in 0..i {
+            if peer_box(boxes[i],boxes[j]) {
+                let root=box_root(ids,j)
+                if index<i {ids[std.num.max(index,root)]=std.num.min(index,root)}
+                index=std.num.min(index,root)
+            }
+        }
+        ids.push(index)
+    }
+    let grouped=Vec.filled(n,FaceBox {cx:0.0,cy:0.0,side:0.0,votes:0})
+    for i in 0..n {
+        let k=box_root(ids,i)
+        grouped[k].cx+=boxes[i].cx
+        grouped[k].cy+=boxes[i].cy
+        grouped[k].side+=boxes[i].side
+        grouped[k].votes+=1
+    }
+    let hits:Vec<FaceBox>=[]
+    for g in grouped {
+        if g.votes<7 {continue}
+        let f=g.votes.to_f64()
+        hits.push(FaceBox {cx:g.cx/f,cy:g.cy/f,side:g.side/f,votes:g.votes})
+    }
+    move hits
+}
+
+priv fn frontal_candidates(model:FrontalModel,g:bloodshot.GrayImage,c:Clock,minimum:u64,mut table:AreaTable)
+    -> Option<Vec<FaceBox>> {
+    let scale:f64=1.0
+    let found:Vec<FaceBox>=[]
+    let limit=std.num.min(g.width,g.height).to_f64()+0.5
+    while scale*24.0<limit {
+        let w=even_pixel(g.width.to_f64()/scale).to_u64()
+        let h=even_pixel(g.height.to_f64()/scale).to_u64()
+        if w<24 || h<24 {break}
+        let dx=c.width.to_f64()/w.to_f64()
+        let dy=c.height.to_f64()/h.to_f64()
+        let side=12.0*(dx+dy)
+        if side*side>=minimum.to_f64() {
+            integrate(g,w,h,mut table)
+            let step=if scale<=2.0 {2u64} else {1u64}
+            let y=0u64
+            while y+24<=h {
+                let x=0u64
+                while x+24<=w {
+                    let passed=frontal_passes(model,table.s,table.ss,table.stride,y*table.stride+x)
+                    if passed==model.steps.len() {
+                        if found.len()>=2048 {return .None}
+                        found.push(FaceBox {cx:(x+12).to_f64()*dx,cy:(y+12).to_f64()*dy,side})
+                    }
+                    x+=if passed==0 {2*step} else {step}
+                }
+                y+=step
+            }
+        }
+        scale*=1.12
+    }
+    .Some(merge_boxes(found))
+}
+
+test "group a single dense series of windows and reject weak responses" {
+    let poses:Vec<FaceBox>=[]
+    for i in 0..7 {
+        poses.push(FaceBox {cx:35.0+i.to_f64(),cy:50.0,side:24.0})
+    }
+    poses.push(FaceBox {cx:3.0,cy:24.0,side:33.0})
+    let result=merge_boxes(poses)
+    assert result.len()==1 && result[0].cx==38.0 && result[0].votes==7
+}
+
+test "area table preserves origin and supports shorter pyramid rows" {
+    let g=bloodshot.GrayImage {width:4,height:2,pixels:[4,0,1,3,0,4,3,1]}
+    let table=AreaTable {stride:5,s:Vec.filled(15,0i64),ss:Vec.filled(15,0i64)}
+    integrate(g,4,2,mut table)
+    assert table.s[14]==16 && table.ss[14]==52
+    integrate(g,2,1,mut table)
+    assert table.s[7]==4 && table.ss[7]==8
+}

@@ -47,6 +47,7 @@ priv struct Selection {
     min_area:u64=12
     edge:u64=720
     slowdown:u64=1
+    margin:f64=0.25
 }
 
 @derive(Copy)
@@ -134,7 +135,7 @@ priv fn clamp_origin(x:f64,limit:u64) -> u64 {
     std.num.max(0i64,std.num.min(even_pixel(x),limit.to_i64())).to_u64()
 }
 
-/// Move the smallest fixed crop that contains each observation with 25%
+/// Move the smallest fixed crop that contains each observation with chosen
 /// margins. On a missing frame, hold the last crop, never invent a detection.
 priv fn focus_subject(root:str,source:str,o:Selection,c:Clock,span:RangeOfFrames,data:Detections)
     needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {bloodshot.Error} {
@@ -144,8 +145,9 @@ priv fn focus_subject(root:str,source:str,o:Selection,c:Clock,span:RangeOfFrames
         w=std.num.max(w,p.width)
         h=std.num.max(h,p.height)
     }
-    w=std.num.min(c.width,(3*w+1)/2)
-    h=std.num.min(c.height,(3*h+1)/2)
+    let expansion=1.0+o.margin*2.0
+    w=std.num.min(c.width,std.f64.ceil(w.to_f64()*expansion).to_u64())
+    h=std.num.min(c.height,std.f64.ceil(h.to_f64()*expansion).to_u64())
     let crop=CropRoll {source_sha256:data.source_sha256.clone(),clock_sha256:data.clock_sha256.clone(),
         first:span.first,stop:.Some(span.stop),slowdown:o.slowdown,width:w,height:h,origins:[]}
     let j=0u64

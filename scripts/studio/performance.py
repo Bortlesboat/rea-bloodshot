@@ -19,7 +19,7 @@ def configure(parser, command):
         help="multiply focus-roll exposure lengths without changing the mask clock",
     )
     parser.add_argument("--min-area", type=int, default=12)
-    parser.add_argument("--model", type=Path, help="optional local YuNet ONNX for face landmarks")
+    parser.add_argument("--model", type=Path, required=True, help="local YuNet ONNX for face landmarks")
     parser.add_argument("--margin", type=float, default=0.25)
 
 
@@ -175,19 +175,15 @@ def faces(take, source, args, out):
     region = shot_range(take, args)
     minimum = integer(args.min_area, 1, take.w * take.h, "minimum area")
     seed = rect(args.roi, take)
-    if args.model:
-        model = cv2.FaceDetectorYN.create(str(local(args.model)), "", (take.w, take.h), 0.78, 0.3, 500)
-    else:
-        model = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    path = local(args.model)
+    fingerprint = sha(path)
+    model = cv2.FaceDetectorYN.create(str(path), "", (take.w, take.h), 0.78, 0.3, 500)
     positions, issues = [], []
     previous = None
     for i, pic in picture_stream(take, source):
         if i not in region:
             continue
-        if args.model:
-            _, raw = model.detect(pic)
-        else:
-            raw = model.detectMultiScale(cv2.cvtColor(pic, cv2.COLOR_BGR2GRAY), 1.12, 6, minSize=(24, 24))
+        _, raw = model.detect(pic)
         candidates = []
         for row in raw if raw is not None else []:
             x, y, w, h = map(float, row[:4])
@@ -204,16 +200,13 @@ def faces(take, source, args, out):
                 score = math.hypot(px - cx, py - cy) / pw + abs(math.log(w / pw))
                 if score > 1.3:
                     continue
-            item = sample(i, bbox(take, x, y, w, h), float(row[-1]) if args.model else 0)
-            if args.model:
-                item["points"] = {
-                    name: [round(float(x), 2), round(float(y), 2)]
-                    for name, (x, y) in zip(
-                        ("right_eye", "left_eye", "nose", "right_lip", "left_lip"), row[4:14].reshape(5, 2)
-                    )
-                }
-            else:
-                item["confidence"] = None
+            item = sample(i, bbox(take, x, y, w, h), float(row[-1]))
+            item["points"] = {
+                name: [round(float(x), 2), round(float(y), 2)]
+                for name, (x, y) in zip(
+                    ("right_eye", "left_eye", "nose", "right_lip", "left_lip"), row[4:14].reshape(5, 2)
+                )
+            }
             candidates.append((score, (cx, cy, w), item))
         if not candidates:
             issues.append({"frame": i, "reason": "no detection"})
@@ -222,14 +215,15 @@ def faces(take, source, args, out):
             issues.append({"frame": i, "reason": "multiple faces"})
         _, previous, sample_i = min(candidates, key=lambda item: item[0])
         positions.append(sample_i)
+    check(sha(path) == fingerprint, "Landmark model changed during detection")
     if positions:
         focus(take, source, positions, out, args.margin, args)
     info = take.record(
-        method="YuNet" if args.model else "frontal cascade",
+        method="YuNet",
         positions=positions,
         issues=issues,
         crop_on_miss="hold nearest previous detection, first before entry",
-        model_sha256=sha(args.model) if args.model else None,
+        model_sha256=fingerprint,
     )
     save(out / "faces.json", info)
     return {"observations": len(positions), "flags": len(issues), "clip": bool(positions)}

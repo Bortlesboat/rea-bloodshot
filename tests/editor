@@ -23,6 +23,21 @@ video -f lavfi -i 'testsrc2=size=160x96:rate=24:duration=1' \
     -c:v png -pix_fmt rgb24 -threads:v 1 -c:a pcm_s16le original.mov
 printf '1\n00:00:00,350 --> 00:00:00,625\nFirst turn\n\n' >words.srt
 "$rea" remake original.mov --sound --cuts 0,12 --srt words.srt -o take >out
+# Face search over an illustration should report misses and omit the clip.
+"$rea" face-clip take --shot s12 --roi 1,1,70,60 -o faces >face
+ok face '.clip==false and .observations==0 and .flags==12'
+ok faces/faces.json '(.model_sha256|length)==64 and [.issues[].frame]==[range(12;24)]'
+test ! -e faces/focus.mov
+reject face-clip take -o bad
+reject face-clip take --shot s0 --margin -0.25 -o bad
+reject face-clip take --shot s0 --min-area 0 -o bad
+reject face-clip take --shot s0 --analysis-edge 16 -o bad
+reject face-clip take --shot s0 --slowdown 33 -o bad
+reject face-clip take --shot s0 --roi 130,12,80,40 -o bad
+video -i original.mov -vf 'drawbox=x=8:y=8:w=20:h=20:color=black:t=fill:enable=gte(n\,13)' \
+    -c:v png -pix_fmt rgb24 -threads:v 1 -an changed.mov
+reject face-clip take --source changed.mov --shot s0 -o bad
+test ! -e bad
 # Concurrent updates must preserve the other editor's setting.
 "$rea" prefs --workspace room reader text >p1 &
 left=$!
