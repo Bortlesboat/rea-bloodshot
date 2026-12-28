@@ -41,7 +41,7 @@ git -C "$source_dir" archive "$revision" | tar xf - -C "$tmp/engine"
 cd "$tmp/engine"
 # Use the renderer's exact UI/audio dependency snapshot. Its installer also
 # checks the upstream compiler, but all Rea invocations use the new compiler.
-env -u BLOOD_BIN -u BLOOD_STD_STORE -u BLOOD_TOOLCHAIN ./scripts/install-toolchain.sh
+env -u BLOOD_BIN -u BLOOD_STD_STORE -u BLOOD_TOOLCHAIN -u BLOODSHOT_TOOLCHAIN_REPO ./scripts/install-toolchain.sh
 patch --silent --batch --fuzz=0 -p1 <"$root/scripts/blood-$version.patch"
 sed -i 's/toolchain: "0.0.23"/toolchain: "'"$version"'"/' workspace.blood
 grep -qF 'toolchain: "'"$version"'"' workspace.blood

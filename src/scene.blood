@@ -333,7 +333,7 @@ pub fn viewport(film: bloodshot.Scene<Rig>) -> bloodshot.CanvasSpec fails { bloo
 
 pub fn render_pose(mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>, frame: u64,
     mut buffer: std.bytes.Bytes, mut pixels: Vec<u8>) needs { bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
-    let blur = bloodshot.BlurConfig { mode: .Fixed { samples: film.spec.shutter_samples }, kernel: .Box, dither: false }
+    let blur = bloodshot.BlurConfig.recovery(film.spec.shutter_samples)
     let w = film.rig.project.clock.width
     let h = film.rig.project.clock.height
     for k in 0..film.rig.windows.len() {

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Native Baku build for Linux x64. Keep the SDK, compiler and host
+# together, independently of the compiler used by Rea's Bloodshot workspace.
+set -euo pipefail
+umask 077
+here=$(cd -P -- "$(dirname -- "$0")" && pwd)
+rev=$(cat "$here/revision")
+target="$here/../target"
+host="$target/baku-$rev"
+if [[ $# != 0 ]]; then echo 'Usage: ./rea baku setup' >&2; exit 2; fi
+if [[ $(uname -s)-$(uname -m) != Linux-x86_64 ]]; then
+    echo 'This source build targets Linux x86-64.' >&2; exit 2
+fi
+mkdir -p "$target"
+exec 9>"$target/baku-setup.lock"
+flock 9
+if [[ -e "$host" || -L "$host" ]]; then exec "$here/host" doctor; fi
+for program in git cc curl sha256sum tar; do
+    command -v "$program" >/dev/null || { echo "Missing $program. See docs/baku.md." >&2; exit 2; }
+done
+src="${REA_BAKU_SOURCE:-$target/baku-source-$rev}"
+if [[ ! -e "$src" && -z "${REA_BAKU_SOURCE:-}" ]]; then
+    git init -q "$src"
+    git -C "$src" remote add origin https://github.com/anomalyco/baku.git
+fi
+if [[ -z "${REA_BAKU_SOURCE:-}" ]]; then
+    if ! git -C "$src" rev-parse --verify HEAD >/dev/null 2>&1; then
+        git -C "$src" fetch --depth=1 --filter=blob:none origin "$rev"
+    fi
+    # ba-cli embeds the release notes and the public signing key at build
+    # time. Repair earlier partial sparse checkouts on a retry too.
+    git -C "$src" sparse-checkout set --cone .cargo .github/release bindings/blood blood changelog crates native patches third_party tools
+    if ! git -C "$src" rev-parse --verify HEAD >/dev/null 2>&1; then
+        git -C "$src" checkout --detach "$rev"
+    fi
+fi
+src=$(cd -P -- "$src" && pwd)
+if [[ "$(git -C "$src" rev-parse HEAD)" != "$rev" ]] ||
+    ! git -C "$src" diff --quiet HEAD -- || [[ -n "$(git -C "$src" ls-files -o --exclude-standard)" ]]; then
+    echo "Expected a clean Baku source checkout at $rev" >&2; exit 1
+fi
+for input in .github/release/signing.pub changelog/0.7.5.md tools/ci-install-blood.sh tools/build-blood-host.sh \
+             bindings/blood/package.blood blood/ba/package.blood blood/ba-daemon/package.blood Cargo.lock; do
+    if [[ ! -s "$src/$input" ]]; then
+        echo "Incomplete Baku checkout. Missing $input. See docs/baku.md." >&2; exit 1
+    fi
+done
+if [[ "$(rustc --version 2>/dev/null || :)" != "rustc 1.100.1 "* ]] || ! command -v cargo >/dev/null; then
+    # Build support for Baku's native library stays local to this checkout.
+    export RUSTUP_HOME="$target/baku-tools/rustup" CARGO_HOME="$target/baku-tools/cargo"
+    export PATH="$CARGO_HOME/bin:$PATH"
+    if [[ ! -x "$CARGO_HOME/bin/rustup" ]]; then
+        mkdir -p "$target/baku-tools"
+        driver="$target/baku-tools/rustup-init"
+        curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$driver" \
+            https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+        echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  $driver" | sha256sum -c --strict
+        chmod 700 "$driver"
+        "$driver" -y --profile minimal --default-toolchain 1.100.1 --no-modify-path
+    fi
+    export RUSTUP_TOOLCHAIN=1.100.1
+    if ! rustc --version >/dev/null 2>&1; then rustup toolchain install 1.100.1 --profile minimal; fi
+fi
+# Baku's own installer checks the compiler archive against its pinned SHA-256.
+tmp=$(mktemp -d "$target/.baku-build.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+unset BLOOD_BIN BLOOD_STD_STORE BLOOD_CACHE_DIR BAKU_BLOOD BA_BLOOD_BIN
+export BLOOD_TOOLCHAIN=local
+bash "$src/tools/ci-install-blood.sh" "$tmp/compiler"
+export BLOOD="$tmp/compiler/blood" CARGO_LOCKED=true
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-2}"
+if [[ -z "${RUSTFLAGS:-}" ]] && command -v ld.lld >/dev/null; then export RUSTFLAGS="-C link-arg=-fuse-ld=lld"; fi
+export BAKU_VERSION="0.7.5-dev.${rev:0:7}"
+(
+    cd "$src"
+    bash tools/build-blood-host.sh --strip --out "$tmp/host" --blood "$BLOOD"
+)
+# The build helper symlinks to sources, which can be removed after setup.
+test -L "$tmp/host/bindings/blood"
+unlink "$tmp/host/bindings/blood"
+cp -a "$src/bindings/blood" "$tmp/host/bindings/blood"
+mv "$tmp/compiler" "$tmp/host/compiler"
+cp "$here/revision" "$tmp/host/revision"
+(
+    cd "$tmp/host"
+    export LD_LIBRARY_PATH="$PWD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    bin/ba --version
+    find bin lib compiler bindings/blood revision -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >checksums
+    sha256sum -c --quiet checksums
+)
+mv -T -- "$tmp/host" "$host"
+"$here/host" doctor

@@ -110,7 +110,7 @@ test "four quadrants meet at the same point without a gap" {
 pub fn capture(mut scene:bloodshot.Scene<Machine>,mut rd:bloodshot.SceneReader,i:u64,t:Transfer,
     mut raw:[u8],mut full:[u8],mut small:[u8],proof:bool)
     needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
-    let sharp=bloodshot.BlurConfig{mode:.Fixed{samples:bloodshot.SubSamples(1u8)},kernel:.Box,dither:false}
+    let sharp=bloodshot.BlurConfig.recovery(bloodshot.SubSamples(1u8))
     if proof {rd.read_bgra(scene,i,sharp,mut small)?;return}
     for k in 0..4 {
         scene.rig.tile=k

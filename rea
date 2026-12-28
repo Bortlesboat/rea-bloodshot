@@ -3,6 +3,20 @@
 set -euo pipefail
 umask 077
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+if [[ ${1:-} == baku ]]; then
+    shift
+    exec "$root/baku/host" "$@"
+fi
+# Bootstrap before sourcing the Bloodshot environment. The upstream Baku
+# host has a different compiler pin and must never inherit our clang wrapper.
+prefix="$root/target/baku-$(cat "$root/baku/revision")"
+if [[ ${1:-} == setup || ! -f "$prefix/checksums" ]]; then
+    "$root/baku/setup" >&2
+fi
+if [[ ${1:-} == stack ]]; then
+    [[ $# == 1 ]] || { echo 'Usage: ./rea stack' >&2; exit 2; }
+    "$root/baku/host" doctor
+fi
 . "$root/scripts/environment"
 case "${1:-}" in
     setup-ocr)
@@ -17,7 +31,10 @@ case "${1:-}" in
         exec "$root/tests/e2e" "$@" ;;
 esac
 if [[ ! -x "$root/target/rea" ]] ||
-   [[ -n "$(find "$root/src" "$root/scripts" -newer "$root/target/rea" -print -quit)" ]]; then
+   [[ -n "$(find "$root/src" "$root/scripts" "$root/baku/rea3d" "$root/baku/revision" -newer "$root/target/rea" -print -quit)" ]]; then
     "$root/scripts/build" build >&2
+fi
+if [[ ${1:-} == stack ]]; then
+    "$root/scripts/verify-stack"
 fi
 exec "$root/target/rea" "$@"

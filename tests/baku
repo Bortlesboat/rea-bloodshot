@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Verify CLI discovery and a real native scene. No paid worker or account.
+set -euo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+rea="$root/rea"
+dir=$(mktemp -d "${TMPDIR:-/tmp}/rea-ba.XXXXXXXX")
+session="rea-fold-$$"
+started=0
+cleanup() {
+    if ((started)); then "$rea" baku --session "$session" session.shutdown >/dev/null 2>&1 || true; fi
+    if [[ "${REA_KEEP_TEST:-0}" != 1 ]]; then
+        find "$dir" -depth -delete
+    else
+        echo "Baku evidence in $dir"
+    fi
+}
+trap cleanup EXIT
+export REA_BAKU_RUNTIME="$dir/run"
+mkdir -m 700 "$dir/run" "$dir/out with spaces" "$dir/fake"
+printf '#!/bin/sh\nexit 84\n' > "$dir/fake/ba"
+chmod 700 "$dir/fake/ba"
+export PATH="$dir/fake:$PATH"
+export BAKU_BLOOD="$dir/fake/ba" BA_BLOOD_BIN="$dir/fake/ba"
+export BAKU_DAEMON_BIN="$dir/fake/ba" BAKU_LIB_DIR="$dir/fake"
+export BAKU_BLOOD_SDK="$dir/fake"
+"$rea" stack
+reject() {
+    local result=0
+    "$@" >"$dir/error" 2>&1 || result=$?
+    [[ $result == 2 ]]
+}
+reject "$rea" baku run ignored.py
+grep -Fq 'FILE.blood' "$dir/error"
+reject "$rea" stack extra
+echo 'PASS  pinned native host, standalone Blood compiler and reverse mesh seek'
+cp "$root/examples/fold/main.blood" "$dir/out with spaces/fold.blood"
+cd "$dir/out with spaces"
+started=1
+"$rea" baku run "$PWD/fold.blood" --session "$session"
+"$rea" baku run - --session "$session" <<'BLOOD'
+use baku;
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let o = s.object("Port")?
+    for i in [25u32,1,13] {
+        s.frame(i)?
+        let mesh = o.read_evaluated_mesh()?
+        if mesh.info.points!=4 || mesh.info.faces!=2 ||
+            (mesh.positions[5] - 0.688*(i-1).to_f32()/24.0).abs()>0.0001 {
+            fail baku.BaError { status: baku.BA_ENGINE, said: "Fold positions disagree" }
+        }
+    }
+}
+BLOOD
+"$rea" baku --session "$session" session.shutdown
+started=0
+echo 'PASS  native Blood file and stdin, forward and reverse shape keys in a warm scene'

@@ -18,6 +18,7 @@ if [[ "$mode" == setup && -z "${REA_NATIVE:-}" && ! -d "$native" ]]; then
     . "$root/scripts/environment"
 fi
 "$root/scripts/prepare-bloodshot"
+"$root/scripts/verify-stack" >/dev/null
 if [[ "$mode" == engine ]]; then cd -P -- "$engine"; exec "$REA_ENGINE_DRIVER" "$@"; fi
 if [[ "$mode" == project ]]; then
     exec 9>&-
@@ -27,14 +28,22 @@ for cmd in ffprobe ffmpeg; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd. See the build guide." >&2; exit 1; }
 done
 # Compile our package as a peer of Bloodshot. Only the disposable build copy carries compiler compatibility changes.
-if [[ ! -f "$ws/.engine" || "$(cat "$ws/.engine")" != "$engine_key" ]]; then
+if [[ ! -f "$ws/.engine" || "$(cat "$ws/.engine")" != "$workspace_key" ]]; then
     mkdir -p "$ws"
-    rm -rf "$ws/src" "$ws/pkg"
+    rm -rf "$ws/src" "$ws/pkg" "$ws/baku"
     cp -R "$engine/src" "$engine/pkg" "$ws/"
-    sed 's/"tools",/"rea",/' "$engine/workspace.blood" > "$ws/workspace.blood"
-    printf '%s\n' "$engine_key" >"$ws/.engine"
+    cp -R "$baku_host/bindings/blood" "$ws/baku"
+    sed 's/"tools",/"baku", "rea3d", "rea",/' "$engine/workspace.blood" > "$ws/workspace.blood"
+    grep -q '"baku", "rea3d", "rea",' "$ws/workspace.blood"
+    printf '%s\n' "$workspace_key" >"$ws/.engine"
 fi
-mkdir -p "$ws/rea"
+mkdir -p "$ws/rea" "$ws/rea3d"
+for file in "$ws"/rea3d/*.blood; do
+    [[ ! -e "$file" || -f "$root/baku/rea3d/${file##*/}" ]] || rm -f "$file"
+done
+for file in "$root/baku/rea3d"/*.blood; do
+    cmp -s "$file" "$ws/rea3d/${file##*/}" || cp -- "$file" "$ws/rea3d/"
+done
 for f in "$ws"/rea/*.blood; do
     [[ "${f##*/}" != "template.blood" ]] || continue
     [[ -e "$root/src/${f##*/}" ]] || rm -f "$f"
@@ -61,6 +70,7 @@ case "$mode" in
         if [[ "$mode" == dev ]]; then flags+=(--dev); bin=rea-dev; fi
         "$BLOOD_BIN" build rea.main -o "$target/.$bin-$$" "${flags[@]}" "$@"
         mv -f "$target/.$bin-$$" "$target/$bin"
+        if [[ "$mode" == setup ]]; then "$target/$bin" stack; fi
         ;;
     demo)
         cp -- "$root/examples/transit.blood" "$ws/rea/transit.blood"

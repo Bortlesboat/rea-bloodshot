@@ -5,7 +5,7 @@ root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 . "$root/scripts/environment"
 case " $* " in
   *' -c '*|*' -E '*|*' --version '*|*' -S '*|*' -fsyntax-only '*) ;;
-  *) set -- "$@" "-L$host/lib/x86_64-linux-gnu" "-L$native/ffmpeg/lib" "-L$WGPU_HOME/lib" \
-       "-Wl,--disable-new-dtags,-rpath,$host/lib/x86_64-linux-gnu:$native/ffmpeg/lib:$WGPU_HOME/lib" ;;
+  *) set -- "$@" "-L$host/lib/x86_64-linux-gnu" "-L$native/ffmpeg/lib" "-L$WGPU_HOME/lib" "-L$baku_host/lib" \
+       "-Wl,--disable-new-dtags,-rpath,$host/lib/x86_64-linux-gnu:$native/ffmpeg/lib:$WGPU_HOME/lib:$baku_host/lib" ;;
 esac
 exec "$host/bin/clang-20" "$@"

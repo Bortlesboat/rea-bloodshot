@@ -1,8 +1,23 @@
 # Verification
 
+## Native Baku and Bloodshot, 28 December 2026
+
+Tested [Baku f7d63dc](https://github.com/anomalyco/baku/commit/f7d63dcab9dda23f044940eb6e2dded764909d66) with [Bloodshot 3894a0c](https://github.com/anomalyco/bloodshot/commit/3894a0c3a6b49308cd407c9b5f72e5c6596698a4) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) on Linux x86-64. See [the build and scene guide](baku.md).
+
+| Check | Observed result |
+| --- | --- |
+| Bloodshot update | The new source layout moved the plate reader, and a private preset field sealed the blur configuration. Updated the build-copy patch, fixed the constructor call and checked the archived film input manifest. All 97 prior tests passed on the new pin. |
+| SDK integration | The combined Rea and direct-film workspaces type-checked and linted cleanly. A native build linked to the pinned Baku library passed all 99 Rea tests. |
+| Mesh evaluation | Both Y-up and Y-down samples matched after seeking to frame 4, then 0, then 2. A moved object transformed to the expected artboard position. Invalid units and reversed corner order were rejected. |
+| Host build inputs | The first sparse build stopped at the CLI changelog reader. Setup now includes the changelog, patches and public release key and checks them before invoking Cargo. |
+| Private benchmark | The original recovery matched all 752 native frames. The replacement and separate lighting pass each matched independent verification at 1,559,347,200 pixel locations. All nine shot starts and 151 expected quiet transitions were present in the encoded delivery. |
+| Delivery check | The original-contrast replacement master triggered 11 flash violations. The revised master and the H.264 delivery both returned zero violations and zero warnings under the same strict checks. The actual encode averaged 98.02 VMAF against the matching delivery-color reference. |
+
+Keep the losses separate. A re-encode can change the RGB values throughout the image. Verify an edit against its lossless input before encoding, then measure delivery quality against its own master. A shared source warning never waives a strict delivery failure. A software flash check is a screen for further review.
+
 ## Moving replacements, 28 December 2026
 
-The [timed patch workflow](timed-patch.md) uses the production toolchain pinned below. All shared fixtures are generated locally. The original footage and artwork stay private.
+The first [timed patch workflow](timed-patch.md) checks used the 27 December toolchain below. All shared fixtures are generated locally. The original footage and artwork stay private.
 
 | Check | Observed result |
 | --- | --- |

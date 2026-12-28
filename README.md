@@ -1,6 +1,8 @@
 # Rea for Bloodshot
 
-Make an original [Bloodshot](https://github.com/anomalyco/bloodshot) film in Blood, or take apart a local video and check a reconstruction against every decoded frame. Rea uses the same pinned Bloodshot engine for drawing, editing and quality checks. FFmpeg handles codecs and the independent decode. Processing stays local.
+Make an original film in [Blood](https://github.com/anomalyco/blood), or take apart a local video and check a reconstruction against every decoded frame. Rea uses the [Baku Blood SDK](https://github.com/anomalyco/baku/tree/f7d63dcab9dda23f044940eb6e2dded764909d66/bindings/blood) for 3D scenes and [Bloodshot](https://github.com/anomalyco/bloodshot) for drawing, editing, rendering and quality checks. FFmpeg handles codecs and the independent decode. Processing stays local.
+
+[Read the setup and 3D guide](docs/baku.md) before the first build. Setup builds the native Baku host from the pinned source on Linux x86-64. Allow time for a Rust build on a fresh machine. The scene language is Blood. The compiler versions for the Baku CLI and the film workspace are isolated.
 
 **Try a finished film.** [How does an LLM work?](films/llm/) includes editable Blood code, the measured model experiment, two voice endings, sound effects, licensed fonts, English captions, cover art and rebuild checks. The clean lesson runs for 4,693 frames. The YouTube and Instagram cuts each run for 4,896 frames.
 
@@ -16,6 +18,7 @@ This is a clean-room reimplementation of the local reconstruction workflow descr
 
 ```sh
 ./rea setup
+./rea stack
 ./rea remake input.mp4 -o take
 ./rea verify input.mp4 take/master.mov
 ./rea frame take 0 -o first.png
@@ -143,9 +146,9 @@ For delivery audio, `audit --sound` analyzes up to 256 MiB of decoded stereo at 
 
 ## Installation and limits
 
-The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, patch, unzip, xz, APT indexes including Universe, GCC host libraries, the usual X11, Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. Software Vulkan works. Setup downloads Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1.4 shared, fonts and headers below `target/`. The release archives have pinned checksums. Setup verifies the checksum of [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and keeps its standard store alongside the compiler. The [pinned Bloodshot revision](https://github.com/anomalyco/bloodshot/commit/1d59912a6bc881ed4fc8e35cdc9ce81bfc7edc42) provides the renderer and its package snapshot. The upstream package installer also provisions its original compiler. Rea selects 0.0.25 for compilation. The package installer and the compiler used by a production render are versioned separately. Setup needs a network connection and does no system installation. The first project or film command can compile additional local tools.
+The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, patch, unzip, xz, APT indexes including Universe, GCC host libraries, the usual X11, Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. Software Vulkan works. Setup downloads Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1.4 shared, fonts and headers below `target/`. The release archives have pinned checksums. Setup verifies the checksum of [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and keeps its standard store alongside the compiler. The [pinned Bloodshot revision](https://github.com/anomalyco/bloodshot/commit/3894a0c3a6b49308cd407c9b5f72e5c6596698a4) provides the renderer and its package snapshot. The upstream package installer also provisions its original compiler. Rea selects 0.0.25 for compilation. The package installer and the compiler used by a production render are versioned separately. Setup needs a network connection and does no system installation. The first project or film command can compile additional local tools.
 
-`BLOODSHOT_ROOT` can point at a Git checkout of the pinned commit. Rea archives the commit into a build directory under `target/`, sets the workspace toolchain and applies a [compatibility patch](scripts/blood-0.0.25.patch) there. It handles the new I/O error variant in two places and makes a text record copy explicit. Local changes in the upstream checkout stay untouched and are excluded from the build. The cache key includes the engine commit, compiler version and patch digest. See `scripts/environment` for overrides and `./rea engine help` for the upstream CLI.
+`BLOODSHOT_ROOT` can point at a Git checkout of the pinned commit. Rea archives the commit into a build directory under `target/`, sets the workspace toolchain and applies a [compatibility patch](scripts/blood-0.0.25.patch) there. It handles the new I/O error variant, makes a text record copy explicit and supplies a fixed recovery shutter without exposing private renderer state. Local changes in the upstream checkout stay untouched and are excluded from the build. The cache key includes the engine commit, compiler version, patch digest and Baku revision. See `scripts/environment` for overrides and `./rea engine help` for the upstream CLI.
 
 The input must be a decodable local file with a consistent first video stream, usable durations and strictly increasing presentation timestamps. The canvas limit is 7,680 pixels per axis and 35,389,440 pixels in total. Provide disk space for a temporary lossless decode, key pictures, corrections and the master. Unsupported clocks, formats and altered evidence fail explicitly.
 

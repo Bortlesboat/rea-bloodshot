@@ -1,7 +1,11 @@
 namespace rea
 
 priv const HELP: str = """
-    rea · Video reconstruction in Bloodshot
+    rea · Film production and reconstruction with Blood, Baku and Bloodshot
+
+      rea setup
+      rea stack
+      rea baku run SCENE.blood [Baku options]
 
       rea remake VIDEO -o PROJECT [--threshold 0.12 | --cuts 0,23,84 | --review FILE] [--srt FILE] [--sound] [--native | --bgra]
       rea decompose VIDEO -o PROJECT [same options]
@@ -143,10 +147,15 @@ priv fn export_video(args: Vec<str>)
 }
 
 pub fn run(args: Vec<str>) -> u8
-    needs { std.sys.Env, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    needs { baku.Baku, std.sys.Env, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     if args.is_empty() || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
         bloodshot.measure_stdout("$HELP\n")?
+        return 0
+    }
+    if args.len() == 1 && args[0] == "stack" {
+        verify_scene_stack()?
+        bloodshot.measure_stdout("Baku and Bloodshot verified three evaluated poses, including a reverse seek.\n")?
         return 0
     }
     if args.len() < 2 { fail usage("missing input. Use rea --help") }
@@ -214,7 +223,7 @@ pub fn run(args: Vec<str>) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { bloodshot.FilmHost, std.os.Libc } {
+    provide { baku.Baku, bloodshot.FilmHost, std.os.Libc } {
         try { run(std.os.args())? } catch {
             bloodshot.Error { kind, detail } => {
                 std.sys.Stdio.eprintln("rea: $detail")

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Only use the pinned native Blood build. A different ba on PATH can speak
+# another scene language even when its marketing version looks similar.
+set -euo pipefail
+umask 077
+here=$(cd -P -- "$(dirname -- "$0")" && pwd)
+rev=$(cat "$here/revision")
+prefix="$here/../target/baku-$rev"
+case "${1:-}" in
+    setup) shift; exec "$here/setup" "$@" ;;
+    ""|--help|-h)
+        echo 'Usage: ./rea baku setup | doctor | run SCENE.blood [OPTIONS] | COMMAND ...'
+        echo 'Use ./rea baku guide to read the native host guide.'
+        exit 0 ;;
+esac
+if [[ ! -x "$prefix/bin/ba" || ! -x "$prefix/bin/ba-daemon" ||
+      ! -s "$prefix/lib/libba_ffi.so" || ! -x "$prefix/compiler/blood" ||
+      ! -s "$prefix/bindings/blood/package.blood" || ! -s "$prefix/checksums" ]] ||
+   ! cmp -s "$here/revision" "$prefix/revision"; then
+    echo 'Missing or incompatible native Baku Blood host. Run ./rea baku setup.' >&2
+    exit 2
+fi
+prefix=$(cd -P -- "$prefix" && pwd)
+# Even an interactive shell with an existing Baku installation must use
+# the CLI, daemon, library, SDK and compiler from this single build.
+(cd "$prefix" && sha256sum -c --strict --quiet checksums)
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LIBRARY_PATH="$prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+unset BLOOD_STD_STORE BLOOD_BIN BLOOD_CACHE_DIR BLOOD_CC
+export BLOOD="$prefix/compiler/blood" BLOOD_TOOLCHAIN=local
+export BA_BLOOD_BIN="$BLOOD" BAKU_BLOOD="$BLOOD"
+export BAKU_BLOOD_SDK="$prefix/bindings/blood"
+export BAKU_DAEMON_BIN="$prefix/bin/ba-daemon" BAKU_LIB_DIR="$prefix/lib"
+export BAKU_RUNTIME_DIR="${REA_BAKU_RUNTIME:-${XDG_CACHE_HOME:-$HOME/.cache}/rea-baku/${rev:0:12}}"
+export PATH="$prefix/bin:$prefix/compiler:$PATH"
+case "$1" in
+    doctor)
+        cd "$prefix"
+        version=$("$BLOOD" --version)
+        [[ $version == 'blood 0.0.23 '* || $version == 'blood 0.0.23' ]] || exit 1
+        printf 'Baku source %s\n%s\n' "$rev" "$version"
+        exec bin/ba --version ;;
+    run)
+        if [[ ${2:-} != - && ${2:-} != *.blood && ${2:-} != --help && ! -f "${2:-}/main.blood" ]]; then
+            echo 'Use ./rea baku run FILE.blood or ./rea baku run -' >&2
+            exit 2
+        fi ;;
+esac
+exec "$prefix/bin/ba" "$@"

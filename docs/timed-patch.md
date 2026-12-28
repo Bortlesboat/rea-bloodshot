@@ -32,6 +32,10 @@ The estimator reuses the normalized RGB change measured during scanning. It skip
 
 ## Author the patch
 
+For 3D work use the [Baku Blood scene workflow](baku.md). Keep the original mesh groups with their UVs, name each instance at export and check the returned face order before shading. A plain Baku document lacks the native mesh reader. Use `rea3d.scene()` in a direct film. Verify the pose at contact, in the middle of a fast movement and on a held exposure before drawing every frame.
+
+Protect the swept area of lettering, including the edge of each shadow. Recheck that rectangle on every affected lossless frame. Keep exposure adjustments in a separate patch and reference the first master during the second audit. An edit can introduce new flashes even when the source already has them.
+
 1. Keep the source untouched. Draw a background repair covering the entire departing silhouette. Inspect the repair by itself, including loose fibres, glints and cast shadows. Sample adjacent unobstructed frames and register them to the right depth plane wherever possible.
 2. Animate against the source clock. Track contact with the floor, objects and other actors. Inspect hand contact and eye lines at full size. Use a foreground matte for passing scenery. A chroma key alone can bring parts of the outgoing subject back through a foreground edge.
 3. Composite the replacement, shadows and repair together as **straight RGBA8**. Use zero coverage on untouched frames and protected titles. Deliver unassociated RGB values even at half opacity. Rea blends display bytes, so an artist who needs linear-light mixing should precompute that region and supply the finished opaque samples.
