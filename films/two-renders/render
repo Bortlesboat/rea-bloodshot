@@ -16,13 +16,14 @@ Usage:
   films/two-renders/render delivery PAIR EXPORT_DIRECTORY
   films/two-renders/render control PAIR NEW_DIRECTORY
   films/two-renders/render pack PAIR EXPORT_DIRECTORY CONTROL NEW_DIRECTORY
-  films/two-renders/render check PAIR NEW_DIRECTORY
+  films/two-renders/render check PAIR NEW_DIRECTORY [--ending]
   films/two-renders/render rehearsal PAIR NEW_DIRECTORY
   films/two-renders/render film PAIR NEW_DIRECTORY
 
 Use doctor before rendering to check both tools, CPUs, fonts and any selected sculpture.
 Use input to recheck the full-size silent Seed or Sprout recording.
 Use check for the mix, cover, eleven frames and reverse seeks.
+Add --ending to check to render and audit the moving title at the delivery size.
 Use delivery to compare a finished film with the three recordings.
 Use control for separate native recovery, then pack for a verified private handoff.
 Use film for a checked run set, rehearsal only for a labeled rehearsal.
@@ -145,7 +146,7 @@ case "$mode" in
             python -IB "${inspect[@]}"
         ;;
     check|rehearsal|film)
-        [[ $# == 3 ]] || { usage; exit 2; }
+        [[ $# == 3 || ( $mode == check && $# == 4 && $4 == --ending ) ]] || { usage; exit 2; }
         ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -198,7 +199,9 @@ render_comparison() {
     sha256sum Body600.ttf Mono.ttf Roman.ttf >"$out/fonts.sha256"
     width=$(jq -r .width film.json)
     height=$(jq -r .height film.json)
-    if [[ $mode == rehearsal ]]; then width=1280; height=720; fi
+    if [[ $mode == rehearsal ]] || { [[ ${4:-} == --ending ]] && jq -e '.rehearsal' film.json >/dev/null; }; then
+        width=1280; height=720
+    fi
     # Bloodshot integrates four rotated samples per vector edge. The eight
     # opening samples also cover the faster camera move through the letters.
     camera=(--size "${width}x${height}" --shutter-samples 4 --shutter-deg 135 --shutter-kernel box
@@ -215,7 +218,17 @@ render_comparison() {
     cp cover/f8.png "$out/cover.png"
     cp ./foley.wav "$out/"
     cp "$pair"/{film.json,runs.json} "$out/"
-    if [[ $mode != check ]]; then
+    if [[ ${4:-} == --ending ]]; then
+        # A near-static title can pass the scene lint and fail only after
+        # compression. Render all 120 exposures before committing to a long run.
+        ./edit "${camera[@]}" --from f2160 --to f2280 --no-audio --backend ffmpeg --crf 13 \
+            --render "$out/ending.mp4"
+        "$rea" audit "$out/ending.mp4" --strict >"$out/ending.json"
+        jq -e --arg sha "$(digest "$out/ending.mp4")" --argjson w "$width" --argjson h "$height" '
+            .passed and .source_sha256==$sha and (.picture |
+              .frames==120 and .fps==60 and .width==$w and .height==$h and .warning_count==0)
+        ' "$out/ending.json" >/dev/null
+    elif [[ $mode != check ]]; then
         ./edit "${camera[@]}" --backend ffmpeg --crf 13 --render "$out/Two-Renders.mp4"
         ffmpeg -nostdin -v error -xerror -i "$out/Two-Renders.mp4" -map 0:v:0 -map 0:a:0 -f null -
         ffprobe -v error -show_streams -of json "$out/Two-Renders.mp4" >"$out/streams.json"
@@ -231,6 +244,7 @@ render_comparison() {
     fi
     cd "$out"
     files=(film.json cover.png input.sha256 fonts.sha256 runs.json scene.json mix.json foley.wav frames/*.png)
+    if [[ ${4:-} == --ending ]]; then files+=(ending.mp4 ending.json); fi
     if [[ $mode != check ]]; then files+=(Two-Renders.mp4 streams.json audit.json); fi
     sha256sum "${files[@]}" >SHA256SUMS
     sha256sum -c SHA256SUMS

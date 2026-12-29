@@ -64,10 +64,12 @@ grep -F "  Seed-HD.mp4" films/two-renders/inputs.sha256 | (cd target/seed && sha
 pair=target/trials/pair
 films/two-renders/render pixels "$pair"
 films/two-renders/render review "$pair" target/review.html
-films/two-renders/render check "$pair" target/inspection
+films/two-renders/render check "$pair" target/inspection --ending
 ```
 
 The runner saves the original routing decision, a warm pass for each method and four alternating trials per method. Each timed launch uses a new home. If the first Rea Video pass declines, its time appears separately in the viewer. The assisted timing includes the label change and excludes that initial probe. `check` verifies the ledger, stream clocks and file digests before compiling the film. It writes eleven stills and a separate [cover image](source/cover.blood), checks five reverse seeks and analyzes the stereo mix.
+
+With `--ending`, the check also renders the 120 closing frames as a silent MP4 at the delivery resolution and runs the strict picture audit. Inspect `ending.mp4` and `ending.json`. This caught a slow push that read as a freeze in the compressed HD title. Omit the flag for a faster still-frame check. Always check the full export after rendering.
 
 [Recount every pixel independently](checks/README.md#verify-a-handoff) before finishing. Review the two unscaled exports, the largest-error frame for each side and the visible attribution at the top and bottom of each plate. On the 60 Hz timeline each 24 Hz exposure lasts either two or three output frames. No interpolated pictures enter the comparison.
 

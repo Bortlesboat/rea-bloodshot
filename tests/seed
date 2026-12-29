@@ -57,6 +57,11 @@ jq -e '.passed==false and .picture.flash_violations>0 and
 make_clip still
 reject still 1
 jq -e '.passed==false and (.picture.frozen_spans|length)>0' still.json >/dev/null
+# Detect a short hold inside an otherwise moving recording as well.
+make_clip held -vf 'drawbox=x=20:y=30:w=310:h=350:color=tan:t=fill,scroll=h=0.008,trim=end_frame=64,tpad=stop=32:stop_mode=clone'
+reject held 1
+jq -e '.passed==false and any(.picture.frozen_spans[]; .start_frame>=62 and .frames>=30 and .end_frame==95)' \
+    held.json >/dev/null
 make_clip short -frames:v 95
 make_clip mistagged
 ffmpeg -nostdin -v error -n -i good.mp4 -f lavfi -i anullsrc=r=48000:d=4 -c:v copy -c:a aac extra.mp4
@@ -64,4 +69,4 @@ for name in short mistagged extra; do
     reject "$name" 2
     grep -q 'Expected a silent Seed' "$name.err"
 done
-echo 'PASS  full-size input, local flash, frozen input, short stream, wrong transfer and extra audio'
+echo 'PASS  full-size input, local flash, frozen input, held ending, short stream, wrong transfer and extra audio'
