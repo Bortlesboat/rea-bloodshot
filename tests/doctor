@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rea-doctor-test.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+mkdir scripts bin
+cp "$root/rea" .
+cp "$root/scripts/doctor" scripts/
+# No build scripts, target directory, Rust installation or network required.
+./rea help doctor >help
+./rea doctor --help | cmp - help
+if ./rea doctor --download >result 2>&1; then exit 1; fi
+grep -q Usage result
+printf 'authored\n' >a.out
+REA_NATIVE=dummy-path ./rea doctor >result
+grep -q '^PASS ' result
+grep -q 'REA_NATIVE is set' result
+! grep -Fq dummy-path result || exit 1
+printf '#!/bin/sh\nexit 1\n' >bin/cc
+chmod 700 bin/cc
+if PATH="$PWD/bin:$PATH" REA_NATIVE=dummy ./rea doctor >result 2>&1; then exit 1; fi
+grep -q 'Cannot compile and link C' result
+test ! -e target && test "$(cat a.out)" = authored
+echo 'PASS  Pre-install diagnostics, no bootstrap, override privacy and failed linker'

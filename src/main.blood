@@ -3,6 +3,7 @@ namespace rea
 priv const HELP: str = """
     rea · Film production and reconstruction with Blood, Baku and Bloodshot
 
+      rea doctor
       rea setup
       rea stack
       rea baku run SCENE.blood [Baku options]

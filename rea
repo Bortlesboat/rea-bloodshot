@@ -3,6 +3,13 @@
 set -euo pipefail
 umask 077
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+if [[ ${1:-} == doctor ]]; then
+    shift
+    exec "$root/scripts/doctor" "$@"
+fi
+if [[ $# == 2 && $1 == help && $2 == doctor ]]; then
+    exec "$root/scripts/doctor" --help
+fi
 if [[ ${1:-} == setup-speech ]]; then
     shift
     exec "$root/scripts/setup-speech" "$@"

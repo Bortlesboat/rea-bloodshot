@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Keep the README recipe reproducible without running arbitrary Markdown.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+scratch="$(mktemp -d "$root/target/start.XXXXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+cd "$scratch"
+awk '/^### Run the included example$/{in_section=1;next}
+    in_section && /^```sh$/{collect=1;next}
+    collect && /^```$/{exit}
+    collect{print}' "$root/README.md" >readme
+cat >recipe <<'EXAMPLE'
+./rea demo --render target/transit.rgb.mov --backend ffmpeg
+./rea remake target/transit.rgb.mov -o target/first-take
+./rea verify target/transit.rgb.mov target/first-take/master.mov
+./rea frame target/first-take 0 -o target/first.png
+EXAMPLE
+diff -u recipe readme
+mkdir target
+export REA_START_COMMAND="$root/rea"
+printf '%s\n' '#!/usr/bin/env bash' 'exec "$REA_START_COMMAND" "$@"' >rea
+chmod 700 rea
+bash -e recipe >results
+jq -e '(.shots|length)==4 and (.frames|length)==96' target/first-take/breakdown.json >/dev/null
+jq -e '.exact and .matched_frames==96 and .timing_errors==0' target/first-take/verification.json >/dev/null
+test -s target/first-take/report.html
+test -s target/first.png
+echo 'PASS  README example, 4 shots, 96 verified frames and one still'

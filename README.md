@@ -1,8 +1,41 @@
 # Rea for Bloodshot
 
-Make an original film in [Blood](https://github.com/anomalyco/blood), or take apart a local video and check a reconstruction against every decoded frame. Rea uses the [Baku Blood SDK](https://github.com/anomalyco/baku/tree/cb5f5b730f49598cbdf38acc45c0702b3e728755/bindings/blood) for 3D scenes and [Bloodshot](https://github.com/anomalyco/bloodshot) for reading footage, drawing, editing, rendering and quality checks. FFmpeg handles codecs and the independent decode. Processing stays local.
+Build a film in [Blood](https://github.com/anomalyco/blood) or take apart a local video, change a shot and compare every decoded frame. [Bloodshot](https://github.com/anomalyco/bloodshot) draws and verifies the movie. [Baku](https://github.com/anomalyco/baku/tree/cb5f5b730f49598cbdf38acc45c0702b3e728755/bindings/blood) supplies the 3D scene tools. Processing stays on your machine.
 
-[Read the setup and 3D guide](docs/baku.md) before the first build. Setup builds the native Baku host from the pinned source on Linux x86-64. Allow time for a Rust build on a fresh machine. The scene language is Blood. The compiler versions for the Baku CLI and the film workspace are isolated.
+[First render](#first-render) · [Results](#what-the-tests-show) · [Commands](#choose-the-smallest-useful-output) · [Architecture](#how-a-take-works) · [Original films](#make-an-original-film) · [Editing](#review-and-edit) · [Setup](#installation-and-limits) · [Tests](#reproduce-the-checks) · [Production](#production-handoff)
+
+## First render
+
+Start with **Ubuntu 24.04 x86-64**, a working C and C++ toolchain with a linker, current APT indexes including Universe and network access for setup. Software Vulkan works. See [installation and limits](#installation-and-limits) and the [Baku guide](docs/baku.md) for the full host requirements. The first run builds a native Rust host locally and can take several minutes.
+
+```sh
+git clone https://github.com/blooplabs-ai/rea-bloodshot.git
+cd rea-bloodshot
+./rea doctor
+./rea setup
+./rea stack
+```
+
+Use a GitHub account with access to the private repo. If you already have the checkout, start at `./rea doctor` in its root. The first check runs offline. Setup stages dependencies below `target/`. The stack check prints the pinned commits and compiler versions and evaluates three poses, including a reverse seek. The core needs no service account, model weights or running server.
+
+### Run the included example
+
+```sh
+./rea demo --render target/transit.rgb.mov --backend ffmpeg
+./rea remake target/transit.rgb.mov -o target/first-take
+./rea verify target/transit.rgb.mov target/first-take/master.mov
+./rea frame target/first-take 0 -o target/first.png
+```
+
+This creates [Transit](examples/transit.blood), a silent four-second clip, and takes it apart again. Expect **4 shots, 96 matched frames, zero timing errors** and `"exact":true`. The last command exports the first picture as a PNG. Use fresh output names on a second run. To try your own video, use its path in `remake` and `verify` and choose new take and PNG names. Keep the original unchanged.
+
+Open `target/first-take/report.html` locally. Drag **Wipe** to compare the first Bloodshot drawing on the left with the reference on the right. Look at the amplified difference, then jump to a shot and inspect its key. Long films use fewer preview pictures. The measurements cover every frame at full resolution.
+
+**Read the two results separately.** `exact_before_detail` counts pictures the first drawing matched by itself. `verify` checks the recovered master, including saved differences. [What exact means](#what-exact-means) explains how these numbers can differ and what can be edited.
+
+For an authorized AAC track, add `--copy-aac` to `remake` and `--aac` to `verify`. Use `--sound` on both commands for decoded audio. Keep the entire take private. Key pictures, differences, previews, captions and optional sound can reproduce the source.
+
+### Explore the examples
 
 **Try one edit.** [Change the color of a moving disc](docs/production.md#edit-a-subject-behind-a-post) in generated Blood. Watch the post cover it in the [18-second layer study](examples/layers/). The [comparison film](examples/redraw/) shows how to put uncorrected drawings beside the input and a local Rea Video render.
 
@@ -10,27 +43,7 @@ Make an original film in [Blood](https://github.com/anomalyco/blood), or take ap
 
 **Try a finished film.** [How does an LLM work?](films/llm/) includes editable Blood code, the measured model experiment, two voice endings, sound effects, licensed fonts, English captions, cover art and rebuild checks. The clean lesson runs for 4,693 frames. The YouTube and Instagram cuts each run for 4,896 frames.
 
-The upstream renderer is [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot). Rea has its own history. Setup reads the exact upstream commit from [scripts/BLOODSHOT_REV](scripts/BLOODSHOT_REV). To inspect upstream changes in a fresh checkout while keeping the Rea branch on its own history, use the following commands.
-
-```sh
-git remote add upstream https://github.com/anomalyco/bloodshot.git
-git fetch --no-tags upstream dev
-git diff --stat "$(cat scripts/BLOODSHOT_REV)" upstream/dev
-```
-
-This is a clean-room reimplementation of the local reconstruction workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/docs/en/cli.md). The source, algorithms and tests here were written independently. Shot decisions and corrections live in each project. The core needs no service account, model download or daemon. The [production guide](docs/production.md) covers frame analysis, signed-off changes, substitution, sound and shot-level rebuilds. The [comparison](docs/coverage.md) maps the upstream commands to real outcomes and states the remaining gaps.
-
-```sh
-./rea setup
-./rea stack
-./rea remake input.mp4 -o take
-./rea verify input.mp4 take/master.mov
-./rea frame take 0 -o first.png
-```
-
-Open `take/report.html` to play the reference previews. Drag the **Wipe** divider to compare the Bloodshot base on the left with the original on the right. Inspect amplified differences or jump to a shot and its chosen key. Large films use a smaller set of previews. The measurements cover every frame at full resolution.
-
-That example is silent. For an authorized AAC track, add `--copy-aac` to `remake` and `--aac` to `verify`. Use `--sound` on both commands for decoded audio. Use a new output path each time. Keep the entire take private. Its key pictures, differences, previews, captions and optional sound can reproduce source material.
+This is a clean-room reimplementation of the local reconstruction workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/docs/en/cli.md). The source, algorithms and tests here were written independently. Shot decisions and corrections live in each project. The [production guide](docs/production.md) covers frame analysis, signed-off changes, substitution, sound and shot-level rebuilds. The [comparison](docs/coverage.md) maps the upstream commands to real outcomes and states the remaining gaps.
 
 ## What the tests show
 
@@ -84,6 +97,26 @@ See the [three-panel inspection film](examples/inspect/) for checking a timed ma
 
 To evaluate results from your own labeled clips, open the [evaluation guide](docs/production.md#exchange-and-evaluate). The offline report separates the first render from the recovered delivery and shows where the most pixels changed.
 
+## How a take works
+
+| Stage | Code | Evidence to inspect |
+| --- | --- | --- |
+| Read | [Clock](src/clock.blood), [import](src/import_reader.blood) and [sampling](src/survey_grid.blood) | `probe` reports stream ticks, time base and seconds. `survey` reads picture changes without building a master. |
+| Choose shots | [Cuts](src/cuts.blood) and [decisions](src/review.blood) | `breakdown.json` keeps frame evidence. Use `review.json` to correct an automatic boundary. Frame zero opens the first shot. A stop frame belongs to the next range. |
+| Rebuild | [Scan](src/scan.blood), [authored drawing](src/author.blood) and [detail](src/detail.blood) | `scene.json` and `film.blood` hold the reconstruction. `frames/` may contain source pictures. `detail/` holds corrections when the take requires them. |
+| Edit | [Timeline](src/timeline.blood) and [shot jobs](src/job_run.blood) | `code-remake` writes an editable project and the uncorrected `base.mov`. Keep supplied shot results with the build receipt for later rebuilds. |
+| Deliver | [Checks](src/proof.blood) and [review](src/report.blood) | The reference and master are decoded again. Read `verification.json` for the verdict and `report.html` for individual frames. |
+
+The upstream renderer is [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot). Rea has its own history. Setup reads the exact upstream commit from [scripts/BLOODSHOT_REV](scripts/BLOODSHOT_REV). To inspect upstream changes in a fresh checkout while keeping the Rea branch on its own history, use the following commands.
+
+```sh
+git remote add upstream https://github.com/anomalyco/bloodshot.git
+git fetch --no-tags upstream dev
+git diff --stat "$(cat scripts/BLOODSHOT_REV)" upstream/dev
+```
+
+These commands are optional. If `upstream` is already configured, skip the first line. A fetch never changes the version that Rea builds. Review [the upgrade procedure](docs/baku.md#update-deliberately) before adopting a new commit.
+
 ## Make an original film
 
 ```sh
@@ -99,7 +132,7 @@ mkdir -p "$PWD/target/my-film"
 ./rea audit examples/original/lesson.mp4 --strict
 ```
 
-The installer links the [Rea skill](skills/rea/SKILL.md) from this checkout into `~/.agents/skills/rea`. The CLI also works without the skill. Copy [examples/original](examples/original/) into your own directory and put trusted top-level `.blood` files in namespace `film`. Run from a shell with access to the checkout. Rea creates a temporary workspace next to the pinned engine, supplies the package manifest and compiles `film.main`. Assets and relative outputs resolve from the **film directory**. The engine checkout stays unchanged.
+The installer links the [Rea skill](skills/rea/SKILL.md) from this checkout into `~/.agents/skills/rea`. The CLI also works without the skill. Copy [examples/original](examples/original/) into your own directory and put trusted top-level `.blood` files in namespace `film`. Run from a shell with access to the checkout. Rea copies the current film sources into the shared `target/direct` build workspace, supplies the package manifest and compiles `film.main`. That workspace persists between builds. Keep private source files out of shared caches. Assets and relative outputs resolve from the **film directory**. The engine checkout stays unchanged.
 
 `--check`, `--lint` and `--test` immediately after the directory run Blood compiler checks. Use `--` to send a matching option to the film. In the example, `-- --lint --json` checks the whole scene with Bloodshot. The default is a release build. `--dev` compiles a faster development build and forwards the rest to the film. `--build` prints the compiled path for repeated use until the next build. Run that executable from the film directory. Use `--build-to FILE` to reserve a binary for a long render. Its parent directory must exist and the output name must be new, even when the existing name is a dangling link. `--dev --build-to FILE` makes the same guarantee for a development build.
 
@@ -208,7 +241,7 @@ For delivery audio, `audit --sound` analyzes up to 256 MiB of decoded stereo at 
 
 ## Installation and limits
 
-The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, patch, unzip, xz, APT indexes including Universe, GCC host libraries, the usual X11, Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. Software Vulkan works. Setup downloads Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1.4 shared, fonts and headers below `target/`. The release archives have pinned checksums. Setup verifies the checksum of [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and keeps its standard store alongside the compiler. The [pinned Bloodshot revision](scripts/BLOODSHOT_REV) provides the renderer and its package snapshot. The upstream package installer also provisions its original compiler. Rea selects 0.0.26 for compilation. The package installer and the compiler used by a production render are versioned separately. Setup needs a network connection and does no system installation. The first project or film command can compile additional local tools.
+The tested host is Ubuntu 24.04 x86-64 with Bash, Git, curl, `build-essential`, `flock`, tar, gzip, `sha256sum`, patch, unzip, xz, `apt-get`, `dpkg-deb`, APT indexes including Universe, GCC host libraries, the usual X11, Wayland, Mesa Vulkan, text and image runtime libraries, and Fontconfig. Software Vulkan works. Setup downloads Clang 20, wgpu-native 29.0.1.1, FFmpeg 8.1.4 shared, fonts and headers below `target/`. The release archives have pinned checksums. Setup verifies the checksum of [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and keeps its standard store alongside the compiler. The [pinned Bloodshot revision](scripts/BLOODSHOT_REV) provides the renderer and its package snapshot. The upstream package installer also provisions its original compiler. Rea selects 0.0.26 for compilation. The package installer and the compiler used by a production render are versioned separately. Setup needs a network connection and does no system installation. The first project or film command can compile additional local tools.
 
 `BLOODSHOT_ROOT` can point at a Git checkout of the pinned commit. Rea archives the commit into a build directory under `target/`, sets the workspace toolchain and applies a [compatibility patch](scripts/blood-0.0.26.patch) there. The patch handles the I/O error variant, makes a text copy explicit, restores older entry points and declares the UI message storage constraints required by Blood 0.0.26. For software H.264 exports with `print_roll` enabled, the patch also [fixes the number of encoding workers](docs/verification.md#h264-print-reproducibility) to match the approved film settings.
 
@@ -223,6 +256,30 @@ Use `./rea render editor` or `./rea frame editor` to apply the following display
 * Small or odd sizes get an even project canvas of at least 16 × 16. Rea removes the padding after GPU readback.
 * Transparent frames pair straight RGB with a grayscale `frames/N-opacity.png` file. Rea decodes it with Bloodshot and checks the resulting BGRA bytes, including hidden colors. Directly viewing the opaque color project can expose colors that were originally transparent.
 * Above the Linux single-canvas limit of 4,096 pixels per side or 8,388,608 pixels total, Rea renders smaller views of the same full-size project. It verifies each view and assembles the complete image. The upstream stage and project commands retain their platform limits. Large projects need enough memory for each active view.
+
+### Configuration
+
+Set overrides for a single command or shell. Leave these unset for a first install. The build does not require a `.env` file.
+
+| Variable | Effect |
+| --- | --- |
+| `REA_NATIVE` | Supplies an existing Linux dependency tree. A nonempty value skips the native installer. |
+| `BLOOD_BIN` and `BLOOD_STD_STORE` | Choose the film compiler and matching standard store. Both must pass the pinned checksums. |
+| `REA_BAKU_SOURCE` | Uses a clean Baku checkout at [the specified revision](baku/revision). Baku builds with its own compiler. |
+| `BLOODSHOT_ROOT` | Supplies the pinned Bloodshot checkout. The installer archives the committed tree. |
+| `BLOOD_CACHE_DIR` | Overrides the compiler cache under `XDG_CACHE_HOME` or `~/.cache/rea-bloodshot`. |
+| `LP_NUM_THREADS` | Controls the llvmpipe software renderer. The launcher defaults to four workers. |
+| `REA_ASR_BACKEND` | Select `native` or `faster-whisper` for speech. See [the audio guide](docs/production.md#separate-measurements-from-editorial-judgment). |
+
+### Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| Setup fails before the first build | Run `./rea doctor`. Check `build-essential`, `flock` and the Ubuntu package indexes. The [Baku guide](docs/baku.md) covers constrained build hosts. |
+| A compiler or source pin differs | Inspect the overrides above. Start a clean shell and rerun `./rea setup` and `./rea stack`. Preserve the failing log and avoid changing checksums. |
+| Output already exists or an edit is stale | Pick a fresh output directory. Keep the old take, review and build receipt until the replacement verifies. |
+| No subtitle is detected | Install `./rea setup-ocr`, then try `--ocr eng --ocr-band auto` with `study`. Inspect `packaging/ocr.json` and give an explicit rectangle if discovery chose the wrong row. |
+| A visually similar render fails verification | Inspect the first mismatching frame and the clock. Use `diagnose` to see the differences and check the native pixel format before choosing display-only verification. |
 
 ## Reproduce the checks
 
@@ -266,3 +323,11 @@ For the complete upstream checks on Ubuntu 24.04, run `./tests/engine` after `./
 Five physics tests exceed the VM instruction budget in Blood 0.0.26. The engine check runs those five on an untouched archive with the upstream 0.0.23 toolchain as well. On 0.0.26 it uses native worker scheduling for the five tests. The check compares the source of each test before running to make sure its inputs, simulation length and assertions are unchanged.
 
 The end-to-end suite uses `jq` and generates its own footage locally. `--film` also renders a standalone editor for every fixture. After `./rea setup-ocr`, `REA_TEST_OCR=1` includes editable lettering. `REA_TEST_CODECS=1` exercises the additional encoders in the pinned Linux toolchain. `REA_TEST_LARGE=1` includes UHD, long sequences and an 8K boundary test. The optional package validator uses `uvx videomd==1.2.0`. Verification returns 0 for a match and 1 for a mismatch or processing failure. Invalid CLI arguments return 2. `compare` writes diagnostics even when videos differ. See [verification results](docs/verification.md) for the tested scope and upstream failures.
+
+## Production handoff
+
+This repository ships a local CLI and editable films. There is no hosted deployment step. Record the Git revision and `./rea stack` output with each approved export. Keep scene files, dependencies, metadata, consented inputs and review decisions in the private work area. Hand off only the agreed delivery, caption and cover files. Run [the delivery checks](#inspect-the-delivered-movie) on the actual file and record its SHA-256 before transfer. Approve the final cut separately before publication.
+
+To roll back, use a separate checkout at the last verified revision and its matching toolchain. Restore the input and decisions from the same take, render to a new directory and verify before switching the delivery. A saved binary alone cannot recover source artwork or approved edits.
+
+Follow [the repository instructions](AGENTS.md) for contributions. Include a small reproduction for each defect and identify any checks you did not run. This private project has no top-level redistribution license. Check the separate terms for dependencies and production assets before sharing.

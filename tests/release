@@ -4,8 +4,10 @@ set -Eeuo pipefail
 umask 077
 cd -P -- "$(dirname -- "$0")/.."
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
+./tests/doctor
 ./rea setup
 ./rea stack
+./tests/quickstart
 ./tests/compiler
 ./rea check
 ./rea lint

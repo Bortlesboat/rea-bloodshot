@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# A cold checkout must be able to explain its host requirements without
+# bootstrapping Rust, contacting a registry or creating a project.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+usage() {
+    echo 'Usage: ./rea doctor'
+    echo 'Check local Linux build prerequisites. This does not download or install anything.'
+    echo 'After installation use ./rea stack to verify the installed pins.'
+}
+if [[ $# == 1 && ($1 == --help || $1 == -h) ]]; then usage; exit; fi
+if (( $# )); then usage >&2; exit 2; fi
+export LC_ALL=C
+status=0
+problem() { printf 'FAIL  %s\n' "$*" >&2; status=1; }
+host="$(uname -sm)"
+printf 'Host  %s\n' "$host"
+[[ "$host" == "Linux x86_64" ]] || problem 'Use Linux x86-64 for the bundled setup.'
+tools=(git curl cc c++ flock sha256sum tar gzip patch)
+if [[ -z "${REA_NATIVE:-}" ]]; then tools+=(xz unzip apt-get dpkg-deb); fi
+for tool in "${tools[@]}"; do
+    command -v "$tool" >/dev/null || problem "Missing $tool"
+done
+for key in REA_NATIVE BLOOD_BIN BLOOD_STD_STORE REA_BAKU_SOURCE BLOODSHOT_ROOT; do
+    if [[ -n "${!key:-}" ]]; then
+        printf 'NOTE  %s is set. Unset it to use the bundled setup.\n' "$key"
+    fi
+done
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rea-doctor.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+if command -v cc >/dev/null; then
+    printf '#include <stdint.h>\nint main(void){return 0;}\n' |
+        cc -x c - -o "$tmp/probe" || problem 'Cannot compile and link C. Check build-essential.'
+fi
+if command -v c++ >/dev/null; then
+    printf '#include <string>\nint main(){return std::string().size();}\n' |
+        c++ -x c++ - -o "$tmp/probe-cxx" || problem 'Cannot compile and link C++. Check build-essential.'
+fi
+if [[ -z "${REA_NATIVE:-}" && ! -d "$root/target/native" ]] && command -v apt-cache >/dev/null; then
+    # Detect empty or incomplete package indexes before the first long build.
+    if ! apt-cache show --no-all-versions clang-20 glslc fonts-droid-fallback >"$tmp/index" 2>/dev/null ||
+        [[ $(grep -c '^Package: ' "$tmp/index") -lt 3 ]]; then
+        problem 'Check Ubuntu 24.04 Universe and APT indexes for clang-20, glslc and fonts-droid-fallback.'
+    fi
+fi
+if (( status )); then echo 'See README.md under Installation and limits.' >&2; exit 1; fi
+echo 'PASS  Local build prerequisites. Run ./rea setup with network access, then ./rea stack.'
