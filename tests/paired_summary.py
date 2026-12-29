@@ -1,0 +1,215 @@
+"""Independent paired benchmark checks. No network or third-party imports."""
+import argparse
+import hashlib
+import json
+import math
+import re
+import shutil
+import statistics
+import subprocess
+import tempfile
+from fractions import Fraction
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SIDES = ("video", "bloodshot")
+PICTURES = {"video": "take/code/remake.mp4", "bloodshot": "project/drawing.mp4"}
+
+
+def need(test, why):
+    if not test:
+        raise ValueError(why)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def save(path, data):
+    path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True)
+
+
+def schedule(draft):
+    rows = ["auto-video"]
+    if not draft:
+        rows.extend("warm-" + side for side in SIDES)
+    for i in range(1, 2 if draft else 5):
+        rows.extend(f"{side}-{i}" for side in (SIDES if i % 2 else SIDES[::-1]))
+    return rows
+
+
+def validate(records, sha, draft):
+    """Reject partial runs, unequal setups, edited timings and interleaved jobs."""
+    baseline = records["auto-video"]
+    assist = baseline["status"] == "declined"
+    last = 0
+    for name in schedule(draft):
+        r = records[name]
+        side = "bloodshot" if "bloodshot" in name else "video"
+        declined = assist and name == "auto-video"
+        routed = assist and side == "video" and not declined
+        need(r["schema"] == "paired.v2" and r["tool"] == side, f"{name} has the wrong tool")
+        need(r["clean"] is True or draft, f"{name} has uncommitted changes")
+        need(r["status"] == ("declined" if declined else "complete"), f"{name} incomplete")
+        need(r["input_sha256"] == sha and r["code_label"] is routed, f"{name} input or route changed")
+        for k in ("cpus", "cpu_model", "harness", "engine", "ffmpeg", "rea_binary"):
+            need(bool(r[k]) and r[k] == baseline[k], f"{name} changed {k}")
+        for k in ("harness", "engine", "revision", "ffmpeg", "rea_binary"):
+            need(re.fullmatch(r"[0-9a-f]{%d}" % (64 if k in ("ffmpeg", "rea_binary") else 40), r[k]),
+                 f"{name} invalid {k}")
+        if side == "video":
+            need(r["revision"] == baseline["revision"] and r["packages"] == baseline["packages"]
+                 and re.fullmatch("[0-9a-f]{64}", r["packages"]), f"{name} reference setup changed")
+            need(r["evidence"]["labels"] == baseline["evidence"]["labels"], f"{name} different initial labels")
+        else:
+            need(r["revision"] == r["harness"], f"{name} wrong harness")
+        start, end = int(r["begin_ns"]), int(r["end_ns"])
+        need(last <= start < end, f"{name} overlapping or out of order")
+        last = end
+        order = ["decompose"] + (["correct"] if routed else []) + ["code-remake"]
+        steps = r["steps"]
+        need([s["stage"] for s in steps] == order, f"{name} wrong stages")
+        for s in steps:
+            need(s["exit"] == int(declined and s["stage"] == "code-remake"), f"{name} stage failed")
+            need(all(math.isfinite(s[k]) and s[k] >= 0 for k in ("elapsed_s", "user_s", "sys_s"))
+                 and s["max_rss_kib"] > 0, f"{name} invalid process measurements")
+        elapsed = sum(s["elapsed_s"] for s in steps)
+        need(0 < elapsed <= (end - start) / 1e9 + 0.05 and abs(elapsed - r["elapsed_s"]) < 1e-6
+             and r["max_rss_kib"] == max(s["max_rss_kib"] for s in steps), f"{name} totals changed")
+        if declined:
+            need(r["bytes"] == 0 and not r["picture"] and not r["picture_sha256"], "declined render has media")
+        else:
+            need(r["picture"] == PICTURES[side] and r["bytes"] > 0, f"{name} unexpected picture")
+            first = records[side + "-1"]
+            for field in ("picture_sha256", "evidence", "bytes"):
+                need(r[field] == first[field], f"{name} differs from first delivery in {field}")
+    return assist
+
+
+def video_clock(file):
+    data = json.loads(output(
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_frames", "-show_entries",
+        "stream=codec_type,codec_name,pix_fmt,width,height,sample_aspect_ratio,time_base,duration_ts,"
+        "color_primaries,color_transfer,color_space,color_range:frame=pts,duration", "-of", "json", "-i", file))
+    need(len(data["streams"]) == 1, f"{file.name} expects one silent video stream")
+    s = data["streams"][0]
+    need(s["codec_type"] == "video" and s["codec_name"] == "h264" and s["pix_fmt"] == "yuv420p"
+         and s.get("sample_aspect_ratio", "1:1") == "1:1", f"{file.name} format changed")
+    f = data["frames"]
+    need(f and f[0]["duration"] > 0, "empty movie or missing exposure")
+    step = f[0]["duration"]
+    need(all(row["duration"] == step and row["pts"] - f[0]["pts"] == i * step
+             for i, row in enumerate(f)) and s["duration_ts"] == len(f) * step, f"{file.name} unequal exposures")
+    return (s["width"], s["height"], len(f), str(1 / (Fraction(s["time_base"]) * step))), data
+
+
+def scores(folder, side, source, candidate, n):
+    # The command reads both MP4 files at full resolution. FFmpeg also
+    # measures every native YUV420 frame independently, without RGB sampling.
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        d = Path(temp, "compared")
+        subprocess.run([ROOT / "rea", "compare", source, candidate, "-o", d],
+                       stdout=subprocess.DEVNULL, check=True)
+        v = json.loads((d / "comparison.json").read_text())["verdict"]
+        frames = json.loads((d / "frames.json").read_text())
+    need(v["frame_count"] == v["candidate_frames"] == len(frames) == n and v["dimensions_match"] and
+         v["aspect_matches"] and v["duration_matches"] and v["timing_errors"] == 0, f"{side} lost sync")
+    raw = output("ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", source, "-i", candidate,
+                 "-filter_complex", "[0:v]setpts=PTS-STARTPTS[x];[1:v]setpts=PTS-STARTPTS[y];"
+                 "[x][y]ssim=stats_file=-", "-f", "null", "-")
+    result = re.findall(r"^n:(\d+) .*?All:([0-9.\-]+)", raw, re.MULTILINE)
+    need(len(result) == n, "missing SSIM frames")
+    for i, ((k, score), frame) in enumerate(zip(result, frames, strict=True)):
+        value = float(score)
+        need(int(k) == i + 1 and frame["frame"] == i and -1 <= value <= 1 and
+             0 <= frame["mae"] <= 255, f"{side} missing or invalid sample")
+        frame["ssim_yuv"] = value
+    save(folder / (side + "-frames.json"), frames)
+    return {"mae": statistics.mean(q["mae"] for q in frames),
+            "ssim": statistics.mean(q["ssim_yuv"] for q in frames),
+            "exact_after_encode": v["matched_frames"], "color_matches": v["color_matches"],
+            "worst_frame": max(frames, key=lambda q: q["mae"])["frame"],
+            "errors": [q["mae"] for q in frames]}
+
+
+def summarize(source, runs, dest, draft):
+    need(not dest.exists() and not dest.is_symlink(), "use a new output directory")
+    names = schedule(draft)
+    records = {k: json.loads((runs / k / "receipt.json").read_text()) for k in names}
+    sha = digest(source)
+    assist = validate(records, sha, draft)
+    auto = records["auto-video"]
+    need(digest(Path(shutil.which("ffmpeg"))) == auto["ffmpeg"], "codec binary differs")
+    need(digest(ROOT / "target/rea") == auto["rea_binary"], "measurement binary differs")
+    clock, src_info = video_clock(source)
+    width, height, n, fps = clock
+    clocks = {"source": src_info}
+    for name, r in records.items():
+        base = runs / name
+        timing = [json.loads(line) for line in (base / "stages.jsonl").read_text().splitlines()]
+        need(timing == r["steps"], f"{name} stage log changed")
+        for step in timing:
+            timestamp = json.loads((base / "logs" / (step["stage"] + ".time")).read_text())
+            need({**timestamp, "stage": step["stage"]} == step, f"{name} time file changed")
+        need(json.loads((base / "evidence.json").read_text()) == r["evidence"], f"{name} altered evidence")
+        if r["status"] == "declined":
+            need(not (base / PICTURES["video"]).exists(), "unexpected automatic movie")
+            continue
+        movie = base / r["picture"]
+        need(not movie.is_symlink() and movie.stat().st_size == r["bytes"] and
+             digest(movie) == r["picture_sha256"], f"{name} changed bytes")
+        if r["tool"] == "bloodshot":
+            need(r["evidence"]["verified"] == n, "missing native drawing hashes")
+        # All attempts on each side must be byte identical. Probe once per unique output.
+        if r["tool"] not in clocks:
+            other, info = video_clock(movie)
+            need(other == clock, f"{name} expected {clock} got {other}")
+            clocks[r["tool"]] = info
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        stage = Path(temp, "pair")
+        stage.mkdir()
+        original = stage / "source.mp4"
+        shutil.copyfile(source, original)
+        need(digest(original) == sha, "source changed during staging")
+        summary = {"schema": "two-renders.v1", "rehearsal": draft, "input_sha256": sha, "assisted": assist,
+                   "width": width, "height": height, "frames": n, "rate": fps, "cpus": auto["cpus"],
+                   "cpu_model": auto["cpu_model"], "runs": 1 if draft else 4, "engine": auto["engine"],
+                   "labels": auto["evidence"]["labels"]}
+        for side in SIDES:
+            first = records[side + "-1"]
+            movie = stage / (side + ".mp4")
+            shutil.copyfile(runs / (side + "-1") / first["picture"], movie)
+            need(digest(movie) == first["picture_sha256"], f"{side} changed during staging")
+            attempts = [records[side + "-" + str(i + 1)] for i in range(summary["runs"])]
+            times = [r["elapsed_s"] for r in attempts]
+            summary[side] = {
+                "revision": first["revision"], "sha256": first["picture_sha256"], "bytes": first["bytes"],
+                "evidence": first["evidence"], "times": times, "median_s": statistics.median(times),
+                "peak_rss_kib": max(r["max_rss_kib"] for r in attempts),
+                **scores(stage, side, original, movie, n)}
+        save(stage / "film.json", summary)
+        save(stage / "runs.json", records)
+        save(stage / "clocks.json", clocks)
+        (stage / "SHA256SUMS").write_text("".join(f"{digest(f)}  {f.name}\n" for f in sorted(stage.iterdir())))
+        stage.rename(dest)
+    for side in SIDES:
+        s = summary[side]
+        print(f"{side:10}  {s['median_s']:6.2f} s   mean BGRA error {s['mae']:.4f}   YUV SSIM {s['ssim']:.5f}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("runs", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--rehearsal", action="store_true", help="allow one unclean pilot, clearly labeled")
+    opts = parser.parse_args()
+    try:
+        summarize(opts.source, opts.runs, opts.output, opts.rehearsal)
+    except (ValueError, KeyError, OSError, TypeError, subprocess.CalledProcessError) as error:
+        parser.exit(2, f"pair rejected: {error}\n")

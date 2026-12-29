@@ -1,0 +1,36 @@
+"""Negative checks using an actual, previously accepted production folder."""
+import copy
+import json
+import runpy
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[3]
+validate = runpy.run_path(str(root / "tests/paired_summary.py"))["validate"]
+folder = Path(sys.argv[1])
+records = json.loads((folder / "runs.json").read_text())
+sha = json.loads((folder / "film.json").read_text())["input_sha256"]
+validate(records, sha, False)
+mutations = {
+    "incorrect tool": ("tool", "video"),
+    "overlap": ("begin_ns", records["video-1"]["begin_ns"]),
+    "changed input": ("input_sha256", "f" * 64),
+    "dirty checkout": ("clean", False),
+    "different CPU set": ("cpus", "1337"),
+    "unexpected assistance": ("code_label", True),
+    "changed output": ("picture_sha256", "f" * 64),
+    "inconsistent duration": ("elapsed_s", 0),
+    "lost process": ("steps", []),
+    "wrong directory": ("picture", "../untrusted.mp4"),
+    "incomplete": ("status", "failed"),
+    "mixed checkouts": ("harness", "0" * 40),
+}
+for test, (field, value) in mutations.items():
+    changed = copy.deepcopy(records)
+    changed["bloodshot-1"][field] = value
+    try:
+        validate(changed, sha, False)
+    except ValueError:
+        continue
+    raise SystemExit("accepted " + test)
+print(f"PASS  all {len(mutations)} inconsistent run sets rejected")

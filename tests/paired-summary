@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# A separate test reader for the paired receipts. It never edits a render.
+set -Eeuo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/environment"
+exec uv run --no-config --offline --no-project --python /usr/bin/python3 \
+    python -IB "$root/tests/paired_summary.py" "$@"

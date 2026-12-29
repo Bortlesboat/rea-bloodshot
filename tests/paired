@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# One private CPU run. No service account, prior decisions or network.
+set -Eeuo pipefail
+umask 077
+usage() {
+    echo 'Usage: ./tests/paired video|bloodshot INPUT.mp4 NEW_DIRECTORY [--code-label]'
+    echo 'Set REA_VIDEO_ROOT to the reference checkout. Set REA_PAIR_CPUS to the same CPU set for both tools.'
+}
+if [[ $# == 1 && $1 == --help ]]; then usage; exit 0; fi
+if [[ $# != 3 && $# != 4 ]] || [[ $1 != video && $1 != bloodshot ]] ||
+    [[ $# == 4 && ( $4 != --code-label || $1 != video ) ]]; then usage >&2; exit 2; fi
+
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+side=$1
+source_file=$(realpath -e -- "$2")
+cpus=${REA_PAIR_CPUS:-0-3}
+[[ -f $source_file && -r $source_file && $cpus =~ ^[0-9,-]+$ ]]
+route=false
+if [[ $# == 4 ]]; then route=true; fi
+tool=$root
+if [[ $side == video ]]; then
+    tool=$(realpath -e -- "${REA_VIDEO_ROOT:-$root/../rea-video}")
+    models=$(realpath -e -- "${REA_VIDEO_MODELS:-$HOME/.cache/rea-video/models}")
+    [[ -x $tool/.venv/bin/python ]] || { echo 'Install the reference checkout with uv first.' >&2; exit 2; }
+fi
+. "$root/scripts/environment"
+if rea_needs_build; then echo 'Build Rea with ./rea setup before timing.' >&2; exit 2; fi
+sha() { sha256sum <"$1" | cut -d' ' -f1; }
+before=$(sha "$source_file")
+ref=$(git -C "$tool" rev-parse HEAD)
+harness=$(git -C "$root" rev-parse HEAD)
+codec=$(sha "$(command -v ffmpeg)")
+runtime=$(sha "$root/target/rea")
+cpu=$(awk -F': ' '/model name/{print $2;exit}' /proc/cpuinfo)
+environment=''
+if [[ $side == video ]]; then
+    installed=$(uv run --offline --no-config --no-project --python "$tool/.venv/bin/python" \
+        python -IB -c 'import pathlib, rea_video; print(pathlib.Path(rea_video.__file__).resolve().parent)')
+    diff -qr --exclude='__pycache__' "$tool/rea_video" "$installed" ||
+        { echo 'Installed code differs from the selected reference checkout.' >&2; exit 2; }
+    [[ $(sha "$models/face_detection_yunet_2023mar.onnx") == 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 &&
+       $(sha "$models/face_landmarker.task") == 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff ]] ||
+        { echo 'Install the two verified reference models before running offline.' >&2; exit 2; }
+    environment=$(uv pip list --offline --no-config --python "$tool/.venv/bin/python" --format json |
+        jq -cS 'map({name,version})|sort_by(.name)' | sha256sum | cut -d' ' -f1)
+fi
+clean=true
+if [[ -n $(git -C "$tool" status --porcelain) || -n $(git -C "$root" status --porcelain) ]]; then clean=false; fi
+guard=(taskset -c "$cpus" unshare --user --map-current-user --net)
+# Abort rather than dropping offline isolation on a restricted machine.
+"${guard[@]}" true
+mkdir -- "$3"
+out=$(realpath -e -- "$3")
+mkdir "$out"/{home,state,logs}
+cd "$out"
+ffprobe -v error -show_streams -show_format -show_frames -show_entries \
+    'stream=codec_type,codec_name,width,height,time_base,pix_fmt,avg_frame_rate,r_frame_rate,color_range,color_space,color_transfer,color_primaries,sample_aspect_ratio,duration_ts,start_pts:frame=pts,duration:format=size' \
+    -of json "$source_file" >source.json
+jq -e '(.streams|length)==1 and .streams[0].codec_type=="video" and
+    (.frames|length)>0 and .streams[0].width%2==0 and .streams[0].height%2==0 and
+    (.streams[0].sample_aspect_ratio // "1:1")=="1:1" and
+    .streams[0].avg_frame_rate==.streams[0].r_frame_rate and
+    (.frames as $f | ($f[0].duration>0) and all(range(0;($f|length)); . as $i |
+        ($f[$i].pts-$f[0].pts)==$i*$f[0].duration and $f[$i].duration==$f[0].duration))' \
+    source.json >/dev/null || { echo 'Use a silent square-pixel constant-rate reference with full frame durations.' >&2; exit 2; }
+
+# Use the same local codec binaries. The two clean homes contain no providers,
+# application settings or learned shot labels. GNU time measures the CLI only.
+isolate=(env -i "PATH=$PATH" "HOME=$out/home" "USER=$USER" LC_ALL=C.UTF-8
+    "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" "XDG_DATA_HOME=${XDG_DATA_HOME:-}"
+    "FONTCONFIG_FILE=$FONTCONFIG_FILE" "BLOOD_CACHE_DIR=$BLOOD_CACHE_DIR"
+    "WGPU_HOME=$WGPU_HOME" "REA_VIDEO_MODELS=${models:-}" "REA_VIDEO_HOME=$out/state"
+    LP_NUM_THREADS=2 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+    NUMEXPR_NUM_THREADS=1 UV_OFFLINE=true PYTHONHASHSEED=0)
+stamp=$(date +%s%N)
+measure() {
+    local step=$1 status=0
+    shift
+    echo "  $step"
+    "${guard[@]}" "${isolate[@]}" /usr/bin/time -q -o "logs/$step.time" \
+        -f '{"elapsed_s":%e,"user_s":%U,"sys_s":%S,"max_rss_kib":%M,"exit":%x}' \
+        "$@" >"logs/$step.out" 2>"logs/$step.err" || status=$?
+    jq -ec --arg stage "$step" --argjson rc "$status" 'select(.exit==$rc) + {stage:$stage}' \
+        "logs/$step.time" >>stages.jsonl || exit 2
+    if [[ $status != 0 ]]; then
+        echo "  $step returned $status. See the private log." >&2
+    fi
+    return "$status"
+}
+finish() {
+    local status=$1 movie=${2:-} picture='' bytes=0
+    [[ $(sha "$source_file") == "$before" && $(git -C "$tool" rev-parse HEAD) == "$ref" ]]
+    [[ $(git -C "$root" rev-parse HEAD) == "$harness" && $(sha "$root/target/rea") == "$runtime" ]]
+    if [[ -n $(git -C "$tool" status --porcelain) || -n $(git -C "$root" status --porcelain) ]]; then clean=false; fi
+    if [[ -n $movie ]]; then
+        picture=$(sha "$movie")
+        bytes=$(stat -c %s -- "$movie")
+    fi
+    jq -s --arg side "$side" --arg ref "$ref" --arg input "$before" --arg cpu "$cpus" \
+        --argjson clean "$clean" --argjson routed "$route" --arg status "$status" \
+        --arg begin "$stamp" --arg end "$(date +%s%N)" --arg commit "$harness" \
+        --arg codec "$codec" --arg runtime "$runtime" --arg cpu_model "$cpu" --arg env_hash "$environment" \
+        --arg path "$movie" --arg digest "$picture" --argjson bytes "$bytes" \
+        --arg engine "$revision" --slurpfile evidence evidence.json \
+        '{schema:"paired.v2",tool:$side,revision:$ref,harness:$commit,clean:$clean,engine:$engine,
+          cpu_model:$cpu_model,ffmpeg:$codec,rea_binary:$runtime,packages:$env_hash,
+          input_sha256:$input,cpus:$cpu,code_label:$routed,status:$status,begin_ns:$begin,end_ns:$end,
+          steps:.,elapsed_s:(map(.elapsed_s)|add),max_rss_kib:(map(.max_rss_kib)|max),
+          picture:$path,bytes:$bytes,picture_sha256:$digest,evidence:$evidence[0]}' \
+        stages.jsonl >receipt.tmp
+    mv receipt.tmp receipt.json
+    jq -r '"  \(.status)  \(.elapsed_s * 100 | round / 100)s  \(.picture_sha256[:12])"' receipt.json
+}
+take=$out/take
+echo "$side  ${ref:0:10}  input ${before:0:12}"
+if [[ $side == video ]]; then
+    cli=(uv run --no-project --no-config --offline --python "$tool/.venv/bin/python" python -IB -m rea_video --lang en)
+    measure decompose "${cli[@]}" decompose "$source_file" -o "$take" --no-vlm --no-whole \
+        --no-survey --no-moments --no-ocr --no-packaging --no-stems --no-asr --no-speakers
+    cp take/breakdown.json initial.json
+    jq '{labels:[.shots[].base.label],shots:(.shots|length)}' initial.json >evidence.json
+    if $route; then measure correct "${cli[@]}" correct "$take" --shots all --label code_render; fi
+    if measure code-remake "${cli[@]}" code-remake "$take" --reset --no-compare; then
+        jq -s '.[0]+{draw:[.[1].scenes[].draw],size:.[1].size}' evidence.json take/code/spec.json >evidence.tmp
+        mv evidence.tmp evidence.json
+    else
+        status=$?
+        if ! $route && [[ $status == 1 ]] &&
+            grep -Eq 'no code-rendered shots|没有代码渲染镜头' logs/code-remake.err; then
+            finish declined
+            exit 1
+        fi
+        exit "$status"
+    fi
+    finish complete take/code/remake.mp4
+else
+    measure decompose "$tool/rea" decompose "$source_file" --measure-only --bgra -o "$take"
+    measure code-remake "$tool/rea" code-remake "$take" -o "$out/project" --preview
+    jq -e -n --slurpfile sc take/scene.json --slurpfile q project/quality.json --slurpfile b take/breakdown.json '
+        $sc[0] as $s | $b[0].frames as $f | $q[0] as $p |
+        select($b[0].measure_only and $p.mode=="preview" and $p.source_sha256==$b[0].source_sha256 and
+            $p.clock_sha256==$b[0].clock_sha256 and $p.verified_base_frames==($f|length) and
+            $p.exact_before_encode==([$f[]|select(.source_sha256==.base_sha256)]|length)) |
+        {shots:($s.cuts|length),anchors:$s.plates,shapes:([$s.poses[]|select(.drawing!=null)]|length),
+         tracked:([$s.poses[]|select(.motion.inliers>0)]|length),
+         mesh:([$s.poses[]|select((.pins16|length)>0)]|length),
+         holds_on_change:([range(1;($f|length)) | . as $i |
+             select($f[$i].base_sha256==$f[$i-1].base_sha256 and $f[$i].source_sha256!=$f[$i-1].source_sha256)]|length),
+         base_matches:$p.exact_before_encode,verified:$p.verified_base_frames}' >evidence.json
+    finish complete project/drawing.mp4
+fi

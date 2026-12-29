@@ -47,6 +47,8 @@ This is a clean-room reimplementation of the local reconstruction workflow descr
 
 ## What the tests show
 
+[Two renders](films/two-renders/production.md) compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) with this repository on the same silent film. [Run the comparison](films/two-renders/checks/README.md) to get both uncorrected MP4s, wall times, per-frame scores and the original routing decisions.
+
 | Question | Measured result |
 | --- | --- |
 | Can it find the edits? | Across [nine production films](docs/verification.md#nine-production-films), Rea found 94 of 97 cuts on the labeled frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |

@@ -1,5 +1,7 @@
 # Two renders
 
+[Run both tools](checks/README.md) · [3D source](seed/main.blood) · [Drawing measurements](../../docs/verification.md#motion-before-recovery)
+
 A short film comparing [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) with [blooplabs-ai/rea-bloodshot](https://github.com/blooplabs-ai/rea-bloodshot). The audience should see the original, both first attempts and the cost of making them before drawing a conclusion. A single example can explain the workflows. It cannot establish a universal speed or fidelity ranking.
 
 ## Source and treatment

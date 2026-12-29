@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Each phase can run in a separately named Rex pane. Finish them serially.
+set -Eeuo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+if [[ $# != 3 || $1 == --help ]]; then
+    echo "Usage: ./tests/paired-run INPUT.mp4 DIRECTORY PHASE"
+    echo "PHASE: all, auto-video, warm-video, warm-bloodshot, video-1, bloodshot-1, bloodshot-2, video-2, video-3, bloodshot-3, bloodshot-4, video-4, score"
+    if [[ ${1:-} == --help ]]; then exit 0; else exit 2; fi
+fi
+source_file=$(realpath -e -- "$1")
+phase=$3
+if [[ $phase == all || $phase == auto-video ]]; then mkdir -- "$2"; fi
+base=$(realpath -e -- "$2")
+[[ -d $base ]]
+exec 8<"$base"
+flock -n 8 || { echo "A paired run is active." >&2; exit 2; }
+order=(auto-video warm-video warm-bloodshot video-1 bloodshot-1 bloodshot-2 video-2 video-3 bloodshot-3 bloodshot-4 video-4 score)
+prev=""
+for name in "${order[@]}"; do
+    if [[ $phase == all || $phase == "$name" ]]; then
+        if [[ -n $prev && ! -f $base/$prev/receipt.json ]]; then
+            echo "Missing receipt for $prev. Run the phases in order." >&2
+            exit 2
+        fi
+        if [[ $name == score ]]; then
+            "$root/tests/paired-summary" "$source_file" "$base" "$base/pair"
+        elif [[ $name == auto-video ]]; then
+            if "$root/tests/paired" video "$source_file" "$base/$name"; then :
+            else
+                result=$?
+                [[ $result == 1 ]] && jq -e '.status=="declined" and (.code_label|not)' \
+                    "$base/$name/receipt.json" >/dev/null || exit "$result"
+            fi
+        else
+            route=()
+            if [[ $name == *video* ]]; then
+                side=video
+                if jq -e '.status=="declined"' "$base/auto-video/receipt.json" >/dev/null; then
+                    route=(--code-label)
+                fi
+            else
+                side=bloodshot
+            fi
+            "$root/tests/paired" "$side" "$source_file" "$base/$name" "${route[@]}"
+        fi
+        if [[ $phase == "$name" ]]; then exit 0; fi
+    fi
+    prev=$name
+done
+if [[ $phase != all ]]; then echo "Unknown phase $phase" >&2; exit 2; fi
