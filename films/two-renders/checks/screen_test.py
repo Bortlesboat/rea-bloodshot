@@ -38,6 +38,23 @@ def verify(n, rate, aspect):
     require(plan["stop"] == 22*60 + 4*count, "wrong cut length")
 
 
+def check_launcher(folder):
+    # Bash reads a script in stages. Simulate an in-place edit during the
+    # long call, keeping the launcher's actual final invocation and exit.
+    source = Path(__file__).resolve().parents[1] / "render"
+    _, start, body = source.read_text().partition("\nrender_comparison() {")
+    require(bool(start), "missing comparison entry point")
+    scratch = folder / "launcher"
+    for status in (0, 19):
+        scratch.write_text("set -Eeuo pipefail" + start +
+                           r"""
+    printf '\nexit 87\n' >>"$0"
+    return "$1"
+""" + body)
+        result = subprocess.run(["bash", scratch, str(status)])
+        require(result.returncode == status, "a live edit changed the render exit status")
+
+
 def check_mux(folder, count):
     # Match the edit's default MP4 container clock, including both ways
     # that a 60 Hz tick can fall between milliseconds. The blank frames
@@ -85,9 +102,10 @@ def main():
             continue
         raise AssertionError("accepted invalid schedule")
     with tempfile.TemporaryDirectory() as folder:
+        check_launcher(Path(folder))
         for count in (61, 62, 63):
             check_mux(Path(folder), count)
-    print("PASS 32 rate and aspect combinations, five projections each, legacy stills, invalid schedules, silent tracks and MP4 clocks")
+    print("PASS 32 rate and aspect combinations, five projections each, legacy stills, invalid schedules, launcher exits, silent tracks and MP4 clocks")
 
 
 if __name__ == "__main__":

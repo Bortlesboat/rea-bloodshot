@@ -326,4 +326,10 @@ render_comparison() {
     sha256sum -c SHA256SUMS
     printf 'Verified %s export in %s\n' "$mode" "$out"
 }
-render_comparison "$@"
+
+# Parse the exit with the invocation. Bash must not read another line at
+# its saved byte offset if a checkout changes during a long render.
+{
+    render_comparison "$@"
+    exit "$?"
+}
