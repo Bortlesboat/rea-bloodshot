@@ -8,10 +8,10 @@ This run used [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.
 | --- | --- |
 | Installation | A new cache and checkout built the toolchain at Bloodshot `7e6d4b0`. The same isolated installation upgraded to `d6b6e12` and evaluated three poses, including an out-of-order seek. |
 | [First render](../README.md#run-the-included-example) | The exact README recipe produced four shots, 96 matches, no timing errors, an offline report and a PNG. |
-| [Native checks](../tests/release) | No lint findings. All 198 cases passed in each build profile. The 31 selected camera, comparison and residual tests also passed under AddressSanitizer and UndefinedBehaviorSanitizer. The [help check](../tests/help) exercised each of the 31 reference command names. |
+| [Native checks](../tests/release) | No lint findings. All 200 cases passed in each build profile. Separate groups of 31 camera, comparison and residual tests and seven foreground and shape tests passed under AddressSanitizer and UndefinedBehaviorSanitizer. The [help check](../tests/help) exercised each of the 31 reference command names. |
 | [Complete upstream suite](../tests/engine) | 3,217 of 3,217 Bloodshot tests and eight frame-integration checks passed. The five simulations that exceed the newer VM's step budget also passed unchanged with the original compiler. See [scheduling and compiler details](commands.md#reproduce-the-checks). |
 | Release with both speech flags | The native and optional local speech checks, OCR, timed edits, lossless delivery, malformed inputs and codec tests passed. Independent decodes checked 896 frames across 46 masters. All 46 `VIDEO.md` files validated. |
-| [Motion](#motion-before-recovery) | The new camera pass lowered mean error on 38 clips. It kept the same shot boundaries, key selections and exact-frame count across all 7,488 frames. A corrupt digest on a held exposure fails the preview instead of silently reusing the picture. |
+| [Motion](#motion-before-recovery) | The camera pass improved mean error on 38 clips without adding keys. The [foreground pass](#foreground-motion-on-a-stationary-background) improved two more cases relative to the camera pass, adding five keys. All 66 shot lists held. A corrupt digest on a held exposure fails the preview instead of silently reusing the picture. |
 | [Comparison rehearsal](../films/two-renders/) | Both commands received the same four-second, 960 × 540 source. Before encoding, 14 of 96 Bloodshot drawings matched it exactly. In a separate recovery run, all 96 display frames and all 96 native YUV frames matched. The preview made from that full project matched the timed drawing MP4 byte for byte. |
 
 Run `REA_TEST_NATIVE_ASR=1 REA_TEST_ASR=1 ./tests/release` and `./tests/engine` to repeat the software checks. The [guide check](../tests/guide.py) reads local paths, sections and shell examples in the checkout. It rejected deliberately broken links and caught a truncated CPU affinity command in the comparison setup. We ran the corrected `taskset` command on the test host. A clean directory test exercised the top-level help, nine setup and authoring help topics and an offline doctor pass without installing anything.
@@ -58,6 +58,22 @@ The [paired measurements](benchmarks/framing.jsonl) repeat the last method above
 The production binary reproduced all 66 per-clip measurements. In the [ledger](benchmarks/framing.jsonl), `motion` counts 2,212 camera fits, including the 1,380 with `locked` borders. `mesh` counts separate local fits. Mean error fell on 38 clips and held even on 28. The worst frame's error fell on 26 clips. The [same storage estimate](#motion-before-recovery) rose 1.8%. Sampled SSIM rose on 36 clips and fell slightly on `city-continuous` (0.8387 to 0.8377) and `ice-dissolve` (0.8814 to 0.8804). This pass selects for absolute error, so a lower error cannot guarantee better structure.
 
 The 960 × 540 *Seed* rehearsal also informed development. With the same 14 keys, 13 drawings improved and the other 83 tied. Before encoding, mean error fell from 3.4561 to 2.8387 and the worst frame fell from 17.3485 to 8.5707. A saved take from before the change generated the same drawing MP4 byte for byte. Keep these development observations separate from the timed workflows.
+
+### Foreground motion on a stationary background
+
+The camera sometimes tracked a still background accurately while missing a moving subject. On the [compressed Transit exercise](../films/two-renders/checks/README.md#try-both-on-transit), 29 drawings repeated through a source change. The [key selector](../src/relock.blood) now checks for sustained local changes even if the tracker has many inliers. A [color check](../src/fit.blood) can also recover shapes when a compression artifact creates a false third color at a boundary.
+
+| Transit, 96 frames at 640 × 360 | Earlier | Revised |
+| --- | ---: | ---: |
+| Source pictures | 3 | 4 |
+| Drawings containing shapes | 45 | 69 |
+| Identical drawings on changed frames | 29 | 1 |
+| First export, mean absolute BGRA error | 6.0826 | 2.0372 |
+| First export, YUV SSIM | 0.9512 | 0.9904 |
+
+These [first-export results](benchmarks/foreground.json) include H.264 encoding. The second frame still repeats the first drawing. The biggest gain was in frames 48–71, where the disc behind the grille now uses adjustable shapes in all 24 frames. The corrected master and editor recovered all 96 displayed frames. Native YUV also matched. Transit was a development input, as was the Seed rehearsal.
+
+On the same 66 inputs used in the [camera test](#keeping-the-camera-inside-the-frame), `cover` and `cue-only` improved and 64 records stayed unchanged. The [foreground ledger](benchmarks/foreground.json) gives the two replacement records. Across all 7,488 frames this brought mean error to 4.4884 and sampled SSIM to 0.9000. With 629 keys the pass achieved 1,238 identical first drawings and held through 1,005 changes. Keys plus estimated detail totaled 689,117,292 bytes. The 960 × 540 Seed rehearsal kept the same 14 keys and 2.8387 mean error before encoding.
 
 ### Pixel arithmetic
 

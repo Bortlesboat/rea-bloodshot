@@ -208,6 +208,8 @@ Use `./rea render take --base -o drawing.mov` to inspect the first drawing. Read
 
 Rea tries stable camera motion, separated artwork and exact panoramas first. For an ordinary image track with unreliable motion over at least a quarter of the span, the [key selection pass](../src/relock.blood) weighs the sampled error of a long hold against the cost of another image. Each extra key covers at least four frames. Adjacent new starts are at least 160 ms apart. No key can cross a cut, move a presentation time or turn a verified panorama back into separate images. Additional keys use space and can reduce the amount of pixel detail needed later.
 
+A high-confidence track can come from the stationary background. When predicted movement stays within one pixel, Rea checks whether most of the image stays quiet while a smaller region changes. If the change lasts, a later key can restore the moving object. A single fleck does not justify another picture.
+
 This pass uses a transient 24 × 16 grid of luma and color differences. It is bounded to 65,536 pictures, canvases at least 64 × 48 and individual key spans of at most 192 pictures. Outside those limits the camera tracker keeps its regular schedule.
 
 During a pullback, the first key can be missing the sides of the picture. In the second half of a short gap, Rea can use a later image from the same shot, up to 16 frames and 320 ms ahead. The [camera fit](../src/framing.blood) tests centered crops on a small analysis image and tracks the remaining shift, scale and rotation with Bloodshot. The final drawing samples the full-size key. A later key can bring future action into the current frame. Check hands, faces and occlusions at normal speed.
@@ -337,6 +339,8 @@ The first two arguments are twice the center coordinates, so the horizontal posi
 For a portable edit, run `./rea timeline disc -o layers`. In `layers/layers.json` change `media.layer_0_1.color` to `#d44126` and save it. Run `./rea render layers --edit -o timeline.mov`, then `./rea verify coral.mov timeline.mov --bgra`. These two edits should match each other on this case. The matte is created from the center and diameter in Blood. The solid layer owns the color and the matte clip owns the position keys. Masks may reuse the same mathematical circle at different phases of the sample grid.
 
 Rea tries nearby centers on a half-pixel grid and integer diameters up to 256 pixels. It accepts a unique candidate only when all visible runs agree, including the unpainted space. The portable editor uses at most 32 such matte clips, then falls back to native shape generators. Other soft or uncertain contours use the ordinary shape fit. Always inspect the measured result.
+
+A compression artifact near a sharp edge can resemble a third paint color. If the [palette fit](../src/fit.blood) cannot recover shapes or a foreground opening, it checks uncertain pixels against nearby colors in a 5 × 5 window. At least two colors need local support, and a neighboring match protects a genuine mark. This only changes the candidate drawing. The original image still determines the reported error and any correction data. [Try the moving disc example](../films/two-renders/checks/README.md#try-both-on-transit).
 
 ### A translucent crossing
 

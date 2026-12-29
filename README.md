@@ -57,13 +57,13 @@ Use `./rea help COMMAND` for command options. The [command guide](docs/commands.
 
 ## What the tests show
 
-**[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Check both installations](films/two-renders/checks/#check-the-host), [rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
+**[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Try both on Transit](films/two-renders/checks/#try-both-on-transit), [rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
 
 | Test | Result and scope |
 | --- | --- |
 | [Cut detection](docs/verification.md#nine-production-films) | On nine films, Rea found 94 of 97 labeled cuts on the exact frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |
 | [Gradual edits](docs/verification.md#gradual-edits-and-shot-boundaries-29-december-2026) | Rea located 22 of 22 gradual edits within one frame of their midpoint on a 66-clip development set. |
-| [Tracking](docs/verification.md#motion-before-recovery) | Across 7,488 development frames, the latest camera change lowered mean absolute BGRA error from 5.23 to 4.56 using the same 624 keys. Estimated storage grew 1.8%. Sampled similarity fell slightly on 2 of 66 clips. |
+| [Tracking](docs/verification.md#motion-before-recovery) | Across 7,488 development frames, camera and foreground changes lowered mean absolute BGRA error from 5.23 to 4.49. The new pass used 629 keys instead of 624. Estimated storage grew 1.7%. Sampled similarity fell slightly on 2 of 66 clips. |
 | [Recovery](docs/verification.md#controlled-inputs) | The first drawing matched 779 of 1,248 controlled frames. All 1,248 matched after correction. On [The Last Light](docs/verification.md#restoration-and-intentional-edits), only 11 of 3,660 matched before correction. |
 
 This project independently implements the local workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/docs/en/cli.md). All 31 command names have Blood entry points. The [comparison table](docs/coverage.md) explains differences in options, formats and capabilities. Read [the timing runs](docs/verification.md#timing) alongside the inputs and quality checks.

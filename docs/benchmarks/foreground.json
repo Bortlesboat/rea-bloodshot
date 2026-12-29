@@ -1,0 +1,234 @@
+{
+  "base": "framing.jsonl",
+  "base_pass": "framing",
+  "scope": "Development. All unchanged records retain their previous measurements. Each changed record includes its new frame indices in plates.",
+  "clips": 66,
+  "frames": 7488,
+  "changed": {
+    "cover": {
+      "sha256": "36865c6359aaf17a37bc87923569f31588aac03039df481f136965958d4a4f5c",
+      "frames": 120,
+      "cuts": [
+        0
+      ],
+      "plates": [
+        0,
+        37,
+        44,
+        51,
+        56,
+        60,
+        66,
+        71,
+        76,
+        82,
+        89,
+        94
+      ],
+      "mesh": 48,
+      "motion": 0,
+      "matched": 12,
+      "moving_holds": 38,
+      "mae": 1.7141277,
+      "worst_mae": 9.77450954861111,
+      "sampled_ssim": 0.9614462,
+      "detail_bytes": 740538,
+      "key_bytes": 100221
+    },
+    "cue-only": {
+      "sha256": "2f0314b439fbaa27b72263e4cc97859c71a17b54db06d1c6bb84410114d2ccea",
+      "frames": 120,
+      "cuts": [
+        0
+      ],
+      "plates": [
+        0,
+        40,
+        60,
+        80
+      ],
+      "mesh": 0,
+      "motion": 3,
+      "matched": 20,
+      "moving_holds": 14,
+      "mae": 0.0022351,
+      "worst_mae": 0.007508680555555556,
+      "sampled_ssim": 0.9999963,
+      "detail_bytes": 38466,
+      "key_bytes": 150384
+    }
+  },
+  "transit": {
+    "before": {
+      "source_sha256": "8414c85ee138bbdf2827127c1b43b96dde441b24c14ab737d75b1d8f206c7808",
+      "output_sha256": "025331f2a7048b451f7acb2f3792d9dc8bd11425352af7323b3ce55bf11981ab",
+      "evidence": {
+        "shots": 4,
+        "anchors": [
+          0,
+          48,
+          73
+        ],
+        "shapes": 45,
+        "tracked": 0,
+        "mesh": 17,
+        "locked": 0,
+        "from_next": 0,
+        "holds_on_change": 29,
+        "base_matches": 3,
+        "verified": 96
+      },
+      "mean_absolute_bgra_error": 6.0826027425130205,
+      "ssim_yuv": 0.9512246458333333,
+      "worst_frame": 71,
+      "before_encoding": [
+        {
+          "start": 0,
+          "end": 24,
+          "method": "Local motion on key pictures",
+          "key_pictures": 1,
+          "plate_frames": 24,
+          "frames_from_next_key": 0,
+          "tracked_frames": 0,
+          "mesh_frames": 9,
+          "held_on_change": 13,
+          "exact_frames": 1,
+          "mean_bgra_error": 4.240899612991898,
+          "worst_frame": 23,
+          "worst_error": 9.229250217013888
+        },
+        {
+          "start": 24,
+          "end": 48,
+          "method": "Bloodshot shapes",
+          "key_pictures": 0,
+          "plate_frames": 0,
+          "frames_from_next_key": 0,
+          "tracked_frames": 0,
+          "mesh_frames": 0,
+          "held_on_change": 0,
+          "exact_frames": 0,
+          "mean_bgra_error": 0.10647379557291668,
+          "worst_frame": 25,
+          "worst_error": 0.1173806423611111
+        },
+        {
+          "start": 48,
+          "end": 72,
+          "method": "Local motion on key pictures",
+          "key_pictures": 1,
+          "plate_frames": 24,
+          "frames_from_next_key": 0,
+          "tracked_frames": 0,
+          "mesh_frames": 6,
+          "held_on_change": 16,
+          "exact_frames": 1,
+          "mean_bgra_error": 13.468833233868635,
+          "worst_frame": 71,
+          "worst_error": 19.06462131076389
+        },
+        {
+          "start": 72,
+          "end": 96,
+          "method": "Shapes and plates",
+          "key_pictures": 1,
+          "plate_frames": 3,
+          "frames_from_next_key": 0,
+          "tracked_frames": 0,
+          "mesh_frames": 2,
+          "held_on_change": 0,
+          "exact_frames": 1,
+          "mean_bgra_error": 0.5226041214554399,
+          "worst_frame": 94,
+          "worst_error": 0.8009798177083334
+        }
+      ]
+    },
+    "after": {
+      "source_sha256": "8414c85ee138bbdf2827127c1b43b96dde441b24c14ab737d75b1d8f206c7808",
+      "output_sha256": "51a0231ef825faab8886facd40d41559c6cbf55e184577963ba09c329645bfec",
+      "evidence": {
+        "shots": 4,
+        "anchors": [
+          0,
+          8,
+          18,
+          73
+        ],
+        "shapes": 69,
+        "tracked": 0,
+        "mesh": 21,
+        "locked": 0,
+        "from_next": 6,
+        "holds_on_change": 1,
+        "base_matches": 4,
+        "verified": 96
+      },
+      "mean_absolute_bgra_error": 2.0371786951135706,
+      "ssim_yuv": 0.9903555104166667,
+      "worst_frame": 14,
+      "before_encoding": [
+        {
+          "start": 0,
+          "end": 24,
+          "method": "Local motion on key pictures",
+          "key_pictures": 3,
+          "plate_frames": 24,
+          "frames_from_next_key": 6,
+          "tracked_frames": 0,
+          "mesh_frames": 19,
+          "held_on_change": 1,
+          "exact_frames": 3,
+          "mean_bgra_error": 1.1053516529224539,
+          "worst_frame": 14,
+          "worst_error": 2.9830577256944446
+        },
+        {
+          "start": 24,
+          "end": 48,
+          "method": "Bloodshot shapes",
+          "key_pictures": 0,
+          "plate_frames": 0,
+          "frames_from_next_key": 0,
+          "tracked_frames": 0,
+          "mesh_frames": 0,
+          "held_on_change": 0,
+          "exact_frames": 0,
+          "mean_bgra_error": 0.10647379557291668,
+          "worst_frame": 25,
+          "worst_error": 0.1173806423611111
+        },
+        {
+          "start": 48,
+          "end": 72,
+          "method": "Bloodshot shapes",
+          "key_pictures": 0,
+          "plate_frames": 0,
+          "frames_from_next_key": 0,
+          "tracked_frames": 0,
+          "mesh_frames": 0,
+          "held_on_change": 0,
+          "exact_frames": 0,
+          "mean_bgra_error": 0.7861333550347224,
+          "worst_frame": 51,
+          "worst_error": 0.8794921875
+        },
+        {
+          "start": 72,
+          "end": 96,
+          "method": "Shapes and plates",
+          "key_pictures": 1,
+          "plate_frames": 3,
+          "frames_from_next_key": 0,
+          "tracked_frames": 0,
+          "mesh_frames": 2,
+          "held_on_change": 0,
+          "exact_frames": 1,
+          "mean_bgra_error": 0.5226041214554399,
+          "worst_frame": 94,
+          "worst_error": 0.8009798177083334
+        }
+      ]
+    }
+  }
+}

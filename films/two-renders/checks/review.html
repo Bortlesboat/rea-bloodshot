@@ -32,6 +32,8 @@ small,.note{font-size:13px;color:var(--dim)}
 #mode{color:var(--ink)}
 .hero{align-items:flex-end;margin:16px 0 23px}
 #meta{margin-top:9px;font:13px/1.5 var(--mono);color:var(--dim)}
+#meta span{display:inline-block}
+#meta span::before{content:"/ "}
 .segment{border:1px solid var(--line);display:flex;border-radius:7px;padding:3px;gap:4px}
 .segment button{border:0;font-size:14px;padding:6px 12px;min-height:34px;border-radius:4px}
 #labels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-bottom:10px}
@@ -88,7 +90,8 @@ dl{grid-template-columns:1fr}
 }
 @media(max-width:600px){
 body{font-size:14px}.mark{gap:8px}.mark svg{width:41px}.eyebrow{font-size:10px}.row{gap:8px}
-h1{font-size:42px}#meta{font-size:11px}#view.split #labels{gap:6px}
+h1{font-size:42px}#meta{font-size:11px}#meta span{display:block}#meta span::before{display:none}
+#view.split #labels{gap:6px}
 #labels output{font-size:11px}#labels span{font-size:12px}
 #mode{width:100%}#labels{gap:5px}#log{font-size:12px}.ends{margin-bottom:14px}
 #picture{aspect-ratio:auto}#chart{height:66px}
@@ -151,7 +154,8 @@ const narrow=matchMedia('(max-width:600px)')
 let mode=narrow.matches?'b':'all', indexes=[], pos=0, token=0, origin=0, ready=false, views=[]
 const shots=strips.map(data=>{const im=new Image();im.src=data;return im})
 $('mode').textContent=f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
-$('meta').textContent=f.width+' × '+f.height+'     /     24 fps     /     96 frames     /     '+(f.assisted?'Manual label on Rea Video':'Automatic routes')
+$('meta').textContent=f.width+' × '+f.height+' / 24 fps / 96 frames '
+$('meta').append(cleanName('span',f.assisted?'Manual label on Rea Video':'Automatic routes'))
 $('summaryTitle').textContent=f.rehearsal?'Rehearsal results':'Median time and picture scores'
 $('methods').textContent=(f.assisted?'Rea Video declined the first pass ('+getTime(probe_s)+'). Its assisted time includes relabeling and excludes that pass. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' The first exports use source imagery. Rea for Bloodshot fits motion to source pixels and checks the MP4 before its timer stops. Stored corrections are excluded.'
 if(!f.video.color_matches || !f.bloodshot.color_matches) $('methods').textContent+=' Color metadata differs from the input.'

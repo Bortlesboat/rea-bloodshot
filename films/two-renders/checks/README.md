@@ -44,6 +44,21 @@ Expect `PASS  comparison setup`. The check parses the three Rea Video commands u
 | Missing film font | Install `fonts-dejavu-core` and `fonts-noto-mono`. Keep the bundled body face with its license. |
 | Wrong sculpture | Use the approved GLB or unset `REA_SEED_MODEL` for the procedural study. |
 
+## Try both on Transit
+
+Complete [reference setup](#prepare-the-reference) and [check the host](#check-the-host) first. [Transit](../../../examples/transit.blood) is the four-shot film in the top-level README. The [quickstart test](../../../tests/quickstart) checks the lossless demo, makes a silent H.264 copy and tests the first drawing on the compressed copy. The last step saves that input for both tools. It requires a new destination.
+
+```sh
+export REA_PAIR_CPUS=2-5
+./tests/quickstart --keep-transit target/Transit.mp4
+./tests/paired-run target/Transit.mp4 target/transit-trials rehearsal
+pair=target/transit-trials/pair
+films/two-renders/render pixels "$pair"
+films/two-renders/render review "$pair" target/transit-review.html
+```
+
+Open `target/transit-review.html` locally. Scrub frames 48–71 for the moving disc behind the grille. Both tools chose their own routes on our 640 × 360 input. This exercise uses one trial per tool. For a timed comparison use `all` in a fresh directory. Transit informed development, so interpret it as a known example. The branded edit and its sound effects belong to [Seed](../README.md#production).
+
 ## Run
 
 Use a flattened, authorized, silent, square-pixel H.264 YUV420P clip with even dimensions and a uniform frame duration. Use the same free CPU set for both tools. This command needs a new output directory.
