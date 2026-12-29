@@ -91,6 +91,21 @@ mv invalid take/scene.json
 if "$rea" frame take 1 --base -o refused.png 2>err; then exit 1; fi
 grep -q 'invalid plate mesh' err
 test ! -e refused.png
+# Consecutive static plates retain one immutable buffer in the preview.
+# Each held exposure still has its own mandatory expected digest.
+ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=160x96:r=24,loop=loop=5:size=1:start=0' \
+    -frames:v 6 -threads 1 -pix_fmt yuv420p -c:v libx264 -crf 0 repeats.mp4
+"$rea" decompose repeats.mp4 --bgra --measure-only -o repeats >repeats.json
+jq -e '.frames==6 and .plates==1 and .traced==0' repeats.json >/dev/null
+jq -e '[.frames[].base_sha256]|unique|length==1' repeats/breakdown.json >/dev/null
+"$rea" code-remake repeats -o held --preview >held.json
+jq -e '.verified_base_frames==6 and .exact_before_encode==6' held.json >/dev/null
+jq '.frames[1].base_sha256=("9"*64)' repeats/breakdown.json >changed
+mv changed repeats/breakdown.json
+if "$rea" code-remake repeats -o wrong-hold --preview 2>err; then exit 1;fi
+grep -q 'drawing changed at frame 1' err
+test ! -e wrong-hold
+echo "PASS  repeated plates retain every exposure and reject a changed digest"
 # Preserve rational rates in the lightweight delivery and fail cleanly
 # when an MP4 preview would silently retime a variable picture clock.
 ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=160x96:r=30000/1001' \

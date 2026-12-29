@@ -420,7 +420,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: ImportRe
     defer reader.close()
     let w = report.width
     let h = report.height
-    let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let work = tile_workspace(film,spec)
     let held:Vec<u8>=[]
     let following=NextKey {}
     let cache=PlateCache {}

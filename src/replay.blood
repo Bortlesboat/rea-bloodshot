@@ -46,7 +46,7 @@ priv fn replay_frames(dir:str,mut film:bloodshot.Scene<Rig>,b:Breakdown,extra:Op
     let spec=viewport(film)?
     let reader=bloodshot.SceneReader.open(film,spec)?
     defer reader.close()
-    let work=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let work=tile_workspace(film,spec)
     let cache=PlateCache {}
     let pixels=Vec.filled(w*h*4,0u8)
     let previews:Vec<Preview>=[]

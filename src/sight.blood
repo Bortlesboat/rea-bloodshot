@@ -60,7 +60,7 @@ priv fn shape_cards(order:Vec<str>,path:str)
     let spec=viewport(film)?
     let reader=bloodshot.SceneReader.open(film,spec)?
     defer reader.close()
-    let buf=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let buf=tile_workspace(film,spec)
     let pixels=Vec.filled(384*216*4,0u8)
     let gap=Vec.filled(384*216*4,0u8)
     render_pose(mut reader,mut film,3,mut buf,mut gap)?

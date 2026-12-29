@@ -351,6 +351,27 @@ pub fn viewport(film: bloodshot.Scene<Rig>) -> bloodshot.CanvasSpec fails { bloo
     spec
 }
 
+priv fn full_view(windows:[GridView],w:u64,h:u64) -> bool {
+    windows.len==1 && windows[0].x==0 && windows[0].y==0 && windows[0].width==w && windows[0].height==h
+}
+
+// A single exact viewport can render into the caller's pixels. Only
+// padding or more than one GPU tile needs a second image-sized buffer.
+pub fn tile_workspace(film:bloodshot.Scene<Rig>, spec:bloodshot.CanvasSpec) -> std.bytes.Bytes {
+    let c=film.rig.project.clock
+    let direct=full_view(film.rig.windows.view_of(),c.width,c.height)
+    std.bytes.Bytes.zeroed(if direct {0u64} else {spec.frame_bytes()})
+}
+
+test "direct readback needs an uncropped and unpadded single view" {
+    assert full_view(views(1920,1080).view_of(),1920,1080)
+    assert full_view(views(3840,2160).view_of(),3840,2160)
+    assert !full_view(views(1919,1079).view_of(),1919,1079)
+    assert !full_view(views(12,12).view_of(),12,12)
+    assert !full_view(views(4096,2160).view_of(),4096,2160)
+    assert !full_view([GridView {width:32,height:32,x:2,y:0}],32,32)
+}
+
 pub fn render_pose(mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<Rig>, frame: u64,
     mut buffer: std.bytes.Bytes, mut pixels: Vec<u8>) needs { bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
     let blur = bloodshot.BlurConfig {mode:.Fixed {samples:film.spec.shutter_samples},kernel:.Box,dither:false}
@@ -360,9 +381,14 @@ pub fn render_pose(mut reader: bloodshot.SceneReader, mut film: bloodshot.Scene<
         let tile = film.rig.windows[k]
         film.rig.ox=tile.x.to_f32()
         film.rig.oy=tile.y.to_f32()
-        let dst=buffer.slice_mut(0,buffer.len())
-        reader.read_bgra(film,frame,blur,mut dst)?
-        tile.blit(dst,w,h,mut pixels)
+        if full_view(film.rig.windows.view_of(),w,h) {
+            let dst=pixels.items.slice_mut(0,w*h*4)
+            reader.read_bgra(film,frame,blur,mut dst)?
+        } else {
+            let dst=buffer.slice_mut(0,buffer.len())
+            reader.read_bgra(film,frame,blur,mut dst)?
+            tile.blit(dst,w,h,mut pixels)
+        }
     }
     film.rig.ox=0.0
     film.rig.oy=0.0

@@ -51,15 +51,22 @@ pub fn drawing_preview(dir:str,file:str) -> PreviewProof
     let spec=viewport(film)?
     let reader=bloodshot.SceneReader.open(film,spec)?
     defer reader.close()
-    let cache=PlateCache {}
-    let work=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    // Unlike a recovery render, the writer never modifies the drawing.
+    // Keep the last static picture in place and reuse its measured digest.
+    let last:Option<u64>=.None
+    let hash=""
+    let work=tile_workspace(film,spec)
     let pixels=Vec.filled(b.width*b.height*4,0u8)
     let writer=preview_writer(file,film.rig.project.clock)?
     let exact=0u64
     try {
         for i in 0..b.frames.len() {
-            cache.read(mut reader,mut film,i,mut work,mut pixels)?
-            let hash=digest(pixels.view_of())
+            let key=reusable_key(film.rig.project.poses[i])
+            if key.is_none() || key!=last {
+                render_pose(mut reader,mut film,i,mut work,mut pixels)?
+                hash=digest(pixels.view_of())
+                last=key
+            }
             if hash!=b.frames[i].base_sha256 {fail bloodshot.err(.Verify,"drawing changed at frame $i")}
             if hash==b.frames[i].source_sha256 {exact+=1}
             writer.write_all(pixels.view_of()) catch {e=>fail bloodshot.err(.Encode,"preview write failed at frame $i")}
