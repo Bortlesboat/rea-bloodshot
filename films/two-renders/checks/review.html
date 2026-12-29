@@ -160,7 +160,7 @@ $('slider').max=limit
 $('endTime').textContent=getTime((limit+1)/fps)
 const cleanName=(tag,value,cls='')=>{const el=document.createElement(tag);el.textContent=value;el.className=cls;return el}
 const narrow=matchMedia('(max-width:600px)')
-let mode=narrow.matches?'b':'all', indexes=[], pos=0, token=0, origin=0, ready=false, views=[]
+let mode=narrow.matches?'b':'all', indexes=[], pos=0, token=0, origin=0, waiting=false, ready=false, views=[]
 let f, cursor, dots, shots=[], generation=0, current=-1, width, height, gap
 const peak=errors=>errors.reduce((a,b)=>Math.max(a,b),0)
 const ceil=5*Math.max(1,...recordings.map(({film})=>Math.ceil(Math.max(peak(film.video.errors),peak(film.bloodshot.errors))/5)))
@@ -275,14 +275,17 @@ function draw(){
     const last=Math.min(limit,pos+(token?12:4))
     for(const n of live)if(n<pos-3||n>last)discard(n)
     const img=requestRow(pos)
-    if(!img.checked)return
+    // Start loading adjacent rows even on a cold seek. Do not advance
+    // past an undecoded exposure or charge that wait to the movie.
+    for(let i=pos+1;i<=last;i++)requestRow(i)
+    if(pos>0)requestRow(pos-1)
+    if(!img.checked){waiting=Boolean(token);return}
+    if(waiting){origin=performance.now()-pos*1000/fps;waiting=false}
     if(!ready){
         ready=true
         $('play').disabled=$('slider').disabled=$('seam').disabled=false
         $('play').textContent='Play'
     }
-    for(let i=pos+1;i<=last;i++)requestRow(i)
-    if(pos>0)requestRow(pos-1)
     const seam=+$('seam').value/1000, edge=Math.round(seam*width)
     pen.fillStyle='#0e1115';pen.fillRect(0,0,canvas.width,height)
     indexes.forEach((src,k)=>{
@@ -319,9 +322,10 @@ function switchMode(code){
     document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)))
     draw()
 }
-function pause(){if(token)cancelAnimationFrame(token);token=0;if(ready)$('play').textContent='Play'}
+function pause(){if(token)cancelAnimationFrame(token);token=0;waiting=false;if(ready)$('play').textContent='Play'}
 function clock(now){
-    const n=Math.floor((now-origin)*fps/1000)
+    if(waiting){token=requestAnimationFrame(clock);return}
+    const n=Math.max(pos,Math.floor((now-origin)*fps/1000))
     if(n>=f.frames){pos=limit;draw();pause();return}
     if(n!==pos){pos=n;draw()}
     token=requestAnimationFrame(clock)
@@ -332,7 +336,7 @@ function play(){
     if(pos===limit)pos=0
     origin=performance.now()-pos*1000/fps
     $('play').textContent='Pause'
-    draw();token=requestAnimationFrame(clock)
+    token=requestAnimationFrame(clock);draw()
 }
 function step(n){if(!ready)return;pause();pos=n;draw()}
 $('play').onclick=play;$('prev').onclick=()=>step(pos-1);$('next').onclick=()=>step(pos+1)
@@ -340,7 +344,7 @@ $('slider').oninput=e=>step(+e.target.value);$('seam').oninput=draw
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>switchMode(b.dataset.mode))
 document.addEventListener('keydown',e=>{
     if(e.altKey||e.ctrlKey||e.metaKey||!ready)return
-    if(e.code==='Space'&&!e.target.matches('button,summary')){e.preventDefault();play();return}
+    if(e.code==='Space'&&!e.target.matches('button,summary')){e.preventDefault();if(!e.repeat)play();return}
     if(e.target.matches('input'))return
     const delta=e.shiftKey?Math.max(1,Math.round(fps/2)):1
     const target=({ArrowLeft:pos-delta,ArrowRight:pos+delta,Home:0,End:limit})[e.key]
