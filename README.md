@@ -298,6 +298,7 @@ See the [measured results and limits](docs/verification.md) for the tested input
 ./tests/timed-patch --film
 ./tests/inspect
 ./tests/scrub
+./tests/anchors
 ./tests/report
 ./tests/shot-map
 ./tests/diagnose

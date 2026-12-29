@@ -122,7 +122,7 @@ priv fn analyze(dir: str, src: str, move clock: Clock, direct:bool, confirm:bool
         checked_clock(actual)?
         reviewed_scan(mut video,move actual,options,hash)?
     }
-    let Scan { project, samples, hashes, transitions } = move result
+    let Scan { project, samples, hashes, transitions, previews:anchor_samples } = move result
     if direct && !same_index(video.info,project.clock) {fail retry_conform("source index changed on reopen")}
     let base = Fingerprints { width: project.clock.width, height: project.clock.height, hashes: move hashes }
     let check = compare(project.clock, base, project.clock, independent)?
@@ -133,6 +133,7 @@ priv fn analyze(dir: str, src: str, move clock: Clock, direct:bool, confirm:bool
     if direct {std.sys.Stdio.eprintln("Verified $n pictures directly with Bloodshot VideoSource")}
     // A verified scroll can introduce held toolbar artwork.
     bake_plates(mut project, mut video, dir)?
+    refresh_plates(mut project,mut video,dir,move anchor_samples)?
     std.sys.Stdio.eprintln("${project.cuts.len()} shots, ${project.plates.len()} key pictures, ${project.pieces.len()} graphic layers")
     bake_art(project,mut video,dir)?
     project.validate()?

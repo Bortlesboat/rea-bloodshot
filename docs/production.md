@@ -202,6 +202,14 @@ The `camera` field describes the tracked image. Axes point right and down. Angle
 - `holds` counts identical adjacent source pictures. `unknown` counts the remaining intervals. Keys, failed estimates and clock gaps never connect two runs. `key_changes` is a separate count and can overlap a hold or an unknown interval. A null camera field means the shot lacks an image plate or a second frame.
 - `turns` gives the pivot, source time, axis and new direction. Each leg needs at least two steps totaling four pixels, a one percent scale change or one degree of rotation. The first 16 events are included. `turn_count` counts all accepted events. Inspect `scene.json` for each transform.
 
+### What happens when tracking fails
+
+Use `./rea render take --base -o drawing.mov` to inspect the first drawing. Read `plates` in `scene.json` as zero-based source frame numbers. A pose's `plate` indexes that list. These images come from the source and count toward the cost of a take.
+
+Rea tries stable camera motion, separated artwork and exact panoramas first. For an ordinary image track with unreliable motion over at least a quarter of the span, the [key selection pass](../src/relock.blood) weighs the sampled error of a long hold against the cost of another image. Each extra key covers at least four frames. Adjacent new starts are at least 160 ms apart. No key can cross a cut, move a presentation time or turn a verified panorama back into separate images. Additional keys use space and can reduce the amount of pixel detail needed later.
+
+This pass uses a transient 24 × 16 grid of luma and color differences. It is bounded to 65,536 pictures, canvases at least 64 × 48 and individual key spans of at most 192 pictures. Outside those limits the camera tracker keeps its regular schedule. [The integration test](../tests/anchors) checks the held tail, the original cut, every uncorrected frame hash and the final lossless replay independently.
+
 ## Direct the shot
 
 For a single file you can open on another device, start with a recoverable take. Blood packages the original first, key and last pictures. The browser uses local JavaScript to navigate and export your decisions.

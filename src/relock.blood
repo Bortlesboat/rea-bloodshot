@@ -1,0 +1,178 @@
+namespace rea
+
+// A camera fit can lose its subject long before the ordinary two-second
+// restart. Spend another editable key only if a sustained reduction in
+// screen error pays for it. Do this after exact pans and artwork have had
+// their chance. Never change a cut or a presentation time.
+priv const PROBE_POINTS:u64=384
+pub fn anchor_sample(px:[u8],w:u64,h:u64) -> Vec<u8> {
+    let proof=Vec.with_capacity<u8>(PROBE_POINTS*2)
+    for y in 0..16u64 {
+        for x in 0..24u64 {
+            let (u,v)=survey_point(2*y+x%2,2*x+y%2,w,h)
+            let i=4*(v*w+u)
+            let b=px[i].to_u64()
+            let g=px[i+1].to_u64()
+            let r=px[i+2].to_u64()
+            proof.push(((54*r+183*g+19*b+128)/256).to_u8())
+            proof.push(((255+r-b)/2).to_u8())
+        }
+    }
+    move proof
+}
+
+// Three parts luma and one warm/cool difference. Discount small noise
+// around a held image. A few bright fireflies should not buy a new plate.
+priv fn anchor_loss(a:[u8],b:[u8]) -> u64 {
+    let total=0u64
+    for i in 0..PROBE_POINTS {
+        let j=i*2
+        let dy=(a[j].to_i64()-b[j].to_i64()).unsigned_abs()
+        let dc=(a[j+1].to_i64()-b[j+1].to_i64()).unsigned_abs()
+        let delta=dy*3+dc
+        if delta>12 {total+=std.num.min(delta-12,256u64)}
+    }
+    total
+}
+
+// Shortest path over candidate holds in one already bounded key span.
+// Edge weights use milliseconds, with a cap for pauses and single flashes.
+// The charge for adding a key equals 0.9 seconds of one code value of
+// average error. Ties keep the longer, more economical hold.
+priv fn renew(c:Clock,samples:Vec<Vec<u8>>,start:u64,stop:u64,mut keys:Vec<u64>) {
+    let n=stop-start
+    if n<8 || n>192 {return}
+    let span=Vec.with_capacity<u64>(n)
+    for i in start..stop {
+        if samples[i].len()!=PROBE_POINTS*2 {return}
+        let duration=(c.ns(i+1)-c.ns(i)+500000)/1000000
+        span.push(std.num.max(1u64,std.num.min(125u64,duration)))
+    }
+    let price=PROBE_POINTS*4*900
+    let cost=Vec.filled(n+1,std.u64.MAX)
+    let next=Vec.filled(n+1,n)
+    cost[n]=0
+    for step in 4..(n+1) {
+        let j=n-step
+        let loss=0u64
+        for k in j..n {
+            loss+=span[k]*anchor_loss(samples[start+j].view_of(),samples[start+k].view_of())
+            let end=k+1
+            if end-j<4 || cost[end]==std.u64.MAX {continue}
+            if end<n && c.ns(start+end)-c.ns(start+j)<160000000 {continue}
+            let score=loss+cost[end]+if end<n {price} else {0u64}
+            if score<=cost[j] {cost[j]=score;next[j]=end}
+        }
+    }
+    let j=next[0]
+    while j<n {
+        keys.push(start+j)
+        j=next[j]
+    }
+}
+
+priv fn requested_keys(p:Project,samples:Vec<Vec<u8>>) -> Vec<u64> {
+    let keys:Vec<u64>=[]
+    for j in 0..p.plates.len() {
+        let start=p.plates[j]
+        keys.push(start)
+        let stop=start
+        let weak=0u64
+        let free=true
+        while stop<p.poses.len() && p.poses[stop].plate==.Some(j) {
+            let pose=p.poses[stop]
+            if pose.separated || pose.drawing.is_some() {free=false;break}
+            if stop!=start && (pose.motion.inliers<8 || pose.motion.confidence<0.55) {weak+=1}
+            stop+=1
+        }
+        if free && weak*4>=stop-start {renew(p.clock,samples,start,stop,mut keys)}
+    }
+    move keys
+}
+
+// Leave earlier motion relative to its actual parent. Never transfer
+// transforms from a stale anchor to one that was just acquired.
+priv fn renumber(mut p:Project,move keys:Vec<u64>) {
+    let j=0u64
+    for i in 0..p.poses.len() {
+        if j+1<keys.len() && i==keys[j+1] {j+=1}
+        if p.poses[i].plate is .Some(old) {
+            if p.plates[old]!=keys[j] {p.poses[i].motion=Motion {}}
+            p.poses[i].plate=.Some(j)
+        }
+    }
+    p.plates=move keys
+}
+
+pub fn refresh_plates(mut p:Project, mut src:ImportReader,dir:str,move samples:Vec<Vec<u8>>)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,bloodshot.Host} fails {bloodshot.Error} {
+    if p.plates.is_empty() || p.panorama.is_some() || p.poses.len()!=samples.len() {return}
+    let keys=requested_keys(p,samples)
+    if keys.len()==p.plates.len() {return}
+    let original=p.plates.clone()
+    let old=open_plates(dir,p)?
+    defer old.close()
+    let spec=canvas(p.clock.width,p.clock.height)?
+    let path="$dir/relock.mov"
+    let enc=bloodshot.Encoder.open(path,spec,[],bloodshot.RenderOptions {format:.MovLosslessRgb,backend:.Ffmpeg})?
+    renumber(mut p,move keys)
+    let prior=std.bytes.Bytes.zeroed(old.info.frame_bytes())
+    let raw=std.bytes.Bytes.zeroed(src.info.frame_bytes())
+    let padded=Vec.filled(spec.frame_bytes(),255u8)
+    let old_key=0u64
+    try {
+        for j in 0..p.plates.len() {
+            if old_key<original.len() && p.plates[j]==original[old_key] {
+                let dst=prior.slice_mut(0,prior.len())
+                read_frame(mut old,old_key,mut dst)?
+                enc.write_frame(prior.view_of())?
+                old_key+=1
+            } else {
+                let dst=raw.slice_mut(0,raw.len())
+                src.read(p.plates[j],mut dst)?
+                write_plate(mut enc,spec,p.clock,raw.view_of(),mut padded)?
+                track_run(mut p,mut src,j,mut raw)?
+            }
+        }
+    } catch {e=>{enc.abort();fail e}}
+    enc.close()?
+    std.sys.Fs.rename(path,"$dir/plates.mov") catch {e=>fail bloodshot.err(.Io,"could not update the plate reel")}
+}
+
+test "weak anchors renew on a sustained change and ignore returns, holds and small noise" {
+    let n=24u64
+    let c=Clock {width:96,height:64,codec:"png",format:"rgb24",num:1,den:24,pts:[],duration:24,variable:false}
+    let photos:Vec<Vec<u8>>=[]
+    let poses:Vec<Pose>=[]
+    for i in 0..n {
+        c.pts.push(i.to_i64())
+        photos.push(Vec.filled(PROBE_POINTS*2,if i==6 {235u8} else if i>=12 {148u8} else {(44+i%3).to_u8()}))
+        poses.push(Pose {plate:.Some(0),motion:Motion {x:3.0}})
+    }
+    let p=Project {clock:move c,cuts:[0],plates:[0],poses:move poses}
+    let keys=requested_keys(p,photos)
+    assert keys==[0u64,12]
+    renumber(mut p,move keys)
+    assert p.poses[11].plate==.Some(0) && p.poses[11].motion.x==3.0
+    assert p.poses[12].plate==.Some(1) && p.poses[12].motion.x==0.0
+    assert requested_keys(p,photos)==p.plates
+}
+
+test "a confident camera or separated art keeps its existing key" {
+    let c=Clock {width:96,height:64,codec:"png",format:"rgb24",num:1,den:30,pts:[],duration:40,variable:false}
+    let photos:Vec<Vec<u8>>=[]
+    let poses:Vec<Pose>=[]
+    for i in 0..40u64 {
+        c.pts.push(i.to_i64())
+        photos.push(Vec.filled(PROBE_POINTS*2,(i*6).to_u8()))
+        poses.push(Pose {plate:.Some(0),motion:Motion {inliers:22,confidence:0.9}})
+    }
+    let p=Project {clock:move c,cuts:[0],plates:[0],poses:move poses}
+    assert requested_keys(p,photos)==p.plates
+    for i in 0..40u64 {p.poses[i].motion=Motion {}}
+    let keys=requested_keys(p,photos)
+    assert keys.len()>1 && keys.len()<=8
+    for i in 1..keys.len() {assert keys[i]>=keys[i-1]+5}
+    p.poses[4].separated=true
+    assert requested_keys(p,photos)==p.plates
+}

@@ -5,6 +5,7 @@ pub struct Scan {
     pub samples: Vec<Observation>
     pub hashes: Vec<str>
     pub transitions: Vec<GradualEdit>
+    pub previews: Vec<Vec<u8>>
 }
 
 /// Key pictures bound the time span over which the tracker must stay locked.
@@ -53,6 +54,10 @@ pub fn scan(mut video: ImportReader, move clock: Clock, options: Import, manual:
     checked_clock(clock)?
     let samples = Vec.with_capacity<Observation>(n)
     let poses = Vec.with_capacity<Pose>(n)
+    let previews:Vec<Vec<u8>>=[]
+    // At most 48 MiB of transient evidence. Keep the ordinary long-film
+    // and tiny-canvas paths when the sampling grid is a poor tradeoff.
+    let sample_anchors=n<=65536 && clock.width>=64 && clock.height>=48
     let hashes = Vec.with_capacity<str>(n)
     let layouts: Vec<Layout> = []
     let inspect = n<=16384 && n*std.num.min(960u64,clock.height)<=12582912
@@ -77,6 +82,9 @@ pub fn scan(mut video: ImportReader, move clock: Clock, options: Import, manual:
                 poses.push(Pose { drawing: move drawing })
             }
         }
+        if sample_anchors {
+            previews.push(if poses[i].drawing.is_none() { anchor_sample(px,clock.width,clock.height) } else { [] })
+        }
         if inspect {
             if poses[i].drawing.is_none() {
                 layouts.push(layout_sample(px,prior.view_of()[0..end],clock.width,clock.height))
@@ -92,7 +100,7 @@ pub fn scan(mut video: ImportReader, move clock: Clock, options: Import, manual:
     let project = Project { clock: move clock, cuts: move starts, poses: move poses }
     plan_artwork(mut project,layouts)
     select_keys(mut project, hashes)
-    Scan { project: move project, samples: move samples, hashes: move hashes, transitions:move transitions }
+    Scan { project: move project, samples: move samples, hashes: move hashes, transitions:move transitions, previews:move previews }
 }
 
 /// Track at a bounded analysis resolution. The pixel center of each sampling
@@ -127,7 +135,7 @@ priv fn motion_at(s: bloodshot.AnchorSample, w: u64, h: u64, gw: u64, gh: u64) -
     Motion {}
 }
 
-priv fn track_run(mut p: Project, mut video: ImportReader, key: u64, mut raw: std.bytes.Bytes)
+pub fn track_run(mut p: Project, mut video: ImportReader, key: u64, mut raw: std.bytes.Bytes)
     needs { std.sys.Stdio, bloodshot.Host } fails { bloodshot.Error } {
     let first = p.plates[key]
     if first + 1 >= p.poses.len() || p.poses[first + 1].plate != .Some(key) { return }
@@ -155,24 +163,29 @@ priv fn track_run(mut p: Project, mut video: ImportReader, key: u64, mut raw: st
     }
 }
 
+pub fn write_plate(mut encoder:bloodshot.Encoder,spec:bloodshot.CanvasSpec,c:Clock,raw:[u8],mut padded:Vec<u8>)
+    needs {std.sys.Process,bloodshot.Host} fails {bloodshot.Error} {
+    if spec.frame_bytes()==raw.len {
+        encoder.write_frame(raw)?
+    } else {
+        let row=c.width*4
+        for y in 0..c.height {
+            padded.items.copy_from_slice(y*spec.width_px.to_u64()*4,raw,y*row,row)
+        }
+        encoder.write_frame(padded.view_of())?
+    }
+}
+
 priv fn key_pictures(mut p: Project, mut src: ImportReader, mut encoder: bloodshot.Encoder, spec: bloodshot.CanvasSpec, dir: str)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, bloodshot.Host } fails { bloodshot.Error } {
     let raw = std.bytes.Bytes.zeroed(src.info.frame_bytes())
     let padded = Vec.filled(spec.frame_bytes(), 255u8)
-    let row = p.clock.width * 4
     for j in 0..p.plates.len() {
         let dst = raw.slice_mut(0, raw.len())
         src.read(p.plates[j], mut dst)?
         let hybrid = extract_foreground(mut p, mut src, j, mut dst)?
         if hybrid { still(dir, j, "plate", p.clock.width, p.clock.height, dst)? }
-        if spec.frame_bytes() == raw.len() {
-            encoder.write_frame(raw.view_of())?
-        } else {
-            for y in 0..p.clock.height {
-                padded.items.copy_from_slice(y * spec.width_px.to_u64() * 4, raw.view_of(), y * row, row)
-            }
-            encoder.write_frame(padded.view_of())?
-        }
+        write_plate(mut encoder,spec,p.clock,raw.view_of(),mut padded)?
         if !hybrid {
             track_run(mut p, mut src, j, mut raw)?
         }
