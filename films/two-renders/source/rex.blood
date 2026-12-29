@@ -73,7 +73,7 @@ pub fn opening(mut g:Glass,c:Cinema,t:f64) {
     // Keep the dolly moving through the cut. Easing all the way to zero
     // makes the last half second of the title look like a stopped frame.
     let drift=phase(t,2.05,4.0)
-    let zoom=std.f64.exp(blend(1.716,0.0,travel))*(1.0-0.038*drift*lift(t,2.05,2.47))
+    let zoom=std.f64.exp(blend(1.716,0.0,travel))*(1.0-0.059*drift*lift(t,2.05,2.47))
     let x=blend(539.0,960.0,slide)-22.0*sin(slide*TAU)
     let y=blend(612.0,540.0,slide)-21.0*sin(slide*TAU*0.5)
     air(mut g,t,0.92)
@@ -127,8 +127,8 @@ priv fn routing_column(mut g:Glass,c:Cinema,side:u64,t:f64) {
 }
 pub fn route(mut g:Glass,c:Cinema,t:f64) {
     air(mut g,t+8.0,0.81)
-    let z=0.954+0.088*phase(t,0.0,4.0)
-    g.cam=Camera {zoom:z}
+    let advance=phase(t,0.0,4.0)
+    g.cam=Camera {zoom:0.921+0.135*advance,y:534.0+12.0*advance}
     g.text(c.mono,"REX SESSION REPLAY   /   COMPRESSED TIME",960.0,78.0,23.0,3.2,0.5,SILT,1.0)
     g.center(c.roman,"How they drew it",960.0,206.0,137.0,PAPER,sweep(t,0.0,0.47))
     routing_column(mut g,c,0,t)

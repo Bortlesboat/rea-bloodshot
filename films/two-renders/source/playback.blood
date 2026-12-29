@@ -104,7 +104,11 @@ pub fn paired(mut g:Glass,c:Cinema,f:u64,t:f64) {
 // Look at the worst Bloodshot frame, including any motion it missed.
 pub fn inspect(mut g:Glass,c:Cinema,t:f64) {
     let i=c.record.bloodshot.worst_frame
-    let z=1.78+1.12*phase(t,0.00,4.0)
+    // Equal ratios of magnification keep the inspection moving at an
+    // even apparent speed. The same focal point follows all three plates.
+    let advance=phase(t,0.0,4.0)
+    let z=1.78*std.f64.exp(0.55*advance)
+    let focus=0.245+0.02*advance
     air(mut g,t+24.0,0.86)
     g.text(c.mono,"SAME CROP   /   FRAME ${three(i)}   /   HELD FOR INSPECTION",960.0,68.0,24.0,2.0,0.5,SILT,1.0)
     g.center(c.roman,"Bloodshot's hardest frame",960.0,187.0,103.0,PAPER,1.0)
@@ -119,7 +123,7 @@ pub fn inspect(mut g:Glass,c:Cinema,t:f64) {
         let center=x+width*0.5
         g.center(c.body,who,center,302.0,44.0,ink,1.0)
         mount(mut g,x,y,width,height,ink)
-        let rect=box(center-width*z*0.5,y+height*0.5-width*z*0.255,width*z,width*z*0.5625,g.scale)
+        let rect=box(center-width*z*0.5,y+height*0.5-width*z*focus,width*z,width*z*0.5625,g.scale)
         g.present(stock,i,rect,box(x,y,width,height,g.scale))
         let readout=if j==0 {"REFERENCE"} else if j==1 {"ERROR   ${fixed(c.record.video.errors[i])}"}
             else {"ERROR   ${fixed(c.record.bloodshot.errors[i])}"}
