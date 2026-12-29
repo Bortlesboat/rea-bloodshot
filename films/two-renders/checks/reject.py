@@ -35,7 +35,20 @@ for test, (field, value) in mutations.items():
     except ValueError:
         continue
     raise SystemExit("accepted " + test)
-print(f"PASS  all {len(mutations)} inconsistent run sets rejected")
+# A wholesale switch of versions is consistent across runs but belongs to
+# a different experiment. Enforce the recorded reference before scoring.
+other = copy.deepcopy(records)
+for entry in other.values():
+    if entry["tool"] == "video":
+        entry["revision"] = "a" * 40
+try:
+    validate(other, sha, False)
+except ValueError as e:
+    if "unexpected Rea Video revision" not in str(e):
+        raise
+else:
+    raise SystemExit("accepted an unpinned Rea Video checkout")
+print(f"PASS  all {len(mutations)} inconsistent run sets and one reference substitution rejected")
 series = {s: json.loads((folder / (s + "-frames.json")).read_text()) for s in verify["sides"]}
 claims = {
     "median": ("median_s", -1),

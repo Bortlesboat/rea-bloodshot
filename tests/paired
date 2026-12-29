@@ -28,6 +28,10 @@ if rea_needs_build; then echo 'Build Rea with ./rea setup before timing.' >&2; e
 sha() { sha256sum <"$1" | cut -d' ' -f1; }
 before=$(sha "$source_file")
 ref=$(git -C "$tool" rev-parse HEAD)
+if [[ $side == video && $ref != "$(cat "$root/tests/REA_VIDEO_REV")" ]]; then
+    echo 'Rea Video differs from tests/REA_VIDEO_REV. Use the documented reference checkout.' >&2
+    exit 2
+fi
 harness=$(git -C "$root" rev-parse HEAD)
 codec=$(sha "$(command -v ffmpeg)")
 runtime=$(sha "$root/target/rea")

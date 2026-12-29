@@ -46,6 +46,8 @@ def schedule(draft):
 def validate(records, sha, draft):
     """Reject partial runs, unequal setups, edited timings and interleaved jobs."""
     baseline = records["auto-video"]
+    reference = (ROOT / "tests/REA_VIDEO_REV").read_text().strip()
+    need(baseline["revision"] == reference, "unexpected Rea Video revision")
     assist = baseline["status"] == "declined"
     last = 0
     for name in schedule(draft):

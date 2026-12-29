@@ -6,7 +6,7 @@
 
 ## Start with the evidence
 
-The input to each program is the same silent, flattened MP4. Side A is [Rea Video](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362). Side B is [Rea for Bloodshot](https://github.com/blooplabs-ai/rea-bloodshot). Both keep their own first drawing, including visible failures. The edit uses short, typeset replays of the Rex commands. The elapsed times come from the recorded CLI runs.
+The input to each program is the same silent, flattened MP4. Side A is [Rea Video](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362). Side B is [Rea for Bloodshot](https://github.com/blooplabs-ai/rea-bloodshot). Compare each tool’s first export, including visible failures. During import Rea for Bloodshot tests motion fits against source pixels. The export excludes the saved pixel corrections used for lossless recovery. The edit uses short, typeset replays of the Rex commands. The elapsed times come from the recorded CLI runs.
 
 Use the [root setup](../../README.md#first-render) and [reference setup](checks/README.md#prepare-the-reference) first. On Ubuntu, the comparison film also uses the `fonts-dejavu-core` and `fonts-noto-mono` packages and the licensed [body face](../llm/source/fonts/Body600.ttf). Run the commands below from the repository root. Use a clean checkout, a new directory per run and an available set of CPUs. Keep the checkouts fixed until scoring finishes.
 
@@ -58,7 +58,7 @@ films/two-renders/render review "$pair" target/review.html
 films/two-renders/render check "$pair" target/inspection
 ```
 
-The runner saves the original routing decision, a warm pass for each method and four alternating trials per method. Each timed launch uses a new home. A manually routed comparison is marked on screen. `check` verifies the ledger, stream clocks and file digests before compiling the film. It writes eleven stills and a separate [cover image](source/cover.blood), checks five reverse seeks and analyzes the stereo mix.
+The runner saves the original routing decision, a warm pass for each method and four alternating trials per method. Each timed launch uses a new home. If the first Rea Video pass declines, its time appears separately in the viewer. The assisted timing includes the label change and excludes that initial probe. `check` verifies the ledger, stream clocks and file digests before compiling the film. It writes eleven stills and a separate [cover image](source/cover.blood), checks five reverse seeks and analyzes the stereo mix.
 
 [Recount every pixel independently](checks/README.md#verify-a-handoff) before finishing. Review the two unscaled exports, the largest-error frame for each side and the visible attribution at the top and bottom of each plate. On the 60 Hz timeline each 24 Hz exposure lasts either two or three output frames. No interpolated pictures enter the comparison.
 

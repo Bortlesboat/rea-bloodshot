@@ -60,7 +60,7 @@ pub fn results(mut g:Glass,c:Cinema,t:f64,timing:bool) {
     reading(mut g,c,b,t,1,timing,ceiling)
     let phrase=if timing {
         if (v.median_s-b.median_s).abs()<0.01 {"The two paths took the same time."}
-        else if v.median_s<b.median_s {"Rea Video finished first."} else {"Rea for Bloodshot finished first."}
+        else if v.median_s<b.median_s {"Rea Video took less time."} else {"Rea for Bloodshot took less time."}
     } else {
         if (v.mae-b.mae).abs()<0.01 {"The drawings had comparable error."}
         else {
@@ -71,7 +71,7 @@ pub fn results(mut g:Glass,c:Cinema,t:f64,timing:bool) {
         }
     }
     let note=if timing {
-        if c.record.assisted {"Includes import, label change and rendering. Excludes setup and warmups."}
+        if c.record.assisted {"Rea Video includes relabeling. Its initial refusal is excluded."}
         else {"Includes import and rendering. Setup and warmups excluded."}
     } else {"Lower error is better. A perfect match scores 1.000 on SSIM."}
     let reveal=lift(t,0.71,1.29)

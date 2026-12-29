@@ -41,6 +41,7 @@ def export(pair, output):
         tmp = Path(temp)
         data = {"film": film, "strips": strips(pair, tmp, film["frames"])}
         runs = json.loads((pair / "runs.json").read_text())
+        data["probe_s"] = runs["auto-video"]["elapsed_s"]
         data["steps"] = {
             side: [{r["stage"]: r["elapsed_s"] for r in runs[f"{side}-{i+1}"]["steps"]}
                    for i in range(film["runs"])]

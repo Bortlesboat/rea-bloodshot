@@ -139,7 +139,7 @@ table{font-size:12px}th,td{font-size:12px;padding:10px 2px}.jump{padding:2px 0}#
 <script>
 'use strict'
 const $=id=>document.getElementById(id)
-const {film:f,strips,steps}=JSON.parse($('data').textContent)
+const {film:f,strips,steps,probe_s}=JSON.parse($('data').textContent)
 $('data').remove()
 const sides=['video','bloodshot'], names=['Source','Rea Video','Rea for Bloodshot'], colors=['','#ffbd78','#69d6ff'], codes=['','a','b']
 const canvas=$('picture'),pen=canvas.getContext('2d',{alpha:false}), limit=f.frames-1
@@ -153,7 +153,7 @@ const shots=strips.map(data=>{const im=new Image();im.src=data;return im})
 $('mode').textContent=f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
 $('meta').textContent=f.width+' × '+f.height+'     /     24 fps     /     96 frames     /     '+(f.assisted?'Manual label on Rea Video':'Automatic routes')
 $('summaryTitle').textContent=f.rehearsal?'Rehearsal results':'Median time and picture scores'
-$('methods').textContent=(f.assisted?'Rea Video declined the automatic drawing. Its time includes the code_render label change. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' Both movies show the first attempt, before any pixel corrections.'
+$('methods').textContent=(f.assisted?'Rea Video declined the first pass ('+getTime(probe_s)+'). Its assisted time includes relabeling and excludes that pass. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' The first exports use source imagery. Rea for Bloodshot fits motion to source pixels. Stored corrections are excluded.'
 if(!f.video.color_matches || !f.bloodshot.color_matches) $('methods').textContent+=' Color metadata differs from the input.'
 for(const [i,side] of sides.entries()){
     const m=f[side], tr=document.createElement('tr')
@@ -170,6 +170,7 @@ for(const [i,side] of sides.entries()){
     section.style.margin='14px 0';$('log').append(section)
 }
 function note(label,value){$('history').append(cleanName('dt',label),cleanName('dd',value))}
+note('Rea Video routing probe',getTime(probe_s)+' · '+(f.assisted?'declined':'completed')+' · excluded from timed runs')
 note('Processor',f.cpu_model+' · CPUs '+f.cpus);note('Bloodshot revision',f.engine);note('Input SHA-256',f.input_sha256)
 sides.forEach((side,i)=>{note(names[i+1],f[side].revision);note('Output SHA-256',f[side].sha256)})
 const ceil=5*Math.max(1,Math.ceil(Math.max(...f.video.errors,...f.bloodshot.errors)/5))

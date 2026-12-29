@@ -11,7 +11,7 @@ Use a fresh sibling checkout for Rea Video. Run from the Rea for Bloodshot root 
 ./rea setup
 ./rea stack
 git clone https://github.com/JuneYaooo/rea-video.git ../rea-video
-git -C ../rea-video checkout --detach fc2879f92e7392311aa312bbba2fe5c1a7c30362
+git -C ../rea-video checkout --detach "$(cat tests/REA_VIDEO_REV)"
 uv venv --python 3.12 ../rea-video/.venv
 ref=../rea-video/.venv/bin/python
 uv pip install --python "$ref" -r films/two-renders/checks/reference-requirements.txt ../rea-video
@@ -22,7 +22,7 @@ if not (faces._ensure_model() and face_mesh._ensure_model()):
 '
 ```
 
-The last step can download the two public face models from locations pinned in the reference checkout. The comparison verifies the installed package against the selected source and both weights against their upstream hashes. Set `REA_VIDEO_ROOT` and `REA_VIDEO_MODELS` for other locations. Use an existing prepared checkout by skipping the clone and installation.
+The last step can download the two public face models from locations pinned in the reference checkout. The launcher and scorekeeper both enforce the [recorded Rea Video revision](../../../tests/REA_VIDEO_REV). The comparison verifies the installed package against the selected source and both weights against their upstream hashes. Set `REA_VIDEO_ROOT` and `REA_VIDEO_MODELS` for other locations. Use an existing prepared checkout by skipping the clone and installation.
 
 ## Run
 

@@ -122,7 +122,7 @@ priv fn routing_column(mut g:Glass,c:Cinema,side:u64,t:f64) {
     let line=if side==0 {if c.record.video.evidence.draw.len()==1 && c.record.video.evidence.draw[0]=="cutout" {
         "One moving cutout"
     } else {"Code renderer"}}
-    else {"Tracked key pictures"}
+    else {"Fits motion to source pixels"}
     g.text(c.body,line,x+w*0.5,861.0+18.0*(1.0-output),51.0,-1.6,0.5,ink,output)
 }
 pub fn route(mut g:Glass,c:Cinema,t:f64) {
