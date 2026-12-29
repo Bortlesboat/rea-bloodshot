@@ -84,7 +84,7 @@ priv fn choose_keys(mut review:Review,c:Clock,starts:Vec<u64>,samples:Vec<Observ
     }
 }
 
-pub fn reviewed_scan(mut source: bloodshot.VideoSource, move clock: Clock, options: Import, hash: str)
+pub fn reviewed_scan(mut source: ImportReader, move clock: Clock, options: Import, hash: str)
     -> (Scan, Review) needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
     let (review,manual)=review_inputs(options,hash,clock)?
     let result=scan(mut source,move clock,options,manual)?

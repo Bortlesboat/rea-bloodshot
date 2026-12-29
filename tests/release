@@ -20,6 +20,8 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
 ./tests/sticker
 ./tests/diagnose
 ./tests/picture-clock
+./tests/direct-input
+./tests/print-roll
 ./tests/native-stream
 ./tests/scrub
 ./tests/report

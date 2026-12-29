@@ -88,7 +88,7 @@ priv fn cut_piece(a: Piece, r: Roll, frame: [u8], width: u64, bg: Option<u32>) -
     move image
 }
 
-pub fn bake_art(p: Project, mut video: bloodshot.VideoSource, dir: str)
+pub fn bake_art(p: Project, mut video: ImportReader, dir: str)
     needs { std.sys.Fs,std.sys.Process,bloodshot.Host } fails { bloodshot.Error } {
     if p.pieces.is_empty() { return }
     validate_art(p)?
@@ -114,7 +114,7 @@ pub fn bake_art(p: Project, mut video: bloodshot.VideoSource, dir: str)
                 let a=p.pieces[j]
                 if i<a.start || i>=a.end || (a.single() && i!=a.sample) { continue }
                 if !ready && a.stencil.is_none() {
-                    read_frame(mut video,i,mut raw)?
+                    video.read(i,mut raw)?
                     ready=true
                 }
                 let r=p.rolls[a.roll]

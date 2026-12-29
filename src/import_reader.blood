@@ -1,0 +1,125 @@
+/// Accept the original compressed pictures only after comparing a complete
+/// Bloodshot decode with the independent display track. The temporary MOV
+/// remains the general path for transformations, irregular clocks and codecs.
+namespace rea
+
+priv fn direct_candidate(path:str,c:Clock,packet_index:bool) -> bool {
+    if !packet_index || c.codec!="h264" || c.format!="yuv420p" || c.variable ||
+        c.pts.len()<2 || c.pts[0]!=0 {return false}
+    let name=std.text.ascii_lower_str(path)
+    name.ends_with(".mp4") || name.ends_with(".mov") || name.ends_with(".m4v")
+}
+
+// A read failure invalidates only the shortcut. Never retry unrelated errors
+// such as an existing output, an invalid shot map or a failed encoder.
+priv const ORIGINAL_READER: str = "Bloodshot could not use the compressed source directly ("
+
+priv fn retry_conform(why:str) -> bloodshot.Error { bloodshot.err(.Cache,"${ORIGINAL_READER}$why)") }
+
+priv fn reader_failure(e:bloodshot.Error) -> bool {
+    e.kind==.Cache && e.detail.starts_with(ORIGINAL_READER)
+}
+
+priv fn input_timebase(info:bloodshot.VideoMetadata) -> bloodshot.edit.Timebase fails {bloodshot.Error} {
+    if info.variable_rate || info.fps_num==0 || info.fps_den==0 ||
+        info.fps_num>std.u32.MAX.to_u64() || info.fps_den>std.u32.MAX.to_u64() {
+        fail retry_conform("irregular source timebase")
+    }
+    bloodshot.edit.Timebase {num:info.fps_num.to_u32(),den:info.fps_den.to_u32()}
+}
+
+// checked_clock bounds the number of frames and each clock factor. Compare
+// the rates as rationals. Rounded nanoseconds alone can hide a small drift.
+priv fn same_index(info:bloodshot.VideoMetadata,c:Clock) -> bool {
+    if c.variable || c.pts.len()<2 || c.pts[0]!=0 || info.frame_count!=c.pts.len() ||
+        info.width.to_u64()!=c.width || info.height.to_u64()!=c.height ||
+        info.display_width!=info.width || info.display_height!=info.height {return false}
+    let .Ok(rate)=try input_timebase(info) else {return false}
+    let step=c.pts[1].to_u64().mul_wide(c.num*rate.num.to_u64())
+    if step.hi!=0 || step.lo!=c.den*rate.den.to_u64() {return false}
+    let product=c.duration.to_u64().mul_wide(c.num*1000000000)
+    let division:Option<(u64,u64)>=try std.u64.div_rem_wide(product,c.den)
+    let .Some((floor,_))=division else {return false}
+    info.duration_ns==floor
+}
+
+/// The first pass collects digests. Every later source read, including a
+/// random seek for subject fitting, must reproduce the validated BGRA bytes.
+pub linear struct ImportReader {
+    priv movie:bloodshot.VideoSource
+    pub info:bloodshot.VideoMetadata
+    priv rate:Option<bloodshot.edit.Timebase>
+    pub hashes:Vec<str>=[]
+}
+
+pub fn ImportReader.open(path:str,direct:bool) -> ImportReader needs {bloodshot.Host} fails {bloodshot.Error} {
+    let movie=bloodshot.VideoSource.open(path) catch {
+        e=>{ if direct {fail retry_conform("cannot open the original movie")}; fail e }
+    }
+    let info=movie.info
+    let rate:Option<bloodshot.edit.Timebase>=if direct {
+        let timebase=input_timebase(info) catch { e=>{ movie.close();fail e } }
+        .Some(timebase)
+    } else {.None}
+    ImportReader {movie:move movie,info,rate}
+}
+
+pub fn ImportReader.close(move reader:ImportReader) needs {bloodshot.Host} {
+    let ImportReader {movie,info:_,rate:_,hashes:_}=move reader
+    movie.close()
+}
+
+pub fn ImportReader.read(mut reader:ImportReader,i:u64,mut dst:[u8])
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    let .Some(rate)=reader.rate else {read_frame(mut reader.movie,i,mut dst)?;return}
+    let at=rate.ns(i.to_i64()) catch {_=>fail retry_conform("source timestamp overflow")}
+    let ordinal=reader.movie.frame_bgra(at,mut dst) catch {_=>fail retry_conform("failed to read source picture $i")}
+    check_read(i,ordinal,dst,reader.hashes)?
+}
+
+priv fn check_read(i:u64,ordinal:u64,dst:[u8],hashes:Vec<str>) fails {bloodshot.Error} {
+    if i!=ordinal {fail retry_conform("source seek returned picture $ordinal for $i")}
+    if !hashes.is_empty() && (i>=hashes.len() || digest(dst)!=hashes[i]) {
+        fail retry_conform("source pixels disagree on a second read at picture $i")
+    }
+}
+
+test "source readers use the exact Bloodshot timebase and the full display clock" {
+    let c=Clock {width:320,height:180,format:"yuv420p",codec:"h264",num:1,den:30000,
+        pts:[0i64,1001,2002],duration:3003,variable:false}
+    let info=bloodshot.VideoMetadata {
+        width:320,height:180,display_width:320,display_height:180,
+        fps_num:30000,fps_den:1001,duration_ns:100100000,frame_count:3,
+        pixel_format:0,has_alpha:false,codec:0,variable_rate:false
+    }
+    assert direct_candidate("clip.MoV",c,true)
+    assert !direct_candidate("clip.mkv",c,true)
+    assert !direct_candidate("clip.mp4",c,false)
+    assert same_index(info,c)
+    let rate=input_timebase(info)?
+    let at=rate.ns(1) catch {_=>fail bloodshot.err(.Verify,"invalid time")}
+    assert at==33366666 && c.ns(1)==33366667
+    assert !same_index(bloodshot.VideoMetadata {fps_num:30001,..info},c)
+    assert !same_index(bloodshot.VideoMetadata {duration_ns:100100001,..info},c)
+    assert !same_index(bloodshot.VideoMetadata {frame_count:4,..info},c)
+    assert !same_index(bloodshot.VideoMetadata {display_width:180,display_height:320,..info},c)
+    assert !same_index(bloodshot.VideoMetadata {variable_rate:true,..info},c)
+    assert !same_index(bloodshot.VideoMetadata {fps_den:0,..info},c)
+    c.variable=true
+    assert !direct_candidate("clip.mp4",c,true)
+    assert !same_index(info,c)
+}
+
+test "a second read needs the same frame number and all four display bytes" {
+    let raw: Vec<u8>=[8u8,12u8,84u8,255u8]
+    let hashes:Vec<str>=[digest(raw.view_of())]
+    check_read(0,0,raw.view_of(),[])?
+    check_read(0,0,raw.view_of(),hashes)?
+    let .Err(e)=try check_read(0,1,raw.view_of(),hashes) else {fail bloodshot.err(.Verify,"wrong ordinal accepted")}
+    assert reader_failure(e)
+    assert !reader_failure(bloodshot.err(.Cache,"unrelated engine cache"))
+    assert !reader_failure(bloodshot.err(.Io,e.detail))
+    assert (try check_read(1,1,raw.view_of(),hashes)).is_err()
+    raw[3]=254u8
+    assert (try check_read(0,0,raw.view_of(),hashes)).is_err()
+}

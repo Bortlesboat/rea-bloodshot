@@ -72,18 +72,19 @@ pub fn summarize(p: Project, b: Breakdown) -> Summary {
 }
 
 // Keep the video handle on the caller's thread. The independent decoder can
-// fingerprint the original while Bloodshot scans the lossless conform.
-priv fn read_input(src:str,take:str,move clock:Clock,options:Import,hash:str)
+// fingerprint the original while Bloodshot scans the source or lossless roll.
+priv fn read_input(src:str,take:str,direct:bool,move clock:Clock,options:Import,hash:str)
     -> (Scan,Review) needs {std.sys.Process,std.sys.Fs,bloodshot.Host} fails {bloodshot.Error} {
     // checked_clock bounds both the canvas and the presentation count.
     let pixels=clock.width*clock.height*clock.pts.len()
-    ordinal_roll(src,take,plain_roll(pixels))?
-    let video=bloodshot.VideoSource.open(take)?
+    if !direct {ordinal_roll(src,take,plain_roll(pixels))?}
+    let video=ImportReader.open(take,direct)?
     defer video.close()
+    if direct && !same_index(video.info,clock) {fail retry_conform("source clock or display geometry differs")}
     reviewed_scan(mut video,move clock,options,hash)?
 }
 
-priv fn analyze(dir: str, src: str, move clock: Clock, confirm:bool, options: Import, hash:str)
+priv fn analyze(dir: str, src: str, move clock: Clock, direct:bool, confirm:bool, options: Import, hash:str)
     -> Study needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
     fails { bloodshot.Error } {
     let aac: Option<AacCopy> = if options.copy_aac {
@@ -95,19 +96,20 @@ priv fn analyze(dir: str, src: str, move clock: Clock, confirm:bool, options: Im
     let n = clock.pts.len()
     let tmp = scratch(dir)?
     defer { std.sys.Fs.remove_tree(tmp) ?? () }
-    let take = "$tmp/conform.mov"
+    let take=if direct {src.clone()} else {"$tmp/conform.mov"}
     std.sys.Stdio.eprintln("Reading $n frames")
     let (input,proof)=scope {
         let marks=clock.clone()
         let checking=fork {try confirm_input(src,marks,confirm)}
-        let input=try read_input(src,take,move clock,options,hash)
+        let input=try read_input(src,take,direct,move clock,options,hash)
         (move input,std.tasks.Task.join_ok(move checking))
     }
     let (independent,confirmed)=match move proof {
         .Ok(value)=>move value
         .Err(e)=>fail e
     }
-    let video = bloodshot.VideoSource.open(take)?
+    if direct && !confirmed {fail retry_conform("source packet clock disagrees with the display clock")}
+    let video=ImportReader.open(take,direct)?
     defer video.close()
     let (result,review)=if confirmed {
         match move input {
@@ -121,9 +123,14 @@ priv fn analyze(dir: str, src: str, move clock: Clock, confirm:bool, options: Im
         reviewed_scan(mut video,move actual,options,hash)?
     }
     let Scan { project, samples, hashes } = move result
-    let base = Fingerprints { width: project.clock.width, height: project.clock.height, hashes: hashes.clone() }
+    if direct && !same_index(video.info,project.clock) {fail retry_conform("source index changed on reopen")}
+    let base = Fingerprints { width: project.clock.width, height: project.clock.height, hashes: move hashes }
     let check = compare(project.clock, base, project.clock, independent)?
+    if direct && !check.exact {fail retry_conform("source pixels differ from independent decode")}
     insist(check)?
+    let Fingerprints { width:_, height:_, hashes:verified }=move base
+    video.hashes=move verified
+    if direct {std.sys.Stdio.eprintln("Verified $n pictures directly with Bloodshot VideoSource")}
     // A verified scroll can introduce held toolbar artwork.
     bake_plates(mut project, mut video, dir)?
     std.sys.Stdio.eprintln("${project.cuts.len()} shots, ${project.plates.len()} key pictures, ${project.pieces.len()} graphic layers")
@@ -155,7 +162,7 @@ priv fn analyze(dir: str, src: str, move clock: Clock, confirm:bool, options: Im
     let sources=Vec.new_linear<bloodshot.VideoSource>()
     defer close_sources(move sources)
     let film=open_scene(dir,move project,mut sources)?
-    measure_scene(dir, mut film, mut video, hashes, samples, mut report, mut previews)?
+    measure_scene(dir, mut film, mut video, samples, mut report, mut previews)?
     let summary=summarize(film.rig.project,report)
     let timing = cadence(samples, film.rig.project.cuts, hash)
     bloodshot.write_text_file("$dir/cadence.json", std.json.encode_pretty(timing))?
@@ -176,10 +183,27 @@ pub fn decompose(path: str, output: str, options: Import)
     let (proposal,hash)=all {import_clock(src)?,file_digest(src)?}
     let (clock,confirm)=move proposal
     checked_clock(clock)?
+    if direct_candidate(src,clock,confirm) {
+        let result=try import_attempt(src,output,clock.clone(),true,confirm,options,hash)
+        match move result {
+            .Ok(study)=>return move study
+            .Err(e)=>{
+                if !reader_failure(e) {fail e}
+                if file_digest(src)?!=hash {fail bloodshot.err(.Verify,"source changed during import")}
+                std.sys.Stdio.eprintln("Using the normalized movie. ${e.detail}")
+            }
+        }
+    }
+    import_attempt(src,output,move clock,false,confirm,options,hash)?
+}
+
+priv fn import_attempt(src:str,output:str,move clock:Clock,direct:bool,confirm:bool,options:Import,hash:str)
+    -> Study needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodshot.Host, bloodshot.TextHost }
+    fails { bloodshot.Error } {
     let dir = prepare(output)?
     errdefer { std.sys.Fs.remove_tree(dir) ?? () }
     std.sys.Fs.create_dir("$dir/detail") catch { e => fail bloodshot.err(.Io, "cannot create detail directory") }
-    analyze(dir, src, move clock,confirm,options, hash)?
+    analyze(dir, src, move clock,direct,confirm,options, hash)?
 }
 
 pub fn prepare(output: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {

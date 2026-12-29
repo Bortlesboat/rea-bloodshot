@@ -217,3 +217,14 @@ diff --git a/src/sim/sand/slope_ripples_tests.blood b/src/sim/sand/slope_ripples
 -    provide { std.tasks.Tasks.Deterministic } {
 +    provide { std.tasks.PoolTasks } {
          for k in 0u32..180u32 {
+diff --git a/src/host/encode/encode_ffmpeg.blood b/src/host/encode/encode_ffmpeg.blood
+--- a/src/host/encode/encode_ffmpeg.blood
++++ b/src/host/encode/encode_ffmpeg.blood
+@@ -211,3 +211,6 @@
+                     if opts.print_roll {
+-                        args.push("-x264-params"); args.push("aq-mode=3:chroma_qp_offset=-2:no-dct-decimate=1:deblock=-1,-1")
++                        // Match the approved eight-CPU print even when a worker is
++                        // scheduled on fewer CPUs. x264 changes its bitstream with this choice.
++                        args.push("-filter_threads"); args.push("8")
++                        args.push("-x264-params"); args.push("aq-mode=3:chroma_qp_offset=-2:no-dct-decimate=1:deblock=-1,-1:threads=12:lookahead-threads=2")
+                         args.push("-video_track_timescale"); args.push("${spec.fps.to_u64()*1000}")

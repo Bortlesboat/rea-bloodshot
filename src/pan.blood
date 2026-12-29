@@ -62,7 +62,7 @@ priv fn candidate(p: Project, k: u64, mut s: Panorama) -> Option<Origin> {
     .Some(Origin { x:left.to_u64(), y:top.to_u64() })
 }
 
-priv fn stitch(mut src: bloodshot.VideoSource, p: Project, k: u64, o: Origin, stride: u64, edge:Borders, mut strip: Vec<u8>)
+priv fn stitch(mut src: ImportReader, p: Project, k: u64, o: Origin, stride: u64, edge:Borders, mut strip: Vec<u8>)
     -> bool needs { bloodshot.Host } fails { bloodshot.Error } {
     let raw = std.bytes.Bytes.zeroed(src.info.frame_bytes())
     let seen = Vec.filled(strip.len()/4,false)
@@ -76,7 +76,7 @@ priv fn stitch(mut src: bloodshot.VideoSource, p: Project, k: u64, o: Origin, st
         let ox = (o.x.to_f64()-m.x.round()).to_u64()
         let oy = (o.y.to_f64()-m.y.round()).to_u64()
         let pixels = raw.slice_mut(0,raw.len())
-        read_frame(mut src,i,mut pixels)?
+        src.read(i,mut pixels)?
         for j in 0..(top+edge.bottom) {
             let row=if j<top {j} else {bottom+j-top}
             if i==p.plates[k] {fixed.items.copy_from_slice(j*w*4,pixels,row*w*4,w*4)}
@@ -140,7 +140,7 @@ priv fn step_of(a:[u8], b:[u8], w:u64, h:u64, mut edge:Borders) -> Option<Motion
     proposal
 }
 
-priv fn translate_run(p:Project,mut src:bloodshot.VideoSource,k:u64,mut edge:Borders) -> Vec<Motion>
+priv fn translate_run(p:Project,mut src:ImportReader,k:u64,mut edge:Borders) -> Vec<Motion>
     needs {bloodshot.Host} fails {bloodshot.Error} {
     let first=p.plates[k]
     let w=p.clock.width
@@ -150,7 +150,7 @@ priv fn translate_run(p:Project,mut src:bloodshot.VideoSource,k:u64,mut edge:Bor
     let even=std.bytes.Bytes.zeroed(src.info.frame_bytes())
     let odd=std.bytes.Bytes.zeroed(src.info.frame_bytes())
     let view=even.slice_mut(0,even.len())
-    read_frame(mut src,first,mut view)?
+    src.read(first,mut view)?
     let moves:Vec<Motion>=[]
     let x=0.0
     let y=0.0
@@ -159,11 +159,11 @@ priv fn translate_run(p:Project,mut src:bloodshot.VideoSource,k:u64,mut edge:Bor
         if p.poses[i].drawing.is_some() || p.poses[i].separated {return []}
         let shift=if (i-first)%2==1 {
             let next=odd.slice_mut(0,odd.len())
-            read_frame(mut src,i,mut next)?
+            src.read(i,mut next)?
             step_of(even.view_of(),next,w,h,mut edge)
         } else {
             let next=even.slice_mut(0,even.len())
-            read_frame(mut src,i,mut next)?
+            src.read(i,mut next)?
             step_of(odd.view_of(),next,w,h,mut edge)
         }
         if shift is .Some(d) {
@@ -229,7 +229,7 @@ priv fn write_pan(mut enc:bloodshot.Encoder,s:Panorama,pixels:[u8])
     enc.write_frame(twice.view_of())?
 }
 
-pub fn extend_pans(mut p: Project, mut src: bloodshot.VideoSource, dir: str)
+pub fn extend_pans(mut p: Project, mut src: ImportReader, dir: str)
     needs { std.sys.Fs, std.sys.Process, bloodshot.Host } fails { bloodshot.Error } {
     let spec = canvas(p.clock.width,p.clock.height)?
     let s = Panorama { width:spec.width_px.to_u64(), height:spec.height_px.to_u64() }

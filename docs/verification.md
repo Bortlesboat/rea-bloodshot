@@ -140,6 +140,32 @@ Survey finished sooner on **9 of 9** completed inputs. Reconstruction finished s
 jq -s -f tests/speed-report.jq docs/benchmarks/timing-release.jsonl
 ```
 
+### Direct input with Bloodshot
+
+On [Rea `b31dac0`](https://github.com/blooplabs-ai/rea-bloodshot/commit/b31dac09a9b805e495d617971e360aa1de1cad8d), importing a compressed film first wrote a temporary movie. We compared that build with [the reader](../src/import_reader.blood) that opens compatible H.264 films directly. The two builds use the same Bloodshot and Blood revisions. The table reports median filesystem output blocks from GNU time (`%O`) and median CPU seconds (user plus system time). The last column counts all files in one finished project.
+
+| Source and command | Prior blocks | Direct blocks | Reduction | Prior CPU (s) | Direct CPU (s) | Matching files |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 95 frames, 1080 × 1920, `remake --native` | 2,053,928 | 514,920 | 74.9% | 27.855 | 29.500 | 217 |
+| 302 frames, 1080 × 1920, `decompose --measure-only` | 1,301,364 | 42,176 | 96.8% | 70.595 | 63.380 | 28 |
+| 3,660 frames, 270 × 480, `decompose --measure-only` | 3,790,984 | 85,200 | 97.8% | 58.510 | 63.135 | 105 |
+
+The two HD excerpts hold the first 95 and 302 frames of *The Last Light*. We copied the compressed packets up to a keyframe without re-encoding and verified each native sample and timestamp against the original. The second excerpt crosses Rea’s 2 GiB threshold for uncompressed frames. The earlier reader wrote a temporary QTRLE movie of 644,694,417 bytes for it. We also used the full film proxy from the timing study. Four runs of each method used order A B B A B A A B, reversing which method started for the proxy. The command summaries and every file in the resulting projects matched byte for byte, including the HD master. The two `--measure-only` jobs omit the master. [Raw observations](benchmarks/reader.jsonl) include input hashes and the fingerprint of each file list.
+
+These runs shared four logical CPUs with a render. Their elapsed times are unsuitable for a speed comparison. The direct reader used less CPU time on the longer HD sample and more on the shorter one and on the proxy. Output blocks measure writes charged to the processes. Use a separate estimate for peak space or SSD wear.
+
+The [input test](../tests/direct-input) exercises 24000/1001 timing, B frames, rotation, a variable interval and lossless replay after the original moves. A one-time error in the independent decode triggered a single successful retry. Repeated errors left no output. During testing two concurrent processes occasionally logged their actions in reverse order. We exercised both orders. The test now checks the initial mismatch, the retry count, which frame failed and the absence of a partial project.
+
+In 11 further fixtures (231 frames), all project bytes matched the earlier reader. Six went directly through Bloodshot and five used normalization. Two MOV files had the same frame rate. One had a total duration rounded down by 13 ticks in a 30000 Hz clock. Rea used normalization for that file. A separate program using `bloodshot.edit.Timebase` reproduced the expected picture numbers and display hashes on 3,660 sequential reads of the proxy and 192 out-of-order seeks across the proxy and both HD films.
+
+### H.264 print reproducibility
+
+On the same Linux machine, we rendered the 3,660 frames of *The Last Light* again with four logical CPUs available. With automatic settings, x264 used six encoding threads and one lookahead thread. The approved eight-CPU build used twelve and two. In both HD and 4K, all 2,861 AAC packets and all picture presentation times matched. Every decoded picture differed at one or more samples. Both files passed the timing and flash checks. Neither was a byte match.
+
+The [build patch](../scripts/blood-0.0.26.patch) sets eight filter threads, twelve x264 threads and two lookahead threads for software H.264 exports with `print_roll` enabled. It preserves the approved thread settings even on a smaller CPU allocation. This can oversubscribe a small host. Keep the compiler, fonts, encoder and renderer versions fixed for a reproducibility check.
+
+Run [`./tests/print-roll`](../tests/print-roll) with at least two logical CPUs available. The test draws 48 frames using Bloodshot, first with the current CPU allocation and then with one CPU. It checks the complete MP4, the encoded settings, the frame count and the clock. The earlier build differed at byte 635. The patched build gave identical files using four CPUs and one CPU on the test host. The [release suite](../tests/release) includes this test.
+
 ### Export and assembly
 
 Four runs of each method on the same four CPUs used order A B B A B A A B. Each row below gives the observed elapsed times for that version, in order. Each pair of versions produced byte-identical output for its fixture. Import time is excluded.
@@ -234,7 +260,7 @@ The release script builds local fixtures, runs both native test profiles, checks
 | Check | Observed result |
 | --- | --- |
 | Clean installation | Reinstalled the Linux compiler, font packages, codec libraries, GPU runtime and Studio tools below an empty working tree. A checkout from the Git bundle reused the verified Baku host and fetched the pinned Bloodshot source. The stack check evaluated three mesh poses, including a reverse seek. |
-| Native build | Both Rea test profiles passed **180 of 180**. Type checks and lint were clean. The direct film and data-only renders matched. The large shot books matched the reference on all 768 sparsely selected and 771 sequentially read images. |
+| Native build | Both Rea test profiles passed **182 of 182**, including the two direct input checks. The earlier release passed 180 in each profile. Type checks and lint were clean. The direct film and data-only renders matched. The large shot books matched the reference on all 768 sparsely selected and 771 sequentially read images. |
 | Engine | Bloodshot passed **2,746 of 2,746** core tests from 672 files with the compatibility changes below. The upstream compiler also passed the five original scheduling-sensitive cases. Eight movie integration tests passed. The graph check found 585 cross-directory edges and zero backward edges. The pinned upstream checkout passed its own Python-file and inline-invocation scan. That scan applies to the upstream engine. Rea includes optional Studio tools written in Python. |
 | Portable package | Four new native books passed `videomd 1.2.0`. A revised interior key rendered from a recoverable take with both source and master removed. A corrupted shot range, missing source, wrong digest, unsupported key and out-of-package still failed their respective checks. |
 | Motion and masks | The timed replacement tests covered simultaneous edits, a foreground bar, crossing, alpha edges, isolated light, missing coverage and deliberately injected single-pixel errors on both sides of the mask. |

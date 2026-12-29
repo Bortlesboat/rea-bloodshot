@@ -6,7 +6,7 @@ Begin in the repository root on Linux x86-64. Use trusted local media and new de
 
 - For cut points and timing, run `./rea survey input.mp4 --marks-only -o marks`. No preview media is written. Omit `--marks-only` to inspect first, representative and last pictures. Survey reads the display stream without writing a lossless intermediate movie.
 - For a native film, use [direct authoring](../README.md#make-an-original-film) and the [Baku SDK](baku.md). Blood defines animation, fitting, composition, the clock and pixel checks. FFmpeg handles codecs and independent readback. No model account or Python environment is needed for this path.
-- For a fast decision on storage, `./rea decompose input.mp4 --measure-only -o probe-take` measures the compressed display corrections, saves the scene and supports a base render. It omits recovery files and native-plane corrections. Full analysis still uses a temporary normalized movie.
+- For a fast decision on storage, `./rea decompose input.mp4 --measure-only -o probe-take` measures the compressed display corrections, saves the scene and supports a base render. It omits recovery files and native-plane corrections. On compatible clips, Bloodshot can [read the source directly](#storage-and-migration) for this measurement and the full import.
 - For shot notes, key changes and revision history, go straight to [Direct the shot](#direct-the-shot). `./rea help review` shows the native commands.
 - For a PDF, a face crop, audio stems or an offline study, use the base install. For text in a picture add `./rea setup-ocr`. For local speech recognition add `./rea setup-speech base.en`. Check availability with `./rea models`. See [speech and editorial notes](#separate-measurements-from-editorial-judgment) for details.
 
@@ -399,7 +399,11 @@ To inspect a source-bound code remake, `./rea code-remake take -o comparison` wr
 
 ### Storage and migration
 
-For import, Rea probes the exposure clock while hashing the source. On short inputs it can write a temporary BGRA roll to skip channel reordering and run-length compression. The pixel payload is capped at 2 GiB per import. Larger jobs use a compressed QTRLE roll. Either path needs separate space for plates, any corrections and the final movie. The temporary file uses an ordinal clock for Bloodshot seeking. The master uses the source clock.
+Rea probes the presentation clock while hashing the source. For H.264 `yuv420p` in MP4, MOV or M4V, it can read the original through [Bloodshot’s video reader](../src/import_reader.blood). This requires a usable packet index starting at zero, a constant cadence and at least two pictures. It applies to `decompose`, including `--measure-only`, and `remake`. No setting is required.
+
+Bloodshot and an independent decode must agree on the display dimensions, frame count, clock and pixels. The reader requests each frame at the rational time given by `bloodshot.edit.Timebase`. Rea checks the returned frame number, compares the display hashes with the independent decoder and checks repeated reads against the first pass. Look for `Verified … pictures directly with Bloodshot VideoSource`. If the reader fails a check, Rea discards that attempt and retries once with a lossless movie, provided the source file is unchanged. Any persistent picture disagreement stops the import.
+
+Other inputs and retries use a temporary movie with a numbered frame clock. At up to 2 GiB of pixel data, Rea can write the temporary roll as BGRA. Larger jobs use QTRLE compression. Budget separately for key pictures, corrections and the final movie. Its presentation times come from the source. See [the measured effect on writes](verification.md#direct-input-with-bloodshot).
 
 A direct render of a take with native planes streams the verified Bloodshot frames into plane conversion and FFV1 encoding. This skips a second full display roll during export. Leave room for the encoded FFV1 file and its retimed copy. The final check compares presentation times as well as hashes on both the display and native streams. A fast packet clock is only a proposal. If it disagrees with decoded timestamps during import, Rea rescans using the full decoded clock.
 

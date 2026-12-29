@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Compare the real compressed source reader with an independent, normalized import.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/target/rea"
+tmp="$(mktemp -d "$root/target/reader.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+ffmpeg -nostdin -n -v error -xerror -filter_threads 1 \
+    -f lavfi -i 'testsrc2=size=224x128:rate=24000/1001' -frames:v 48 \
+    -c:v libx264 -g 13 -bf 3 -threads:v 1 -video_track_timescale 24000 -pix_fmt yuv420p reel.mp4
+ffmpeg -nostdin -n -v error -xerror -display_rotation:v:0 90 -i reel.mp4 -c copy turned.mp4
+ffmpeg -nostdin -n -v error -xerror -display_rotation:v:0 180 -i reel.mp4 -c copy upside.mp4
+ffmpeg -nostdin -n -v error -xerror -filter_threads 1 -i reel.mp4 -vf 'setpts=PTS+gte(N\,18)*2002' \
+    -fps_mode passthrough -c:v libx264 -threads:v 1 -pix_fmt yuv420p -video_track_timescale 24000 variable.mp4
+
+# The input time base is 1/24000. Skip two entire 1001-tick exposures.
+ffprobe -v error -select_streams v:0 -show_entries frame=best_effort_timestamp -of json variable.mp4 |
+    jq -e '([.frames[].best_effort_timestamp][16:20])==[16016,17017,20020,21021]' >/dev/null
+
+# Record writes to the temporary roll. Omitting packet evidence forces the
+# original path on exactly the same file. Inject mistakes only in our test.
+export REAL_PROBE REAL_FF READER_LOG="$tmp/trace"
+REAL_PROBE="$(command -v ffprobe)"
+REAL_FF="$(command -v ffmpeg)"
+mkdir bin
+cat > bin/ffprobe <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ ${MODE:-} == normalized && " $* " == *:packet=pts,duration,flags* ]];then exit 1;fi
+exec "$REAL_PROBE" "$@"
+SH
+cat > bin/ffmpeg <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $* == */conform.mov ]];then echo conform >>"$READER_LOG";fi
+if [[ " $* " == *" -copyts "* && " $* " == *" -f framehash "* ]];then
+    if [[ ${MODE:-} == persistent ]] || [[ ${MODE:-} == once && ! -e "$READER_LOG.bad" ]];then
+        touch "$READER_LOG.bad"
+        echo changed >>"$READER_LOG"
+        "$REAL_FF" "$@" | awk '/^0,/ && ++seen==11 {sub(/[0-9a-f]+$/,sprintf("%064d",0))} {print}'
+        exit
+    fi
+fi
+exec "$REAL_FF" "$@"
+SH
+chmod 700 bin/ffmpeg bin/ffprobe
+export PATH="$tmp/bin:$PATH"
+
+for mode in direct normalized once;do
+    : > "$READER_LOG"
+    MODE="$mode" "$rea" remake reel.mp4 --native -o "$mode" >"$mode.out" 2>"$mode.log" ||
+        { cat "$mode.log" >&2;exit 1; }
+    case "$mode" in
+        direct)
+            grep -qF 'Verified 48 pictures directly with Bloodshot VideoSource' direct.log
+            test ! -s "$READER_LOG" ;;
+        normalized)
+            grep -qx conform "$READER_LOG"
+            test "$(wc -l < "$READER_LOG")" -eq 1 ;;
+        once)
+            cmp "$READER_LOG" <(printf 'changed\nconform\n')
+            grep -qF 'source pixels differ from independent decode' once.log ;;
+    esac
+    "$rea" verify reel.mp4 "$mode/master.mov" --native |
+        jq -e '.exact and .matched_native_frames==48 and .matched_frames==48 and .timing_errors==0' >/dev/null
+    if [[ $mode != direct ]];then diff -qr direct "$mode";fi
+done
+mv reel.mp4 original.mp4
+"$rea" render direct -o replay.mov >/dev/null
+"$rea" verify original.mp4 replay.mov --native | jq -e '.exact and .matched_native_frames==48' >/dev/null
+echo 'PASS  Direct, normalized and retried imports match including the master and the source-free replay'
+
+: >"$READER_LOG"
+if MODE=persistent "$rea" decompose original.mp4 --measure-only -o bad >out 2>log;then
+    echo 'Accepted a persistent disagreement with the independent decoder' >&2;exit 1
+fi
+test ! -e bad
+# On retry the decoder and the temporary movie writer run concurrently.
+# Only the first mismatch must precede both of them.
+test "$(head -n 1 "$READER_LOG")" = changed
+cmp <(LC_ALL=C sort "$READER_LOG") <(printf 'changed\nchanged\nconform\n')
+test "$(grep -cF 'Using the normalized movie' log)" = 1
+grep -qF '"first_pixel_mismatch":10' log
+echo 'PASS  Persistent mismatch refused after one retry and nothing published'
+
+for name in turned upside variable;do
+    : >"$READER_LOG"
+    "$rea" decompose "$name.mp4" --measure-only -o "$name" >out 2>log || { cat log >&2;exit 1; }
+    cmp "$READER_LOG" <(printf 'conform\n')
+    if [[ $name == variable ]];then
+        jq -e '.variable' "$name/breakdown.json" >/dev/null
+    else
+        grep -qF 'Using the normalized movie' log
+    fi
+    MODE=normalized "$rea" decompose "$name.mp4" --measure-only -o "$name-base" >out 2>log ||
+        { cat log >&2;exit 1; }
+    diff -qr "$name-base" "$name"
+done
+echo 'PASS  Rotation and variable exposures retain the normalized display frames and clock'

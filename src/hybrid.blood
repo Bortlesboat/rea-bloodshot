@@ -134,7 +134,7 @@ pub fn reveal_plate(mut anchor: [u8], last: [u8], start: Drawing, end: Drawing, 
     }
 }
 
-pub fn extract_foreground(mut p: Project, mut source: bloodshot.VideoSource, key: u64, mut anchor: [u8])
+pub fn extract_foreground(mut p: Project, mut source: ImportReader, key: u64, mut anchor: [u8])
     -> bool needs { bloodshot.Host } fails { bloodshot.Error } {
     let first = p.plates[key]
     let end = first+1
@@ -154,7 +154,7 @@ pub fn extract_foreground(mut p: Project, mut source: bloodshot.VideoSource, key
         if i==first {
             for j in 0..anchor.len() { dst[j]=anchor[j] }
         } else {
-            read_frame(mut source,i,mut dst)?
+            source.read(i,mut dst)?
             let prev = draws.len()-1
             let shapes = foreground(dst,w,h,draws[prev].shapes)
             let d = Drawing { background:bg, shapes:move shapes, coverage:0.0, fitted:true }

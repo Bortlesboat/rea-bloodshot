@@ -112,7 +112,7 @@ priv struct Overlays {
 }
 
 priv fn separate_pan(p:Project,k:u64,o:Origin,stride:u64,mut strip:Vec<u8>,
-        mut src:bloodshot.VideoSource) -> Option<Overlays> needs {bloodshot.Host} fails {bloodshot.Error} {
+        mut src:ImportReader) -> Option<Overlays> needs {bloodshot.Host} fails {bloodshot.Error} {
     let w=p.clock.width
     let h=p.clock.height
     let start=p.plates[k]
@@ -125,11 +125,11 @@ priv fn separate_pan(p:Project,k:u64,o:Origin,stride:u64,mut strip:Vec<u8>,
     let pixels=std.bytes.Bytes.zeroed(src.info.frame_bytes())
     let first=std.bytes.Bytes.zeroed(src.info.frame_bytes())
     let frame=first.slice_mut(0,first.len())
-    read_frame(mut src,start,mut frame)?
+    src.read(start,mut frame)?
     let same=Vec.filled(w*h,true)
     for i in (start+1)..stop {
         let raw=pixels.slice_mut(0,pixels.len())
-        read_frame(mut src,i,mut raw)?
+        src.read(i,mut raw)?
         for j in 0..w*h {
             if raw[4*j+3]!=255 || frame[4*j+3]!=255 {return .None}
             if same[j] && raw.load_u32_le(4*j)!=frame.load_u32_le(4*j) {same[j]=false}
@@ -149,7 +149,7 @@ priv fn separate_pan(p:Project,k:u64,o:Origin,stride:u64,mut strip:Vec<u8>,
     let motion=false
     for i in start..stop {
         let raw=pixels.slice_mut(0,pixels.len())
-        read_frame(mut src,i,mut raw)?
+        src.read(i,mut raw)?
         let base=view_offset(o,p.poses[i].motion)
         for y in 0..h {
             let row=(y+base.y)*stride+base.x
@@ -187,7 +187,7 @@ priv fn separate_pan(p:Project,k:u64,o:Origin,stride:u64,mut strip:Vec<u8>,
     let samples=0u64
     for i in start..stop {
         let raw=pixels.slice_mut(0,pixels.len())
-        read_frame(mut src,i,mut raw)?
+        src.read(i,mut raw)?
         let base=view_offset(o,p.poses[i].motion)
         let patch=Silhouette {}
         for y in 0..h {

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Affinity must not make x264 choose a different thread count for a print.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+work="$(mktemp -d "$root/target/print-test.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/source"
+cat >"$work/source/main.blood" <<'BLOOD'
+namespace film
+
+priv fn draw(path:str) needs {bloodshot.Host,std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let spec=bloodshot.CanvasSpec.hd1080p60().with_size_px(bloodshot.EvenPx(640u32),bloodshot.EvenPx(360u32))
+    let opts=bloodshot.RenderOptions {format:.Mp4H264,backend:.Ffmpeg,crf:12u8,
+        print_roll:true,keyframe_interval:24u32}
+    let enc=bloodshot.Encoder.open(path,spec,[],opts)?
+    let buf=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let p=buf.slice_mut(0,buf.len())
+    for f in 0..48 {
+        for y in 0..360 {
+            for x in 0..640 {
+                let k=(y*640+x)*4
+                p[k]=((x+f*5)%256).to_u8()
+                p[k+1]=((y+3*f)%256).to_u8()
+                p[k+2]=if (x+2*y+7*f)%83<28 {231u8} else {12u8}
+                p[k+3]=255u8
+            }
+        }
+        enc.write_frame(p) catch {e=>{enc.abort();fail e}}
+    }
+    enc.close()?
+}
+
+pub fn main() -> u8 {
+    provide {bloodshot.FilmHost} {
+        let args=std.os.args()
+        if args.len()!=1 {return 2u8}
+        draw(args[0]) catch {e=>{std.sys.Stdio.eprintln(e.detail);return 1u8}}
+        0u8
+    }
+}
+BLOOD
+"$root/rea" direct "$work/source" --build-to "$work/print"
+cd "$work"
+# Restrict the second process to one CPU from the caller's actual allowance.
+cpus=$(awk '/^Cpus_allowed_list:/ { print $2 }' "/proc/$$/status")
+cpu=${cpus%%[-,]*}
+[[ $cpu =~ ^[0-9]+$ ]]
+./print all.mp4
+taskset -c "$cpu" ./print single.mp4
+cmp all.mp4 single.mp4
+LC_ALL=C grep -aqF ' threads=12 lookahead_threads=2 ' all.mp4
+ffprobe -v error -select_streams v:0 -count_frames -show_entries \
+    stream=codec_name,width,height,pix_fmt,r_frame_rate,nb_read_frames,time_base -of json all.mp4 |
+    jq -e '.streams[0] | .codec_name=="h264" and .pix_fmt=="yuv420p" and .width==640 and .height==360 and
+        .r_frame_rate=="60/1" and .time_base=="1/60000" and .nb_read_frames=="48"' >/dev/null
+echo "PASS  Bloodshot H.264 print matched on CPU sets $cpus and $cpu (48 frames)"

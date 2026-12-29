@@ -293,7 +293,7 @@ priv fn save_stills(dir:str,r:ShotRange,i:u64,image:[u8]) needs {std.sys.Fs} fai
     if i+1==r.end {write_new("$dir/frames/${r.number}-last.png",image)?}
 }
 
-priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:bloodshot.VideoSource,
+priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:ImportReader,
     mut reader:bloodshot.SceneReader,mut work:std.bytes.Bytes,mut cache:PlateCache,mut held:Vec<u8>,
     mut report:Breakdown,mut pairs:Vec<Pair>,shot:ShotRange,first:u64,count:u64)
     needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
@@ -306,7 +306,7 @@ priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:bloodshot.VideoSource,
         let boundary=i==shot.start || i==shot.key || i+1==shot.end
         pairs[offset].preview=if schedule_preview(film.rig.project.poses.len(),i,boundary) {.Some(i)} else {.None}
         let raw=pairs[offset].source.items.slice_mut(0,frame_bytes)
-        read_frame(mut src,i,mut raw)?
+        src.read(i,mut raw)?
         pairs[offset].still=boundary
         if i==shot.start {report.looks.push(appearance(raw,w,h))}
         let candidate=film.rig.project.poses[i]
@@ -334,7 +334,7 @@ priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:bloodshot.VideoSource,
 }
 
 /// Record a base render and only the data required to recover the remaining pixels.
-pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodshot.VideoSource, hashes: Vec<str>, samples: Vec<Observation>,
+pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: ImportReader, samples: Vec<Observation>,
     mut report: Breakdown, mut previews: Vec<Preview>) needs { std.tasks.Tasks, std.sys.Fs, bloodshot.Host, ui.WindowHost, bloodshot.TextHost } fails { bloodshot.Error } {
     let spec = viewport(film)?
     let reader = bloodshot.SceneReader.open(film, spec)?
@@ -357,7 +357,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodsho
     for j in 0..film.rig.project.cuts.len() {
         let number = j + 1
         let start = film.rig.project.cuts[j]
-        let end = film.rig.project.cuts.get_cloned(number) ?? hashes.len()
+        let end = film.rig.project.cuts.get_cloned(number) ?? src.hashes.len()
         let mark = report.review.shots[j]
         let key = mark.key ?? start
         let range=ShotRange {number,start,end,key}
@@ -398,7 +398,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: bloodsho
                     .Err(e)=>fail bloodshot.err(.Verify,"frame $i: ${e.detail}")
                 }
                 save_stills(dir,range,i,metric.still.view_of())?
-                report.frames.push(record_pair(archive,i,film.rig.project.clock,metric,hashes[i],samples[i])?)
+                report.frames.push(record_pair(archive,i,film.rig.project.clock,metric,src.hashes[i],samples[i])?)
                 if metric.preview is .Some(item) {
                     check_hold(item,report.frames)?
                     previews.push(move item)
