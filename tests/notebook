@@ -166,13 +166,35 @@ echo 'PASS  explicit original, variable clock, all picture roles, alternate keys
 
 # A fractional display scale must not pad an embedded key beyond its true
 # raster. This image used to contain three invisible rows below the page clip.
-ff -f lavfi -i 'color=navy:s=1920x1080:r=24' -vf drawbox=y=1074:w=iw:h=6:c=white:t=fill \
-    -frames:v 1 -c:v png -threads 1 one.mov
-rea decompose one.mov --measure-only --bgra -o one
-rea pdf one --story --dpi 288 -o one.pdf
+# Pick an interior picture with a unique marker. Falling back to the first,
+# default or last picture must fail even when the PDF dimensions still match.
+ff -f lavfi -i 'color=navy:s=1920x1080:r=24' \
+    -vf "drawbox=y=1074:w=iw:h=6:c=white:t=fill,drawbox=w=128:h=64:c=yellow:t=fill:enable='eq(n,1)'" \
+    -frames:v 5 -c:v png -threads 1 one.mov
+rea decompose one.mov --cuts 0 --measure-only --bgra -o one
+rea review one --reader text -o page
+jq '.answers[0].changes={"key":1}' page/review_answers.json >page.json
+rea apply-review one --source one.mov page.json -o chosen
+if cmp -s one/frames/1-key.png chosen/frames/1-key.png; then
+    echo 'The alternate key must differ from the default' >&2
+    exit 1
+fi
+rea pdf one --source one.mov --reviewed chosen --story --dpi 288 -o one.pdf
 test "$(grep -acE '^ +/Width 1920$' one.pdf)" = 1
 test "$(grep -acE '^ +/Height 1080$' one.pdf)" = 1
-echo 'PASS  story copy embeds the chosen 1920 by 1080 image without edge padding'
+ff -i one.mov -vf 'select=eq(n\,1)' -frames:v 1 -threads 1 -pix_fmt rgb24 -f rawvideo key.rgb
+uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB - <<'PY'
+from pathlib import Path
+import zlib
+
+doc = Path("one.pdf").read_bytes()
+image = doc.split(b"/Subtype /Image")
+assert len(image) == 2
+pixels = zlib.decompress(image[1].split(b"\nstream\n", 1)[1])
+assert len(pixels) == 1920 * 1080 * 3
+assert pixels == Path("key.rgb").read_bytes()
+PY
+echo 'PASS  story copy embeds the selected 1920 by 1080 source frame without edge padding'
 rm original.mov take/master.mov
 sha256sum take/{breakdown,review,production,scene}.json take/frames/* >original.sha
 jq '.shots[0].key=null | .shots[1].key=5 | .shots[2].key=11' notes.json >edit.json

@@ -103,7 +103,8 @@ echo 'PASS  Rotation and variable exposures retain the normalized display frames
 
 # A color-managed reader must not reinterpret the measurement bytes. Check
 # the tags on the generated sources first. A dropped tag is a false positive.
-for spec in 'pq bt2020 smpte2084 bt2020nc yuv420p10le' \
+for spec in 'tagged bt709 bt709 bt709 yuv420p' \
+            'pq bt2020 smpte2084 bt2020nc yuv420p10le' \
             'hlg bt2020 arib-std-b67 bt2020nc yuv420p' \
             'wide bt2020 bt2020-10 bt2020nc yuv420p10le' \
             'srgb bt709 iec61966-2-1 bt709 yuv420p'; do
@@ -113,6 +114,18 @@ for spec in 'pq bt2020 smpte2084 bt2020nc yuv420p10le' \
         -x264-params "colorprim=$primaries:transfer=$transfer:colormatrix=$matrix" "$name.mp4"
     : >"$READER_LOG"
     "$rea" remake "$name.mp4" --native -o "$name" >out 2>log || { cat log >&2;exit 1; }
+    if [[ $name == tagged ]]; then
+        # BT.709 can also take the direct path. Check both reads against
+        # the same tagged source, including all native planes below.
+        grep -qF 'Verified 12 pictures directly with Bloodshot VideoSource' log
+        test ! -s "$READER_LOG"
+        MODE=normalized "$rea" decompose "$name.mp4" --measure-only -o "$name-forced" >out 2>log
+        for dir in "$name" "$name-forced";do
+            jq -e '(.frames | length)==12 and all(.frames[]; .source_sha256 | test("^[0-9a-f]{64}$"))' "$dir/breakdown.json" >/dev/null
+            jq -er '.frames[].source_sha256' "$dir/breakdown.json" >"$dir.sha"
+        done
+        cmp "$name.sha" "$name-forced.sha"
+    fi
     cmp "$READER_LOG" <(printf 'conform\n')
     for file in "$name.mp4" "$name/master.mov";do
         ffprobe -v error -select_streams v:0 -of json \
@@ -124,4 +137,4 @@ for spec in 'pq bt2020 smpte2084 bt2020nc yuv420p10le' \
         jq -e '.exact and .color_matches and .matched_frames==12 and .timing_errors==0 and
             .native_metadata_matches and .matched_native_frames==12' >/dev/null
 done
-echo 'PASS  PQ, HLG, wide SDR and sRGB retain their planes, comparison bytes and original color tags'
+echo 'PASS  BT.709, PQ, HLG, wide SDR and sRGB retain their planes, comparison bytes and original color tags'
