@@ -5,12 +5,25 @@ root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rea-doctor-test.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
-mkdir scripts bin
+mkdir scripts bin baku src
 cp "$root/rea" .
-cp "$root/scripts/doctor" scripts/
+cp "$root/src/main.blood" src/
+cp "$root/scripts/doctor" "$root/scripts/setup-speech" scripts/
+cp "$root/baku/host" "$root/baku/revision" baku/
 # No build scripts, target directory, Rust installation or network required.
-./rea help doctor >help
-./rea doctor --help | cmp - help
+./rea --help >catalog
+grep -Fq 'rea direct DIRECTORY' catalog
+./rea -h | cmp - catalog
+./rea help | cmp - catalog
+./rea | cmp - catalog
+if [[ -x "$root/target/rea" && "$root/target/rea" -nt "$root/src/main.blood" ]]; then "$root/target/rea" --help | cmp - catalog; fi
+for topic in doctor setup stack setup-speech setup-ocr setup-tools direct baku e2e; do
+    ./rea help "$topic" >help
+    grep -Fq "./rea $topic" help
+    ./rea "$topic" --help | cmp - help
+    ./rea "$topic" -h | cmp - help
+    test ! -e target
+done
 if ./rea doctor --download >result 2>&1; then exit 1; fi
 grep -q Usage result
 printf 'authored\n' >a.out
@@ -27,4 +40,4 @@ chmod 700 bin/cc
 if PATH="$PWD/bin:$PATH" REA_NATIVE=dummy ./rea doctor >result 2>&1; then exit 1; fi
 grep -q 'Cannot compile and link C' result
 test ! -e target && test "$(cat a.out)" = authored
-echo 'PASS  Pre-install diagnostics, no bootstrap, override privacy and failed linker'
+echo 'PASS  Nine help topics and pre-install diagnostics, no bootstrap, override privacy and failed linker'

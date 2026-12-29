@@ -722,10 +722,12 @@ fi
 # Optional full-resolution proof, including both tile orientations and a
 # take long enough to cross the two-second camera anchor boundaries twice.
 if [[ "${REA_TEST_LARGE:-0}" = 1 ]]; then
+    # Parallel x264 produced different decoded pixels on the 301-frame
+    # fixture with the same input. Fix the encoder for these source rolls.
     for row in 'hd 1920x1080 4' 'uhd 3840x2160 4' 'wide 3974x450 4' 'tall 336x4194 4' 'extended 320x180 301'; do
         read -r id size count <<<"$row"
         ff -f lavfi -i "testsrc2=size=$size:rate=60000/1001" -frames:v "$count" \
-            -c:v libx264 -threads 2 -pix_fmt yuv420p -color_primaries bt709 -colorspace bt709 -color_trc bt709 "$id.mp4"
+            -c:v libx264 -threads 1 -pix_fmt yuv420p -color_primaries bt709 -colorspace bt709 -color_trc bt709 "$id.mp4"
         check "$id" "$id.mp4"
     done
     # The rectangle straddles both horizontal and vertical view boundaries.

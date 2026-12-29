@@ -1,5 +1,27 @@
 # Verification
 
+## Release check, 29 December 2026
+
+This run used [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), [Bloodshot `d6b6e12`](https://github.com/anomalyco/bloodshot/tree/d6b6e12f60047de4d49b16e6f19fad0795b903d5), the [compiler compatibility patch](../scripts/blood-0.0.26.patch) and [Baku `cb5f5b7`](https://github.com/anomalyco/baku/tree/cb5f5b730f49598cbdf38acc45c0702b3e728755). The host was Ubuntu 24.04 x86-64 with software Vulkan. These are engineering checks on known material. See the [two-command test plan](../films/two-renders/production.md) for the separate comparison with Rea Video.
+
+| Check | Observed result |
+| --- | --- |
+| Installation | A new cache and checkout built the toolchain at Bloodshot `7e6d4b0`. The same isolated installation upgraded to `d6b6e12` and evaluated three poses, including an out-of-order seek. |
+| [First render](../README.md#run-the-included-example) | The exact README recipe produced four shots, 96 matches, no timing errors, an offline report and a PNG. |
+| [Native checks](../tests/release) | No lint findings. All 189 cases passed in each build profile. The [help check](../tests/help) exercised each of the 31 reference command names. |
+| [Complete upstream suite](../tests/engine) | 3,217 of 3,217 Bloodshot tests and eight frame-integration checks passed. The five simulations that exceed the newer VM's step budget also passed unchanged with the original compiler. See [scheduling and compiler details](commands.md#reproduce-the-checks). |
+| Release with both speech flags | The native and optional local speech checks, OCR, timed edits, lossless delivery, malformed inputs and codec tests passed. Independent decodes checked 896 frames across 46 masters. All 46 `VIDEO.md` files validated. |
+| [Motion](#motion-before-recovery) | The final full-viewport readback preserved all 66 measurement ledgers byte for byte across 7,488 frames. A corrupt digest on a held exposure fails the preview instead of silently reusing the picture. |
+| [Comparison rehearsal](../films/two-renders/) | Both commands received the same four-second, 960 × 540 source. Before encoding, 14 of 96 Bloodshot drawings matched it exactly. In a separate recovery run, all 96 display frames and all 96 native YUV frames matched. The preview made from that full project matched the timed drawing MP4 byte for byte. |
+
+Run `REA_TEST_NATIVE_ASR=1 REA_TEST_ASR=1 ./tests/release` and `./tests/engine` to repeat the software checks. After the full run, the [guide check](../tests/guide.py) passed on a clean archive and rejected deliberately broken path and section links. A clean directory test exercised the top-level help, nine setup and authoring help topics and an offline doctor pass without installing anything.
+
+An early scroll test left eight pixels to recover in an editable strip. The revised scroll fit passed the independent editor check. A proposed shortcut suppressed three genuine motion changes on one clip. We removed it before repeating the 66-clip run. A first version of the held-frame test put `--preview` before the output option. The corrected invocation is exercised by [the anchor tests](../tests/anchors).
+
+Two release runs needed different correction byte counts on the 301-frame fixture. Four repetitions of the raw generator agreed. With two x264 threads, three compressed streams agreed and the fourth differed. All four single-thread encodes agreed. Feeding the same file to both renderer revisions produced identical scene and measurement data. We pinned one encoder thread for the five large test inputs and repeated all five, including the long clip. All 317 decoded and native pictures verified. Production trials still use the same four-CPU set per tool and reject a change in output bytes.
+
+The first 720p edit held the end of its opening shot still for 32 frames. The revised move passed strict picture and sound checks with no frozen spans or flash violations. The audit still flagged two small regions on moving reflections. Editing the launcher during that export interrupted manifest creation after the audit. We repeated the checks on the same MP4, verified the original audit bytes and changed the launcher to read the full export block before starting. The [delivery check](../films/two-renders/checks/README.md#check-the-export) compared 1,200 projected views, checked 11 reverse seeks and rejected swapped panels, reversed stereo and a one-frame audio delay in separate fault tests. The procedural Sprout rehearsal also passed from source generation through the encoded delivery checks, without private artwork.
+
 ## Motion before recovery
 
 The [motion ledger](benchmarks/motion.jsonl) covers the same 66 short development inputs as the [cut test](benchmarks/transitions.jsonl). Join by `sha256`. All three passes ran `decompose --measure-only --bgra` on the same source bytes with identical shot starts. These figures compare three versions of Rea for Bloodshot. They do not measure Rea Video. The inputs were available during development.
@@ -35,8 +57,8 @@ The [command comparison](coverage.md) covers the 31 operations in the [reference
 | Component | Tested version |
 | --- | --- |
 | [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.26) | 0.0.26, build `9278c48e`, standard store `33f2e756`. [Checksums](../scripts/verify-stack) cover the installed compiler and standard store. |
-| [Bloodshot](https://github.com/anomalyco/bloodshot/commit/a0e34e959f83c9c9d247c6f54af42f0af7d05e93) | `a0e34e9` with the [compatibility patch](../scripts/blood-0.0.26.patch). Its pristine package and test baseline use the upstream compiler. |
-| Earlier measurements | The first client build used [`42cafd5`](https://github.com/anomalyco/bloodshot/commit/42cafd5c05f8cd4dd032bab538492c7f4bffd48c). The comparison films and initial restoration used Blood 0.0.25. With the new compiler, the first restoration check reproduced the master of *The Last Light* on [`a9178bf`](https://github.com/anomalyco/bloodshot/commit/a9178bfee39cf7964733a990a3072edc510b8f4f). |
+| [Bloodshot](https://github.com/anomalyco/bloodshot/commit/d6b6e12f60047de4d49b16e6f19fad0795b903d5) | `d6b6e12` with the [compatibility patch](../scripts/blood-0.0.26.patch). Its pristine package and test baseline use the upstream compiler. |
+| Earlier measurements | The older workflow measurements used [`a0e34e9`](https://github.com/anomalyco/bloodshot/commit/a0e34e959f83c9c9d247c6f54af42f0af7d05e93). The first client build used [`42cafd5`](https://github.com/anomalyco/bloodshot/commit/42cafd5c05f8cd4dd032bab538492c7f4bffd48c). The comparison films and initial restoration used Blood 0.0.25. With the new compiler, the first restoration check reproduced the master of *The Last Light* on [`a9178bf`](https://github.com/anomalyco/bloodshot/commit/a9178bfee39cf7964733a990a3072edc510b8f4f). |
 | [Baku](https://github.com/anomalyco/baku/commit/cb5f5b730f49598cbdf38acc45c0702b3e728755) | `cb5f5b7`. Its standalone CLI uses Blood 0.0.23 in isolation. Rea uses the SDK with 0.0.26. |
 | [Rea Video](https://github.com/JuneYaooo/rea-video/commit/fc2879f92e7392311aa312bbba2fe5c1a7c30362) | `fc2879f`. Used only by the external comparison runner. |
 | Host | Ubuntu 24.04 x86-64 on an eight-vCPU AMD EPYC 9554P guest. The media environment reported FFmpeg `n8.1.4-49-gaa9f7a5289`. |

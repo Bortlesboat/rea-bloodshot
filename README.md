@@ -15,12 +15,13 @@ Use Ubuntu 24.04 x86-64 with a C and C++ toolchain, a linker and current APT ind
 ```sh
 git clone https://github.com/blooplabs-ai/rea-bloodshot.git
 cd rea-bloodshot
+./rea --help
 ./rea doctor
 ./rea setup
 ./rea stack
 ```
 
-The repository is private. Use a GitHub account with access. From an existing checkout start with `./rea doctor`. The doctor checks your machine offline. Setup needs the network. The stack check prints the pins and evaluates three poses, including a reverse seek. The core renderer runs locally without a service account.
+The repository is private. Use a GitHub account with access. From an existing checkout start with `./rea doctor`. The command list, `./rea help direct` and `./rea doctor` work offline before installation. Setup needs the network. The stack check prints the pins and evaluates three poses, including a reverse seek. The core renderer runs locally without a service account.
 
 ### Run the included example
 

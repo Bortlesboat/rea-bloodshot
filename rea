@@ -3,12 +3,36 @@
 set -euo pipefail
 umask 077
 root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+# These commands run in the launcher. Help must work on a fresh clone
+# before setup is allowed to download tools or compile a film.
+if [[ $# == 2 && ( $1 == help || $2 == --help || $2 == -h ) ]]; then
+    topic=$1
+    if [[ $1 == help ]]; then topic=$2; fi
+    case "$topic" in
+        doctor) exec "$root/scripts/doctor" --help ;;
+        baku) exec "$root/baku/host" --help ;;
+        setup-speech) exec "$root/scripts/setup-speech" --help ;;
+        setup) usage='setup
+Build the pinned Blood, Baku and Bloodshot stack. Run ./rea doctor first. Setup needs the network.' ;;
+        setup-ocr) usage='setup-ocr
+Install local OCR tools for reading lettering in a take.' ;;
+        setup-tools) usage='setup-tools
+Install optional analysis and interchange dependencies in target/studio.' ;;
+        stack) usage='stack
+Verify the installed compiler and native host, then evaluate three poses including a reverse seek.' ;;
+        direct) usage='direct DIRECTORY [--build|--build-to FILE|--dev|--shot-map|--test|--check|--lint] [--] [film arguments]
+Compile a trusted Bloodshot scene. Media paths are relative to DIRECTORY.
+Use --shot-map with a film that exports build_scene(). For example,
+  ./rea direct examples/original --shot-map' ;;
+        e2e) usage='e2e [--keep] [--film]
+Verify generated movie fixtures. --film also checks the compiled editor. --keep retains the files.' ;;
+        *) usage='' ;;
+    esac
+    if [[ -n "$usage" ]]; then printf 'Usage: ./rea %s\n' "$usage"; exit 0; fi
+fi
 if [[ ${1:-} == doctor ]]; then
     shift
     exec "$root/scripts/doctor" "$@"
-fi
-if [[ $# == 2 && $1 == help && $2 == doctor ]]; then
-    exec "$root/scripts/doctor" --help
 fi
 if [[ ${1:-} == setup-speech ]]; then
     shift
@@ -25,6 +49,14 @@ fi
 # Bootstrap before sourcing the Bloodshot environment. The upstream Baku
 # host has a different compiler pin and must never inherit our clang wrapper.
 prefix="$root/target/baku-$(cat "$root/baku/revision")"
+# Read the literal help block from the same source as the native command
+# on an uninstalled checkout. Never evaluate its contents as shell code.
+if [[ ! -f "$prefix/checksums" && ( $# == 0 || ( $# == 1 && ( $1 == --help || $1 == -h || $1 == help ) ) ) ]]; then
+    exec awk '/^priv const HELP: str = """$/ {body=1; next}
+        body && /^    """$/ {finished=1; exit}
+        body {sub(/^    /,""); print}
+        END {if (!finished) exit 2}' "$root/src/main.blood"
+fi
 if [[ ${1:-} == setup || ! -f "$prefix/checksums" ]]; then
     "$root/baku/setup" >&2
 fi
