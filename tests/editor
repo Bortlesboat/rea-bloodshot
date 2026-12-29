@@ -100,6 +100,12 @@ test "$(head -c4 book.pdf)" = '%PDF'
 grep -aqF '/ToUnicode' book.pdf
 ok printed '.pages==2'
 printf '%s  book.pdf\n' "$(jq -r .sha256 printed)" | sha256sum --check -
+"$rea" pdf take --reviewed final --story --title 'Approved keys' -o director.pdf >director
+ok director '.pages==2'
+printf '%s  director.pdf\n' "$(jq -r .sha256 director)" | sha256sum --check -
+"$rea" pdf take --reviewed final --story --title 'Approved keys' -o again.pdf >director
+cmp director.pdf again.pdf
+reject pdf take --story --story -o bad
 reject pdf take -o book.pdf
 reject pdf take --dpi 0 -o bad
 reject pdf take --dpi 601 -o bad

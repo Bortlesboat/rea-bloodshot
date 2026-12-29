@@ -281,9 +281,11 @@ A `--measure-only` take keeps each shot's first, chosen and last frame. Choosing
 ```sh
 ./rea decompose input.mp4 --measure-only --cuts 0 -o compact
 ./rea correct compact s0 --set key=5 --source input.mp4 -o revised
-./rea pdf compact --reviewed revised --source input.mp4 -o revised.pdf
+./rea pdf compact --reviewed revised --source input.mp4 --story -o revised.pdf
 ./rea moments compact --reviewed revised --pictures --source input.mp4 -o moments
 ```
+
+The `--story` PDF gives the chosen frame most of the page. The small marks under the picture are reviewed cues. The blue mark is the key. Both follow presentation time, including held exposures. Omit `--story` for the three pictures and the reconstruction statistics.
 
 Use `--source` with `index`, `apply-review`, `correct`, `review --reader pictures`, `moments --pictures`, `videomd -o DIR` or `pdf`. Rea never follows a filename recorded by another editor. It verifies the file's SHA-256 and clock, compares each selected frame's decoded pixels with its import hash and checks the file again before publishing. Moving the original is fine. A re-encode, changed timing or even a metadata edit fails. The source is read locally. The project and its saved pictures stay unchanged. The new package can include full-resolution stills, so share it only with people authorized to see them.
 

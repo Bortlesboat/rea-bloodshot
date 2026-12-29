@@ -163,6 +163,16 @@ reject moments forged --reviewed decisions --source original.mov --pictures
 grep -q -- 'differs at frame 5' err
 sha256sum --check --quiet compact.sha
 echo 'PASS  explicit original, variable clock, all picture roles, alternate keys and altered input refusal'
+
+# A fractional display scale must not pad an embedded key beyond its true
+# raster. This image used to contain three invisible rows below the page clip.
+ff -f lavfi -i 'color=navy:s=1920x1080:r=24' -vf drawbox=y=1074:w=iw:h=6:c=white:t=fill \
+    -frames:v 1 -c:v png -threads 1 one.mov
+rea decompose one.mov --measure-only --bgra -o one
+rea pdf one --story --dpi 288 -o one.pdf
+test "$(grep -acE '^ +/Width 1920$' one.pdf)" = 1
+test "$(grep -acE '^ +/Height 1080$' one.pdf)" = 1
+echo 'PASS  story copy embeds the chosen 1920 by 1080 image without edge padding'
 rm original.mov take/master.mov
 sha256sum take/{breakdown,review,production,scene}.json take/frames/* >original.sha
 jq '.shots[0].key=null | .shots[1].key=5 | .shots[2].key=11' notes.json >edit.json

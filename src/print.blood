@@ -1,7 +1,36 @@
 namespace rea
 
+// Place reviewed cues on the take clock. Variable exposures keep their
+// actual durations and a single exposure starts at the left edge.
+priv fn cue_position(s:Beat,ns:u64) -> f64 {
+    if ns<=s.start_ns || s.end_ns<=s.start_ns {return 0.0}
+    if ns>=s.end_ns {return 1.0}
+    (ns-s.start_ns).to_f64()/(s.end_ns-s.start_ns).to_f64()
+}
+
+priv fn story_still(mut p:PrintPage,s:Beat,key:u64,dir:str,dpi:u64,events:Vec<Moment>,width:u64,height:u64)
+    needs {Paper} fails {bloodshot.Error} {
+    let h=std.f64.min(298.0,509.0*height.to_f64()/width.to_f64())
+    let c=p.c
+    still_on_page(c,"$dir/frames/${p.shot}-key.png",43.0,p.top,509.0,h,dpi)?
+    let y=p.top+h+13.0
+    panel(c,43.0,y,509.0,1.25,PAGE_LIGHT)
+    let ns=s.start_ns
+    for m in events {
+        if m.kind=="reviewed" {panel(c,43.0+507.0*cue_position(s,m.time_ns),y-2.0,1.6,5.5,PAGE_MUTED)}
+        if m.kind=="key" {ns=m.time_ns}
+    }
+    panel(c,43.0+505.0*cue_position(s,ns),y-5.0,4.0,11.0,PAGE_BLUE)
+    let grey=PrintType {size:8.1,bold:true,rgb:PAGE_MUTED}
+    line_at(c,"FIRST    /    F${s.start}",43.0,y+10.0,136.0,grey)?
+    line_at(c,"KEY    /    F$key    ·    ${stamp(ns)}",179.0,y+10.0,237.0,
+        PrintType {align:1,size:8.6,bold:true,rgb:PAGE_BLUE})?
+    line_at(c,"LAST    /    F${s.end-1}",416.0,y+10.0,136.0,PrintType {align:2,..grey})?
+    p.top=y+35.0
+}
+
 priv fn print_shot(mut p:PrintPage,s:Beat,b:Shot,key:u64,dir:str,dpi:u64,row:Map<str,std.json.Value>,events:Vec<Moment>,
-    width:u64,height:u64) needs {Paper} fails {bloodshot.Error} {
+    width:u64,height:u64,story:bool) needs {Paper} fails {bloodshot.Error} {
     let c=p.c
     let fallback=if b.label.is_empty() {s.role_hint.clone()} else {b.label.clone()}
     let label=string_field(row,"label") ?? fallback
@@ -15,21 +44,25 @@ priv fn print_shot(mut p:PrintPage,s:Beat,b:Shot,key:u64,dir:str,dpi:u64,row:Map
     // leave room under portrait frames for speech, holds and cues.
     let rows=events.len()-3
     p.dense=rows>10
-    let cap=if rows>14 {194.0} else if rows>12 {218.0} else {244.0}
-    let height_pt=std.f64.clamp(163.0*height.to_f64()/width.to_f64(),72.0,cap)
-    let frames=[s.start,key,s.end-1]
-    for j in 0..3 {
-        let x=43.0+j.to_f64()*173.0
-        let filename=["first","key","last"][j]
-        let heading=["FIRST","KEY","LAST"][j]
-        let color=if j==1 {PAGE_BLUE} else {PAGE_MUTED}
-        panel(c,x,p.top,163.0,height_pt,0xf1f5fa)
-        still_on_page(c,"$dir/frames/${p.shot}-$filename.png",x,p.top,163.0,height_pt,dpi)?
-        line_at(c,"$heading    /    F${frames[j]}",x,p.top+height_pt+5.0,163.0,
-            PrintType {align:1,size:8.3,bold:true,rgb:color})?
+    if story {
+        story_still(mut p,s,key,dir,dpi,events,width,height)?
+    } else {
+        let cap=if rows>14 {194.0} else if rows>12 {218.0} else {244.0}
+        let height_pt=std.f64.clamp(163.0*height.to_f64()/width.to_f64(),72.0,cap)
+        let frames=[s.start,key,s.end-1]
+        for j in 0..3 {
+            let x=43.0+j.to_f64()*173.0
+            let filename=["first","key","last"][j]
+            let heading=["FIRST","KEY","LAST"][j]
+            let color=if j==1 {PAGE_BLUE} else {PAGE_MUTED}
+            panel(c,x,p.top,163.0,height_pt,0xf1f5fa)
+            still_on_page(c,"$dir/frames/${p.shot}-$filename.png",x,p.top,163.0,height_pt,dpi)?
+            line_at(c,"$heading    /    F${frames[j]}",x,p.top+height_pt+5.0,163.0,
+                PrintType {align:1,size:8.3,bold:true,rgb:color})?
+        }
+        p.top+=height_pt+27.0
     }
-    p.top+=height_pt+27.0
-    let narrative=string_field(row,"action") ?? b.evidence.clone()
+    let narrative=string_field(row,"action") ?? (if story {""} else {b.evidence.clone()})
     paragraph(mut p,narrative,PrintType {size:10.9,bold:true,wrap:true})?
     for pair in ["spoken Speech","pose Pose","gaze Gaze","contact Contact","occlusion Occlusion",
         "camera Camera","transition Transition","medium Medium","origin Origin","certainty Certainty",
@@ -39,13 +72,17 @@ priv fn print_shot(mut p:PrintPage,s:Beat,b:Shot,key:u64,dir:str,dpi:u64,row:Map
             paragraph(mut p,"${item[1]}    /    $detail",PrintType {size:9.2,rgb:PAGE_MUTED,wrap:true})?
         }
     }
-    p.top+=4.0
-    let route=string_field(row,"route") ?? s.route.clone()
-    let match_text="${s.base_exact} of ${s.end-s.start} exact before recovery    ·    ${plan_percent(s.changed_fraction)} of pixels corrected"
-    paragraph(mut p,"Rebuild    /    $route    ·    $match_text",PrintType {size:8.7,rgb:PAGE_BLUE,bold:true,wrap:true})?
-    paragraph(mut p,b.motion,PrintType {size:8.7,rgb:PAGE_MUTED,wrap:true})?
+    if !story {
+        p.top+=4.0
+        let route=string_field(row,"route") ?? s.route.clone()
+        let match_text="${s.base_exact} of ${s.end-s.start} exact before recovery    ·    ${plan_percent(s.changed_fraction)} of pixels differ"
+        paragraph(mut p,"Rebuild    /    $route    ·    $match_text",PrintType {size:8.7,rgb:PAGE_BLUE,bold:true,wrap:true})?
+        paragraph(mut p,b.motion,PrintType {size:8.7,rgb:PAGE_MUTED,wrap:true})?
+    }
     p.top+=6.0
-    for mark in events {print_evidence(mut p,mark)?}
+    for mark in events {
+        if !story || mark.kind!="plate turn" {print_evidence(mut p,mark)?}
+    }
 }
 
 priv fn print_pages(book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs,root:str,file:str,speech:Vec<Vec<Moment>>)
@@ -68,7 +105,7 @@ priv fn print_pages(book:Production,b:Breakdown,c:Clock,r:Revisions,o:BookArgs,r
         let key=chosen_key(row,shot)?
         let events=shot_events(c,b,shot,row,speech[j])?
         page.shot=j+1
-        print_shot(mut page,shot,b.shots[j],key,root,o.dpi,row,events,book.width,book.height)?
+        print_shot(mut page,shot,b.shots[j],key,root,o.dpi,row,events,book.width,book.height,o.story)?
     }
     Paper.page(pen)
     Paper.finish(pdf)

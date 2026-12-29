@@ -8,7 +8,7 @@ priv const NOTES_HELP:str="""
     rea memory TAKE [-o LEDGER.json]
     rea videomd TAKE -o DIR [--check]
     rea videomd PACKAGE --check | --check-index | --check-format
-    rea pdf TAKE -o FILE [--title TEXT] [--dpi 72..600] [--font FILE] [--speech SPEECH.json]
+    rea pdf TAKE -o FILE [--story] [--title TEXT] [--dpi 72..600] [--font FILE] [--speech SPEECH.json]
     rea moments TAKE -o DIR [--pictures]
     rea capsule TAKE -o BREAKDOWN.json [--keep-source-text]
     rea capsule-draft TAKE -o DIR [--name SLUG] [--keep-source-text]
@@ -17,6 +17,7 @@ priv const NOTES_HELP:str="""
 
     Reuse a saved history with --reviewed DIR or --reviewed decisions.json.
     Add --speech SPEECH.json to review, apply-review, correct, moments or pdf.
+    For a PDF with a large key picture, a timeline and no reconstruction metrics, use --story.
     --source ORIGINAL verifies and selects new stills from the file used at import.
     Use with apply-review, correct, pdf, review --reader pictures, moments --pictures
     or videomd -o DIR. This also works on a --measure-only take.
@@ -47,6 +48,7 @@ priv struct BookArgs {
     title:str="Shot review"
     name:str="rea-bloodshot"
     keep_text:bool=false
+    story:bool=false
     dpi:u64=192
     font:str=""
     speech:str=""
@@ -71,6 +73,7 @@ priv fn book_args(args:Vec<str>) -> BookArgs fails {bloodshot.Error} {
         if key=="--check" && cmd=="videomd" {o.external=true;i+=1;continue}
         if key=="--check-index" && cmd=="videomd" {o.index_only=true;i+=1;continue}
         if key=="--check-format" && cmd=="videomd" {o.format_only=true;i+=1;continue}
+        if key=="--story" && cmd=="pdf" {o.story=true;i+=1;continue}
         if key=="--pictures" && cmd=="moments" {o.pictures=true;i+=1;continue}
         if key=="--audio-previews" && cmd=="review" {o.previews=true;i+=1;continue}
         if key=="--standalone" && cmd=="review" {o.standalone=true;i+=1;continue}
@@ -273,6 +276,8 @@ priv fn book_cli(args:Vec<str>)
 }
 
 test "originals may be supplied only for picture exports" {
+    assert book_args(["pdf","take","-o","book.pdf","--story"])?.story
+    assert (try book_args(["review","take","-o","out","--story"])).is_err()
     assert book_args(["pdf","take","-o","book.pdf","--source","source.mp4"])?.source=="source.mp4"
     assert (try book_args(["videomd","portable","--check","--source","input"])).is_err()
     assert (try book_args(["moments","take","-o","out","--source","input"])).is_err()
