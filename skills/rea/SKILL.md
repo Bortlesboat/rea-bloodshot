@@ -44,6 +44,11 @@ Decide whether the output is an exact copy of supplied picture data, an editable
 
 ## Build and prove
 
+### Compare first drawings
+
+- For a silent H.264 preview, use `./rea decompose VIDEO --measure-only --bgra -o TAKE` then `./rea code-remake TAKE --preview -o DRAFT`. Read `quality.json` before judging `drawing.mp4`. A hash match here proves the pre-encode drawing. Use a fresh recoverable take to produce a master.
+- For a paired test, use the [comparison procedure](../../films/two-renders/checks/README.md). Record the automatic route even if it declines. Time any manual routing command. Compare the uncorrected exports at matching presentation times. Keep the trial receipts and independently check the [numbers in the film](../../films/two-renders/README.md). Report the resolution, repetitions, timing spread and limits.
+
 ### Replace a moving subject
 
 1. Read [the timed patch workflow](../../docs/timed-patch.md). Verify any pattern in `cadence.json` against consecutive pictures. Preserve every timestamp, including held drawings.

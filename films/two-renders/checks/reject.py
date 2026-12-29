@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
-validate = runpy.run_path(str(root / "tests/paired_summary.py"))["validate"]
+verify = runpy.run_path(str(root / "films/two-renders/checks/check_pair.py"))
+validate = verify["reader"]["validate"]
 folder = Path(sys.argv[1])
 records = json.loads((folder / "runs.json").read_text())
-sha = json.loads((folder / "film.json").read_text())["input_sha256"]
+film = json.loads((folder / "film.json").read_text())
+sha = film["input_sha256"]
 validate(records, sha, False)
 mutations = {
     "incorrect tool": ("tool", "video"),
@@ -34,3 +36,25 @@ for test, (field, value) in mutations.items():
         continue
     raise SystemExit("accepted " + test)
 print(f"PASS  all {len(mutations)} inconsistent run sets rejected")
+series = {s: json.loads((folder / (s + "-frames.json")).read_text()) for s in verify["sides"]}
+claims = {
+    "median": ("median_s", -1),
+    "mean error": ("mae", -1),
+    "similarity": ("ssim", 2),
+    "run list": ("times", []),
+    "selected frame": ("worst_frame", -1),
+    "revision": ("revision", "broken"),
+    "shot evidence": ("evidence", {}),
+    "picture": ("sha256", "broken"),
+    "graph": ("errors", []),
+}
+verify["check_receipts"](film, records, series)
+for test, (field, value) in claims.items():
+    changed = copy.deepcopy(film)
+    changed["video"][field] = value
+    try:
+        verify["check_receipts"](changed, records, series)
+    except ValueError:
+        continue
+    raise SystemExit("accepted incorrect " + test)
+print(f"PASS  all {len(claims)} incorrect on-screen measurements rejected")

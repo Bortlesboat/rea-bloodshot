@@ -1,0 +1,112 @@
+namespace film
+
+priv fn range(m:Run)->str {
+    let low=m.times[0]
+    let high=low
+    for v in m.times {
+        low=std.num.min(low,v)
+        high=std.num.max(high,v)
+    }
+    if m.times.len()==1 {return "ONE REHEARSAL"}
+    "${fixed(low)} to ${fixed(high)} s"
+}
+
+priv fn similarity(x:f64)->str {
+    let value=(x.abs()*1000.0).round().to_u64()
+    let sign=if x<0.0 {"-"} else {""}
+    "${sign}${value/1000}.${three(value%1000)}"
+}
+
+priv fn reading(mut g:Glass,c:Cinema,m:Run,t:f64,j:u64,timing:bool,ceiling:f64) {
+    let k=j.to_f64()
+    let ink=accent(j)
+    let x=501.0+918.0*k
+    let amount=if timing {m.median_s} else {m.mae}
+    let text=if timing {"${fixed(m.median_s)} s"} else {fixed(m.mae)}
+    let a=lift(t,0.07,0.54)
+    let b=lift(t,0.18,0.83)
+    let alpha=lift(t,0.52,1.16)
+    let h=blend(562.0,522.0,b)
+    let guide=if timing {range(m)} else {"SSIM   ${similarity(m.ssim)}"}
+    let width=720.0
+    let start=x-width*0.5
+    let pt=std.num.min(175.0,795.0/c.roman.measure(text,1.0,-0.032))
+    g.glow(x,531.0,540.0,295.0,ink,0.099*b)
+    g.center(c.body,brand(j),x,340.0,52.0,ink,a)
+    g.text(c.roman,text,x,h,pt,-0.032*pt,0.5,PAPER,b)
+    g.flat(start,684.0,width,3.0,SILT,0.24)
+    let len=width*amount/ceiling*lift(t,0.26,1.27)
+    g.flat(start,680.0,len,10.0,ink,1.0)
+    flare(mut g,start+len,685.0,sin(phase(t,0.23,1.67)*0.5*TAU),ink)
+    g.text(c.mono,guide,x,756.0,37.0,1.0,0.5,ink,alpha)
+}
+
+pub fn results(mut g:Glass,c:Cinema,t:f64,timing:bool) {
+    let v=c.record.video
+    let b=c.record.bloodshot
+    let label=if timing {"Time to MP4"} else {"Distance from the source"}
+    let ceiling=std.num.max(0.00001,if timing {std.num.max(v.median_s,b.median_s)} else {std.num.max(v.mae,b.mae)})
+    let k=if timing {0.0} else {4.0}
+    let rank=if c.record.rehearsal {"REHEARSAL    /    ONE TRIAL"} else if timing {
+        "MEDIAN    /    ${c.record.runs} TRIALS EACH    /    CPU SET ${c.record.cpus}"
+    } else {"MEAN ABSOLUTE BGRA ERROR    /    96 FRAMES"}
+    air(mut g,t+28.0+k,0.83)
+    let z=1.039-0.092*phase(t,0.0,4.0)
+    g.cam=Camera {zoom:z}
+    g.text(c.mono,rank,960.0,67.0,30.0,2.2,0.5,SILT,1.0)
+    g.center(c.roman,label,960.0,183.0,115.0,PAPER,1.0)
+    g.flat(960.0,309.0,1.0,483.0,SILT,0.33)
+    reading(mut g,c,v,t,0,timing,ceiling)
+    reading(mut g,c,b,t,1,timing,ceiling)
+    let phrase=if timing {
+        if (v.median_s-b.median_s).abs()<0.01 {"The two paths took the same time."}
+        else if v.median_s<b.median_s {"Rea Video finished first."} else {"Rea for Bloodshot finished first."}
+    } else {
+        if (v.mae-b.mae).abs()<0.01 {"The drawings had comparable error."}
+        else {
+            let side=if v.mae<b.mae {0u64} else {1u64}
+            let percent=100.0*(1.0-std.num.min(v.mae,b.mae)/ceiling)
+            let lead=if percent>=1.0 && percent<99.5 {"${percent.round().to_u64()}% lower"} else {"lower"}
+            "${brand(side)} had $lead error."
+        }
+    }
+    let note=if timing {
+        if c.record.assisted {"Includes import, label change and rendering. Excludes setup and warmups."}
+        else {"Includes import and rendering. Setup and warmups excluded."}
+    } else {"Lower error is better. A perfect match scores 1.000 on SSIM."}
+    let reveal=lift(t,0.71,1.29)
+    g.center(c.body,phrase,960.0,898.0+(1.0-reveal)*16.0,56.0,PAPER,reveal)
+    g.center(c.body,note,960.0,993.0,39.0,SILT,reveal)
+    g.cam=Camera {}
+}
+
+pub fn signoff(mut g:Glass,c:Cinema,t:f64) {
+    air(mut g,36.0+t,0.48)
+    g.cam=Camera {zoom:0.942+0.108*phase(t,0.0,2.0)}
+    let e=lift(t,0.0,1.51)
+    let visible=sweep(t,0.0,0.42)
+    let enter=lift(t,0.0,1.05)
+    for j in 0..2 {
+        let k=if j==0 { -1.0} else {1.0}
+        let ink=accent(j)
+        let x=960.0+k*92.0
+        for n in 0..4 {
+            let gap=n.to_f64()*4.1
+            arc(mut g,x,369.0,193.0+gap,60.0+gap*0.5,k*(0.35+(1.0-e)*2.40),k*t,TAU,
+                if n==0 {4.0} else {1.35},ink,if n==0 {0.98} else {0.48},2.97*t)
+        }
+        let lx=x+k*168.0
+        let ly=369.0+52.0*k*k
+        g.glow(lx,ly,179.0,114.0,ink,0.22*enter)
+        flare(mut g,lx,ly,lift(t,0.63,1.02)*(1.0-lift(t,1.04,1.75)),ink)
+    }
+    g.center(c.roman,"Two renders",960.0,626.0+(1.0-visible)*32.0,152.0,PAPER,visible)
+    g.center(c.body,"One four-second film. Two offline code renderers.",960.0,808.0,45.0,PAPER,visible)
+    g.text(c.mono,"BLOOP LABS     /     MADE WITH BLOODSHOT",960.0,965.0,25.0,3.1,0.5,SILT,visible)
+    g.cam=Camera {}
+    g.flat(0.0,0.0,1920.0,1080.0,DARK,lift(t,1.78,2.0))
+}
+test "rounded measurements" {
+    assert similarity(0.9627)=="0.963" && similarity(1.0)=="1.000"
+    assert similarity(0.0041)=="0.004" && similarity(-0.345)=="-0.345"
+}

@@ -1,0 +1,240 @@
+namespace film
+
+// Each exposure is selected by its input ordinal at 24 Hz. The 60 Hz
+// presentation clock only animates the camera, labels and playheads.
+pub const FPS:u32=60u32
+pub const END:u64=2280
+pub const LENGTH:u64=96
+pub fn stamp(frame:u64)->u64 {bloodshot.frame_to_ns(frame,bloodshot.Fps(FPS))}
+pub fn ordinal(frame:u64)->u64 {((frame%240)*2)/5}
+pub fn two(x:u64)->str {if x<10 {"0$x"} else {"$x"}}
+pub fn three(x:u64)->str {if x<100 {"0${two(x)}"} else {"$x"}}
+pub fn fixed(x:f64)->str {
+    let n=(x*100.0).round().to_u64()
+    "${n/100}.${two(n%100)}"
+}
+pub fn prefix(s:str,n:u64)->str {
+    if n>=s.len {return s.clone()}
+    s[0..n]
+}
+@derive(std.Json)
+pub struct Evidence {
+    pub shots:u64
+    pub draw:Vec<str>=[]
+    pub anchors:Vec<u64>=[]
+    pub mesh:u64=0
+    pub tracked:u64=0
+    pub verified:u64=0
+}
+@derive(std.Json)
+pub struct Run {
+    pub revision:str
+    pub sha256:str
+    pub median_s:f64
+    pub mae:f64
+    pub ssim:f64
+    pub worst_frame:u64
+    pub errors:Vec<f64>
+    pub times:Vec<f64>
+    pub evidence:Evidence
+}
+@derive(std.Json)
+pub struct Record {
+    pub schema:str
+    pub rehearsal:bool
+    pub input_sha256:str
+    pub width:u64
+    pub height:u64
+    pub frames:u64
+    pub rate:str
+    pub runs:u64
+    pub cpus:str
+    pub assisted:bool
+    pub labels:Vec<str>
+    pub video:Run
+    pub bloodshot:Run
+}
+
+pub struct Stock {pub plate:bloodshot.VideoPlate,pub dates:Vec<u64>}
+pub struct Cinema {
+    pub filename:str
+    pub body:Type
+    pub roman:Type
+    pub mono:Type
+    pub record:Record
+    pub films:Vec<Stock>
+    pub ceiling:f64
+}
+pub fn accent(side:u64)->u32 {if side==0 {GOLD} else {CYAN}}
+pub fn brand(side:u64)->str {if side==0 {"Rea Video"} else {"Rea for Bloodshot"}}
+pub fn repo(side:u64)->str {if side==0 {"JuneYaooo/rea-video"} else {"blooplabs-ai/rea-bloodshot"}}
+
+priv fn stock(file:str,record:Record,mut handles:Vec<bloodshot.VideoSource>)->Stock
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    let source=bloodshot.VideoSource.open(file)?
+    let plate=source.plate()
+    let meta=source.info
+    handles.push_linear(move source)
+    if meta.frame_count!=LENGTH || meta.duration_ns!=4000000000 || meta.width.to_u64()!=record.width ||
+        meta.height.to_u64()!=record.height || meta.variable_rate {
+        fail bloodshot.err(.Verify,"wrong size, rate or duration in $file")
+    }
+    let dates=std.buf.filled<u64>(LENGTH+1,0)
+    let dest=std.buf.slice_mut<u64>(mut dates,0,LENGTH+1)
+    if bloodshot.Host.video_probe(file,mut dest)!=LENGTH || dates.get(0)!=4000000000 {
+        fail bloodshot.err(.Verify,"incomplete timestamps for $file")
+    }
+    let pts:Vec<u64>=[]
+    for i in 0..LENGTH {
+        let t=dates.get(i+1)
+        if t>4000000000 || ((t*24).to_f64()-(i*1000000000).to_f64()).abs()>24.0 {
+            fail bloodshot.err(.Verify,"off-grid picture $i in $file")
+        }
+        pts.push(t)
+    }
+    Stock {plate,dates:move pts}
+}
+priv fn check_reading(m:Run,n:u64)->f64 fails {bloodshot.Error} {
+    if m.revision.len!=40 || m.sha256.len!=64 || m.errors.len()!=LENGTH || m.worst_frame>=LENGTH ||
+        m.times.len()!=n || m.median_s<=0.0 || m.ssim< -1.0 || m.ssim>1.0 {
+        fail bloodshot.err(.Verify,"missing run evidence")
+    }
+    let sum=0.0
+    let high=0.0
+    for x in m.errors {
+        if x<0.0 || x>255.0 {fail bloodshot.err(.Verify,"invalid image error")}
+        high=std.num.max(high,x)
+        sum+=x
+    }
+    if (sum/LENGTH.to_f64()-m.mae).abs()>0.000001 || high!=m.errors[m.worst_frame] {
+        fail bloodshot.err(.Verify,"inconsistent picture statistics")
+    }
+    let times=m.times.clone()
+    for i in 0..n {
+        if times[i]<=0.0 {fail bloodshot.err(.Verify,"invalid measured time")}
+        for j in 0..i {
+            if times[i]<times[j] {let tmp=times[i];times[i]=times[j];times[j]=tmp}
+        }
+    }
+    if ((times[(n-1)/2]+times[n/2])*0.5-m.median_s).abs()>0.000001 {
+        fail bloodshot.err(.Verify,"inconsistent timing statistics")
+    }
+    high
+}
+
+// Use the native shutter accumulator as a rotated subpixel grid. Only the
+// vector layer shifts. Stock always samples a single input exposure, even
+// during the pull back. A single-sample still has no offset.
+priv fn coverage(i:u64)->P {
+    if i==0 {return xy(-0.125,-0.375)}
+    if i==1 {return xy(0.375,-0.125)}
+    if i==2 {return xy(-0.375,0.125)}
+    xy(0.125,0.375)
+}
+priv fn subpixel(sample:bloodshot.Sample,gate:bloodshot.CanvasSpec,shot:bloodshot.ShotWindow)->P {
+    let n=gate.shutter_samples.to_u64()
+    if (n==4 || n==8) && gate.shutter_deg>0u16 {
+        for i in 0..n {
+            if shot.tap(sample.frame,i.to_u8(),gate)==sample.t_ns {return coverage(i%4)}
+        }
+    }
+    xy(0.0,0.0)
+}
+
+impl bloodshot.Painter for Cinema {
+    fn draw(c:Cinema,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let style=v.style(ui.Style {bg:.Some(hue(DARK))})
+        v.stack("picture",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
+            stage.layered_tri_limit=.Some(32768)
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+            let canvas=Glass {scale:stage.canvas.w.to_f64()/1920.0,data:std.mem.take(mut stage.tris)}
+            canvas.data.reserve(32768)
+            let f=std.num.min(END-1,sample.frame)
+            canvas.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
+            let t=if f<240 {sample.t_ns.to_f64()*0.000000001} else {f.to_f64()/60.0}
+            frame(mut canvas,c,f,t)
+            if canvas.data.len()>32768 {stage.record_dropped(1)}
+            stage.tris=std.mem.take(mut canvas.data)
+            stage.layer_end(v)
+            // Keep the image samplers off the vector layer. Bloodshot can
+            // split the outlines into independent GPU-sized batches.
+            if !canvas.pictures.is_empty() {
+                stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+                for p in canvas.pictures {
+                    stage.video_clipped(p.plate,p.t_ns,p.destination,p.mask,1.0,false)
+                }
+                stage.layer_end(v)
+            }
+        }
+    }
+}
+
+priv fn play() -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+    std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    let raw=bloodshot.read_text_file("film.json")?
+    let r=std.json.decode<Record>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    if r.schema!="two-renders.v1" || r.input_sha256.len!=64 || r.frames!=LENGTH ||
+        r.rate!="24" || r.width*9!=r.height*16 || r.bloodshot.evidence.verified!=LENGTH ||
+        !(r.runs==4 && !r.rehearsal || r.runs==1 && r.rehearsal) {
+        fail bloodshot.err(.Verify,"requires a verified four-second 16 by 9 comparison at 24 fps")
+    }
+    let a=check_reading(r.video,r.runs)?
+    let b=check_reading(r.bloodshot,r.runs)?
+    let ceiling=5.0*std.num.max(1.0,(std.num.max(a,b)/5.0).ceil())
+    let handles=Vec.new_linear<bloodshot.VideoSource>()
+    defer {for s in move handles {s.close()}}
+    let films:Vec<Stock>=[]
+    for path in ["source.mp4","video.mp4","bloodshot.mp4"] {films.push(stock(path,r,mut handles)?)}
+    let filename=bloodshot.read_text_file("input-name")?
+    let body=Type.load("Body600.ttf",16u8)?
+    let roman=Type.load("Roman.ttf",17u8)?
+    let mono=Type.load("Mono.ttf",18u8)?
+    let rig=Cinema {filename:move filename,body:move body,roman:move roman,mono:move mono,record:move r,films:move films,ceiling}
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
+        scale:.OneX,fps:bloodshot.Fps(FPS),shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(135u16)}
+    let seq=bloodshot.Seq.new()
+    let cuts:Vec<u64>=[]
+    let names=["Two Rex sessions","Input","Routing","Rea Video","Rea for Bloodshot","One clock",
+        "Inspect the worst frame","Elapsed time","Image error","Two renders"]
+    let starts=[0u64,240,480,720,960,1200,1440,1680,1920,2160]
+    for i in 0..names.len() {
+        let t=stamp(starts[i])
+        seq.seek(t)
+        let _=seq.beat(names[i])
+        if i>0 {cuts.push(t)}
+    }
+    seq.seek(stamp(END))
+    let scene=bloodshot.Scene<Cinema> {title:"Two renders",spec,duration_ns:stamp(END),
+        tl:seq.compile_timeline()?,rig:move rig,cuts:move cuts,audio:[bloodshot.AudioClip.single("foley.wav")],auto_glide:false}
+    bloodshot.run_cli(scene)
+}
+pub fn main()->u8 {
+    provide {bloodshot.FilmHost} {
+        try {
+            let args=std.os.args()
+            if args.len()==1 && args[0]=="--mix" {return soundtrack()?}
+            play()?
+        } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}
+test "one 24 Hz timebase across each pair of 60 Hz presentations" {
+    for i in 0..240 {
+        assert ordinal(i)==ordinal(i+720) && ordinal(i+720)==ordinal(i+960)
+        assert ordinal(i)==ordinal(i+1200)
+        if i>0 {assert ordinal(i)>=ordinal(i-1) && ordinal(i)<=ordinal(i-1)+1}
+    }
+    assert ordinal(239)==95 && ordinal(240)==0 && stamp(END)==38000000000
+    assert fixed(0.0)=="0.00" && fixed(15.137)=="15.14"
+}
+
+test "vector coverage has no directional bias" {
+    let x=0.0
+    let y=0.0
+    for i in 0..4 {
+        let p=coverage(i)
+        assert p.x.abs()<0.5 && p.y.abs()<0.5
+        x+=p.x
+        y+=p.y
+    }
+    assert x==0.0 && y==0.0
+}

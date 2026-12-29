@@ -1,0 +1,193 @@
+namespace film
+
+// A single camera projects the facets of the type, the brass rails and the
+// two Rex windows. Vector outlines stay sharp through the pull back.
+pub const PAPER:u32=0xf5f5f1
+pub const CYAN:u32=0x62ceff
+pub const GOLD:u32=0xffb666
+pub const SILT:u32=0xa0afbf
+pub const DARK:u32=0x04060b
+pub const TAU:f64=6.283185307179586
+pub fn sin(x:f64)->f64 {std.f64.sin(x)}
+pub fn cos(x:f64)->f64 {std.f64.cos(x)}
+pub fn limit(x:f64)->f64 {std.num.max(0.0,std.num.min(x,1.0))}
+pub fn blend(a:f64,b:f64,x:f64)->f64 {a+(b-a)*x}
+pub fn phase(t:f64,a:f64,b:f64)->f64 {limit((t-a)/(b-a))}
+pub fn lift(t:f64,a:f64,b:f64)->f64 {
+    let u=phase(t,a,b)
+    u*u*u*(u*(6.0*u-15.0)+10.0)
+}
+pub fn sweep(t:f64,a:f64,b:f64)->f64 {
+    let u=1.0-phase(t,a,b)
+    1.0-u*u*u*u
+}
+pub fn hash(x:f64)->f64 {
+    let raw=sin(80.71+x*939.9751)*21231.5279
+    raw-std.f64.floor(raw)
+}
+pub fn tint(rgb:u32,a:f64)->ui.Color {ui.Color.from_rgb(rgb,limit(a).to_f32())}
+pub fn hue(rgb:u32)->ui.Color {ui.Color.from_rgb(rgb,1.0)}
+
+@derive(Copy)
+pub struct P {pub x:f64,pub y:f64}
+pub fn xy(x:f64,y:f64)->P {P {x,y}}
+@derive(Copy)
+pub struct Camera {
+    pub x:f64=960.0
+    pub y:f64=540.0
+    pub zoom:f64=1.0
+    pub roll:f64=0.0
+    pub yaw:f64=0.0
+    pub pitch:f64=0.0
+}
+priv fn Camera.project(c:Camera,u:P,scale:f64)->P {
+    if c.zoom==1.0 && c.roll==0.0 && c.yaw==0.0 && c.pitch==0.0 && c.x==960.0 && c.y==540.0 {
+        return xy(u.x*scale,u.y*scale)
+    }
+    let x=u.x-c.x
+    let y=u.y-c.y
+    let d=c.zoom/std.num.max(0.25,1.0+(x*c.yaw+y*c.pitch)/1850.0)
+    let s=sin(c.roll)
+    let a=cos(c.roll)
+    xy(scale*(960.0+d*(x*a-y*s)),scale*(540.0+d*(y*a+x*s)))
+}
+
+@derive(Copy)
+pub struct Projection {
+    pub plate:bloodshot.VideoPlate
+    pub t_ns:u64
+    pub destination:ui.Rect
+    pub mask:ui.Rect
+}
+
+pub struct Glass {
+    pub pictures:Vec<Projection>=[]
+    pub cam:Camera=Camera {}
+    pub scale:f64
+    pub alpha:f64=1.0
+    pub sample_offset:P=P {x:0.0,y:0.0}
+    pub data:Vec<ui.engine.TriInst>
+}
+
+pub fn Glass.present(mut g:Glass,stock:Stock,i:u64,destination:ui.Rect,mask:ui.Rect) {
+    g.pictures.push(Projection {plate:stock.plate,t_ns:stock.dates[i],destination,mask})
+}
+
+pub fn Glass.face(mut g:Glass,p:P,q:P,r:P,c:ui.Color,d:ui.Color,e:ui.Color) {
+    if g.alpha<0.0005 {return}
+    let v=g.sample_offset
+    let a=offset(g.cam.project(p,g.scale),v.x,v.y,1.0)
+    let b=offset(g.cam.project(q,g.scale),v.x,v.y,1.0)
+    let k=offset(g.cam.project(r,g.scale),v.x,v.y,1.0)
+    let w=1920.0*g.scale+1.0
+    let h=1080.0*g.scale+1.0
+    if (a.x< -1.0 && b.x< -1.0 && k.x< -1.0)||(a.y< -1.0 && b.y< -1.0 && k.y< -1.0)||
+        (a.x>w && b.x>w && k.x>w)||(a.y>h && b.y>h && k.y>h) {return}
+    g.data.push(ui.engine.tri_inst(a.x.to_f32(),a.y.to_f32(),b.x.to_f32(),b.y.to_f32(),
+        k.x.to_f32(),k.y.to_f32(),c,d,e,limit(g.alpha).to_f32(),ui.engine.NO_CLIP,56u32))
+}
+pub fn Glass.quad(mut g:Glass,a:P,b:P,c:P,d:P,t:ui.Color,u:ui.Color,v:ui.Color,w:ui.Color) {
+    g.face(a,b,c,t,u,v)
+    g.face(c,d,a,v,w,t)
+}
+pub fn Glass.flat(mut g:Glass,x:f64,y:f64,w:f64,h:f64,color:u32,alpha:f64) {
+    if w<=0.0 || h<=0.0 || alpha<=0.0 {return}
+    let c=tint(color,alpha)
+    g.quad(xy(x,y),xy(x+w,y),xy(x+w,y+h),xy(x,y+h),c,c,c,c)
+}
+pub fn Glass.line(mut g:Glass,a:P,b:P,thick:f64,rgb:u32,opacity:f64) {
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let t=0.5*thick/std.num.max(0.01,std.f64.sqrt(dx*dx+dy*dy))
+    let u= -dy*t
+    let v=dx*t
+    let c=tint(rgb,opacity)
+    g.quad(xy(a.x+u,a.y+v),xy(b.x+u,b.y+v),xy(b.x-u,b.y-v),xy(a.x-u,a.y-v),c,c,c,c)
+}
+pub fn Glass.disc(mut g:Glass,x:f64,y:f64,rx:f64,ry:f64,ink:u32,weight:f64,glow:bool) {
+    if weight<=0.001 || rx<0.01 || ry<0.01 {return}
+    let p=tint(ink,weight)
+    let q=if glow {tint(ink,0.0)} else {p}
+    let steps=if glow {32u64} else {16u64}
+    let last=xy(x+rx,y)
+    for i in 1..(steps+1) {
+        let angle=i.to_f64()*TAU/steps.to_f64()
+        let end=xy(x+rx*cos(angle),y+ry*sin(angle))
+        g.face(xy(x,y),last,end,p,q,q)
+        last=end
+    }
+}
+pub fn Glass.glow(mut g:Glass,x:f64,y:f64,w:f64,h:f64,ink:u32,a:f64) {
+    g.disc(x,y,w,h,ink,a*0.50,true)
+    g.disc(x,y,w*0.57,h*0.57,ink,a*0.36,true)
+    g.disc(x,y,w*0.26,h*0.26,ink,a*0.19,true)
+}
+pub fn Glass.marque(mut g:Glass,x:f64,y:f64,s:f64,ink:u32,opacity:f64) {
+    g.flat(x-s,y-0.75,s*2.0,1.5,ink,opacity)
+    g.flat(x-0.75,y-s,1.5,s*2.0,ink,opacity)
+}
+
+// Each letter is tessellated once by Bloodshot. The ASCII set includes
+// edits, repository coordinates, elapsed times and technical captions.
+@derive(Copy)
+priv struct Facet {a:P,b:P,c:P}
+priv struct Letter {advance:f64,shape:Vec<Facet>}
+pub struct Type {letters:Vec<Letter>}
+
+pub fn Type.load(path:str,slot:u8)->Type needs {bloodshot.TextHost} fails {bloodshot.Error} {
+    if !bloodshot.register_font_file(path,slot) {fail bloodshot.err(.Cli,"cannot bind the type in $path")}
+    let font=bloodshot.SfText {ascent:0.0}
+    let st=bloodshot.Stage.new(bloodshot.CompiledTimeline {tracks:[],segs:[],beats:[],duration_ns:1000000000})
+    let typeface=Type {letters:[]}
+    for i in 32..127 {
+        let letter=std.text.from_utf8([i.to_u8()]) ?? " "
+        let layout=font.animator_layout(letter,bloodshot.TypeStyle.new(100.0,slot,hue(PAPER))) catch {
+            e=>fail bloodshot.err(.Cli,"cannot shape '$letter'")
+        }
+        st.tris.clear()
+        if st.animated_text(layout,0.0,0.0,[],[],0).is_some() {fail bloodshot.err(.Cli,"type mesh overflow")}
+        let shape:Vec<Facet>=[]
+        for item in st.tris {
+            let a=std.simd.f32x2.to_array(item.a)
+            let b=std.simd.f32x2.to_array(item.b)
+            let c=std.simd.f32x2.to_array(item.c)
+            shape.push(Facet {a:xy(a[0].to_f64(),a[1].to_f64()),b:xy(b[0].to_f64(),b[1].to_f64()),
+                c:xy(c[0].to_f64(),c[1].to_f64())})
+        }
+        typeface.letters.push(Letter {advance:layout.clusters[0].advance.to_f64(),shape:move shape})
+    }
+    move typeface
+}
+
+pub fn Type.measure(f:Type,s:str,size:f64,tracking:f64)->f64 {
+    let width=0.0
+    for i in 0..s.len {
+        let ch=s.byte(i).to_u64()
+        if ch>=32 && ch<127 {width+=f.letters[ch-32].advance*size*0.01+tracking}
+    }
+    std.num.max(0.0,width-tracking)
+}
+priv fn offset(p:P,x:f64,y:f64,r:f64)->P {xy(x+p.x*r,y+p.y*r)}
+pub fn Glass.text(mut g:Glass,f:Type,s:str,x:f64,y:f64,size:f64,spacing:f64,align:f64,ink:u32,a:f64) {
+    if size<0.1 || s.is_empty() || a<0.001 || g.alpha<0.001 {return}
+    let origin=x-f.measure(s,size,spacing)*align
+    let baseline=y+size*0.349
+    let color=tint(ink,a)
+    for i in 0..s.len {
+        let n=s.byte(i).to_u64()
+        if n<32 || n>126 {continue}
+        let glyph=f.letters[n-32]
+        let r=size*0.01
+        for tr in glyph.shape {
+            g.face(offset(tr.a,origin,baseline,r),offset(tr.b,origin,baseline,r),offset(tr.c,origin,baseline,r),
+                color,color,color)
+        }
+        origin+=glyph.advance*r+spacing
+    }
+}
+pub fn Glass.center(mut g:Glass,f:Type,s:str,x:f64,y:f64,pt:f64,color:u32,a:f64) {
+    g.text(f,s,x,y,pt,-0.035*pt,0.5,color,a)
+}
+pub fn Glass.mono(mut g:Glass,f:Type,s:str,x:f64,y:f64,pt:f64,color:u32,a:f64) {
+    g.text(f,s,x,y,pt,0.0,0.0,color,a)
+}

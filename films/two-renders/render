@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Keep the frozen input, measured pair, edit and audit in separate folders.
+set -Eeuo pipefail
+umask 077
+usage() {
+    cat <<'HELP'
+Usage:
+  REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed NEW_DIRECTORY
+  REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-4k NEW_DIRECTORY
+  films/two-renders/render study NEW_DIRECTORY
+  films/two-renders/render pixels PAIR
+  films/two-renders/render check PAIR NEW_DIRECTORY
+  films/two-renders/render rehearsal PAIR NEW_DIRECTORY
+  films/two-renders/render film PAIR NEW_DIRECTORY
+
+Use check for preflight, effects, eleven frames and a reverse seek.
+Use film for a checked run set, rehearsal only for a labeled rehearsal.
+The quick 960x540 study uses a procedural sprout and no supplied artwork.
+HELP
+}
+if [[ ${1:-} == --help ]]; then usage; exit 0; fi
+base=$(cd -P -- "$(dirname -- "$0")" && pwd)
+root=$(cd -P -- "$base/../.." && pwd)
+. "$root/scripts/environment"
+rea="$root/rea"
+mode=${1:-}
+digest() { sha256sum <"$1" | cut -d' ' -f1; }
+case "$mode" in
+    seed|seed-4k|study)
+        [[ $# == 2 ]] || { usage; exit 2; }
+        samples=96
+        name=Seed-HD.mp4
+        size=1920x1080
+        if [[ $mode == seed-4k ]]; then name=Seed-4K.mp4; size=3840x2160; fi
+        if [[ $mode == study ]]; then
+            unset REA_SEED_MODEL
+            name=Sprout.mp4
+            size=960x540
+            samples=6
+        else
+            : "${REA_SEED_MODEL:?set REA_SEED_MODEL to the approved 16-part Bloop sculpture}"
+            export REA_SEED_MODEL
+            [[ $(digest "$REA_SEED_MODEL") == 96d0e735cafbe8545b740bb161372a27e75706a0fdde52fc606f17dbe668f518 ]] ||
+                { echo 'The sculpture differs from the approved source.' >&2; exit 2; }
+        fi
+        mkdir -- "$2"
+        out=$(realpath -e -- "$2")
+        "$rea" direct "$base/seed" --build-to "$out/seed"
+        BLOODSHOT_TRACE=cpu BLOODSHOT_SPP="$samples" "$out/seed" --size "$size" --backend ffmpeg --crf 12 \
+            --no-audio --render "$out/$name"
+        (
+            cd "$out"
+            ffprobe -v error -count_frames -show_streams -of json "$name" >source.json
+            jq -e --arg size "$size" '(.streams|length)==1 and (.streams[0] |
+                "\(.width)x\(.height)"==$size and .nb_read_frames=="96" and .duration=="4.000000" and
+                .avg_frame_rate=="24/1" and .codec_name=="h264" and .pix_fmt=="yuv420p")' source.json >/dev/null
+            sha256sum "$name" source.json >SHA256SUMS
+            chmod 400 "$name"
+            rm seed
+        )
+        exit 0
+        ;;
+    pixels)
+        [[ $# == 2 ]] || { usage; exit 2; }
+        ref=${REA_VIDEO_ROOT:-$root/../rea-video}/.venv/bin/python
+        [[ -x $ref ]] || { echo 'Install the reference environment for independent pixel checks.' >&2; exit 2; }
+        exec uv run --no-config --offline --no-project --python "$ref" \
+            python -IB "$base/checks/check_pair.py" --pixels "$2"
+        ;;
+    check|rehearsal|film)
+        [[ $# == 3 ]] || { usage; exit 2; }
+        ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+pair=$(realpath -e -- "$2")
+(
+    cd "$pair"
+    # Cross-check the recordings, receipt and measurements before compiling.
+    uv run --no-config --no-project --offline --python /usr/bin/python3 \
+        python -IB "$base/checks/check_pair.py" "$pair"
+    jq -e --arg use "$mode" '
+        (.width*9==.height*16) and .frames==96 and .rate=="24" and
+        (($use=="check") or ($use=="film" and .runs==4 and .rehearsal==false and
+             (.width==1920 or .width==3840)) or ($use=="rehearsal" and .rehearsal==true))' film.json >/dev/null ||
+        { echo 'The pair does not match this render mode or source.' >&2; exit 2; }
+)
+# Never attach a studio or subject label to an arbitrary compatible movie.
+# Only the reviewed Seed recordings have the matching foley and shot notes.
+id=$(digest "$pair/source.mp4")
+label=source.mp4
+case $(jq .width "$pair/film.json") in
+    960) name=Seed-SD.mp4 ;;
+    1920) name=Seed-HD.mp4 ;;
+    3840) name=Seed-4K.mp4 ;;
+    *) name= ;;
+esac
+if [[ -n $name ]] && grep -Fxq -- "$id  $name" "$base/inputs.sha256"; then
+    label=$name
+elif [[ $mode == film ]]; then
+    echo "This input is absent from the reviewed Seed recordings. See films/two-renders/README.md." >&2
+    exit 2
+fi
+mkdir -- "$3"
+out=$(realpath -e -- "$3")
+work=$(mktemp -d "$out/.program.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cp -- "$pair"/{film.json,source.mp4,video.mp4,bloodshot.mp4} "$work/"
+printf '%s' "$label" >"$work/input-name"
+printf '%s  %s\n' "$id" "$label" >"$out/input.sha256"
+cp -- "$base/../llm/source/fonts/Body600.ttf" "$work/Body600.ttf"
+cp -- /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf "$work/Roman.ttf"
+cp -- /usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf "$work/Mono.ttf"
+"$rea" direct "$base/source" --build-to "$work/edit"
+cd "$work"
+sha256sum Body600.ttf Mono.ttf Roman.ttf >"$out/fonts.sha256"
+width=$(jq -r .width film.json)
+height=$(jq -r .height film.json)
+if [[ $mode == rehearsal ]]; then width=1280; height=720; fi
+# Bloodshot integrates four rotated samples per vector edge. The eight
+# opening samples also cover the faster camera move through the letters.
+camera=(--size "${width}x${height}" --shutter-samples 4 --shutter-deg 135 --shutter-kernel box
+    --shutter-range 0..156:8)
+./edit --mix >"$out/mix.json"
+./edit "${camera[@]}" --lint --json >"$out/scene.json"
+jq -e '.passed and .sample_rate==48000 and .frames==1824000 and .clipped_samples==0 and .click_count==0' \
+    "$out/mix.json" >/dev/null
+jq -e '.clean and .frames==2280 and .audio_qa.passed and .findings.total==0' "$out/scene.json" >/dev/null
+./edit "${camera[@]}" --stills "$out/frames" --at f0,f158,f288,f640,f768,f1008,f1248,f1520,f1800,f2060,f2230
+./edit "${camera[@]}" --stills reverse --at f1520,f1248,f1008,f768,f288
+for f in 1520 1248 1008 768 288; do cmp "$out/frames/f$f.png" "reverse/f$f.png"; done
+cp ./foley.wav "$out/"
+cp "$pair"/{film.json,runs.json} "$out/"
+if [[ $mode != check ]]; then
+    ./edit "${camera[@]}" --backend ffmpeg --crf 13 --render "$out/Two-Renders.mp4"
+    ffmpeg -nostdin -v error -xerror -i "$out/Two-Renders.mp4" -map 0:v:0 -map 0:a:0 -f null -
+    ffprobe -v error -show_streams -of json "$out/Two-Renders.mp4" >"$out/streams.json"
+    jq -e --argjson w "$width" --argjson h "$height" '
+        (.streams|length)==2 and
+        any(.streams[]; .codec_type=="video" and .width==$w and .height==$h and
+            .avg_frame_rate=="60/1" and .nb_frames=="2280" and .duration=="38.000000") and
+        any(.streams[]; .codec_type=="audio" and .sample_rate=="48000" and
+            .channels==2 and .duration=="38.000000")' "$out/streams.json" >/dev/null
+    "$rea" audit "$out/Two-Renders.mp4" --sound --strict >"$out/audit.json"
+    jq -e --arg sha "$(digest "$out/Two-Renders.mp4")" '
+        .passed and .picture.frames==2280 and .source_sha256==$sha and .audio.passed' "$out/audit.json" >/dev/null
+fi
+cd "$out"
+files=(film.json input.sha256 fonts.sha256 runs.json scene.json mix.json foley.wav frames/*.png)
+if [[ $mode != check ]]; then files+=(Two-Renders.mp4 streams.json audit.json); fi
+sha256sum "${files[@]}" >SHA256SUMS
+sha256sum -c SHA256SUMS
+printf 'Verified %s export in %s\n' "$mode" "$out"

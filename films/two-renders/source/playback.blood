@@ -1,0 +1,129 @@
+namespace film
+
+priv fn box(x:f64,y:f64,w:f64,h:f64,s:f64)->ui.Rect {
+    ui.Rect.new((x*s).to_f32(),(y*s).to_f32(),(w*s).to_f32(),(h*s).to_f32())
+}
+priv fn mount(mut g:Glass,x:f64,y:f64,w:f64,h:f64,color:u32) {
+    g.glow(x+w*0.5,y+h*0.53,w*0.92,h*0.91,0x000000,0.95)
+    g.flat(x-2.0,y-2.0,w+4.0,h+4.0,color,0.31)
+    for edge in 0..4 {
+        let dx=if edge%2==0 {1.0} else { -1.0 }
+        let dy=if edge<2 {1.0} else { -1.0 }
+        let a=x+(w+12.0)*(1.0-dx)*0.5-6.0
+        let b=y+(h+12.0)*(1.0-dy)*0.5-6.0
+        g.line(xy(a,b),xy(a+26.0*dx,b),2.4,color,0.98)
+        g.line(xy(a,b),xy(a,b+26.0*dy),2.4,color,0.98)
+    }
+}
+
+pub fn projection(mut g:Glass,c:Cinema,f:u64,which:u64,t:f64) {
+    let i=ordinal(f)
+    let ink=if which==0 {PAPER} else {accent(which-1)}
+    air(mut g,t,0.58)
+    // Apply a matching pull back on every solo pass. The comparison grid
+    // that follows stays at a fixed scale for direct motion inspection.
+    let u=(f%240).to_f64()/239.0
+    let w=1584.0-158.0*u
+    let h=w*0.5625
+    let x=960.0-w*0.5
+    let y=540.0-h*0.5
+    g.glow(x-26.0,y+u*h,276.0,360.0,ink,0.37)
+    g.glow(x+w+26.0,y+(1.0-u)*h,276.0,360.0,ink,0.37)
+    mount(mut g,x,y,w,h,ink)
+    let id=if which==0 {"SOURCE"} else if which==1 {"01   /   REA VIDEO"} else {"02   /   REA FOR BLOODSHOT"}
+    let subject=if c.filename=="source.mp4" {"INPUT"} else {"SEED"}
+    let note=if which==0 {"$subject     /     ${c.record.width} x ${c.record.height}     /     24 FPS"}
+        else if which==1 && c.record.assisted {"MANUAL LABEL    /    FIRST DRAWING"}
+        else {"AUTOMATIC    /    FIRST DRAWING"}
+    let caption=if which==0 && subject=="INPUT" {"Watch the motion."}
+        else if which==0 {"Watch the rings close."}
+        else if which==1 && c.record.assisted {"Label set to code_render."}
+        else if which==1 {"Native code render."}
+        else {"No pixel corrections."}
+    g.text(c.mono,id,x,y*0.5,34.0,1.2,0.0,ink,1.0)
+    g.text(c.mono,note,x+w,y*0.5,29.0,1.4,1.0,SILT,1.0)
+    g.text(c.body,caption,x,1080.0-y*0.5,38.0,-0.6,0.0,PAPER,1.0)
+    tickbar(mut g,734.0,1080.0-y*0.5,680.0,i.to_f64()/95.0,ink)
+    g.text(c.mono,"${three(i)} / 095",x+w,1080.0-y*0.5,29.0,0.0,1.0,ink,1.0)
+    let film=c.films[which]
+    g.present(film,i,box(x,y,w,h,g.scale),ui.Rect.zero())
+}
+
+// One horizontal unit per source picture. Both series start at zero and
+// use the same vertical scale. The bright segment follows the current PTS.
+pub fn error_trace(mut g:Glass,line:Run,x:f64,y:f64,w:f64,h:f64,ceiling:f64,play:f64,ink:u32) {
+    let u=limit(play)
+    g.flat(x,y-1.0,w,1.0,SILT,0.45)
+    g.flat(x,y-h,w,1.0,SILT,0.18)
+    let last=xy(x,y)
+    let cursor=(u*95.0).round().to_u64()
+    for j in 0..LENGTH {
+        let p=xy(x+w*j.to_f64()/95.0,y-line.errors[j]*h/ceiling)
+        if j>0 {
+            let active=j<=cursor
+            let a=if active {0.14} else {0.049}
+            let hi=tint(ink,a)
+            let lo=tint(ink,0.0)
+            g.quad(last,p,xy(p.x,y),xy(last.x,y),hi,hi,lo,lo)
+            g.line(last,p,if active {3.8} else {2.0},ink,if active {0.98} else {0.52})
+        }
+        last=p
+    }
+    let offset=x+w*cursor.to_f64()/95.0
+    let cy=y-line.errors[cursor]*h/ceiling
+    g.flat(offset-0.85,y-h-4.0,1.7,h+8.0,PAPER,0.86)
+    g.glow(offset,cy,41.0,41.0,ink,0.58)
+    g.disc(offset,cy,5.7,5.7,PAPER,0.98,false)
+}
+
+pub fn paired(mut g:Glass,c:Cinema,f:u64,t:f64) {
+    air(mut g,t,0.75)
+    let i=ordinal(f)
+    let u=i.to_f64()/95.0
+    g.text(c.mono,"PLAYBACK    /    1x",69.0,67.0,25.0,2.0,0.0,SILT,1.0)
+    g.text(c.mono,"FRAME    ${three(i)}  /  095",1851.0,67.0,25.0,2.0,1.0,PAPER,1.0)
+    g.flat(69.0,120.0,1782.0,1.0,SILT,0.27)
+    g.flat(959.5,156.0,1.0,778.0,SILT,0.24)
+    for j in 0..2 {
+        let x=69.0+918.0*j.to_f64()
+        let y=259.0
+        let ink=accent(j)
+        let line=if j==0 {c.record.video} else {c.record.bloodshot}
+        g.center(c.roman,brand(j),x+432.0,187.0,72.0,ink,1.0)
+        mount(mut g,x,y,864.0,486.0,ink)
+        let stock=c.films[j+1]
+        g.present(stock,i,box(x,y,864.0,486.0,g.scale),ui.Rect.zero())
+        error_trace(mut g,line,x,930.0,864.0,121.0,c.ceiling,u,ink)
+    }
+    g.text(c.mono,"0",67.0,960.0,20.0,0.0,0.0,SILT,0.9)
+    g.text(c.mono,"0",985.0,960.0,20.0,0.0,0.0,SILT,0.9)
+    g.center(c.body,"Error per frame. Lower is closer to the source.",960.0,1001.0,38.0,PAPER,1.0)
+}
+
+// One expressly labeled comparison crop, shared by all three movies.
+// Look at the worst Bloodshot frame, including any motion it missed.
+pub fn inspect(mut g:Glass,c:Cinema,t:f64) {
+    let i=c.record.bloodshot.worst_frame
+    let z=1.78+1.12*phase(t,0.00,4.0)
+    air(mut g,t+24.0,0.86)
+    g.text(c.mono,"SAME CROP   /   FRAME ${three(i)}   /   HELD FOR INSPECTION",960.0,68.0,24.0,2.0,0.5,SILT,1.0)
+    g.center(c.roman,"Bloodshot's hardest frame",960.0,187.0,103.0,PAPER,1.0)
+    for j in 0..3 {
+        let x=73.0+j.to_f64()*600.0
+        let y=359.0
+        let ink=if j==0 {PAPER} else {accent(j-1)}
+        let who=if j==0 {"Source"} else {brand(j-1)}
+        let stock=c.films[j]
+        let width=574.0
+        let height=486.0
+        let center=x+width*0.5
+        g.center(c.body,who,center,302.0,44.0,ink,1.0)
+        mount(mut g,x,y,width,height,ink)
+        let rect=box(center-width*z*0.5,y+height*0.5-width*z*0.255,width*z,width*z*0.5625,g.scale)
+        g.present(stock,i,rect,box(x,y,width,height,g.scale))
+        let readout=if j==0 {"REFERENCE"} else if j==1 {"ERROR   ${fixed(c.record.video.errors[i])}"}
+            else {"ERROR   ${fixed(c.record.bloodshot.errors[i])}"}
+        g.text(c.mono,readout,center,910.0,30.0,1.0,0.5,ink,1.0)
+    }
+    g.center(c.body,"Mean absolute error across the full frame, measured on a 0 to 255 scale.",960.0,1009.0,38.0,SILT,1.0)
+}

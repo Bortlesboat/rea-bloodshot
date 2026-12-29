@@ -1,0 +1,156 @@
+namespace film
+
+// All effects are physically motivated transients and filtered friction.
+// Three listening distances, one switch, two rotors. No audio is imported.
+priv fn at(t:f64)->u64 {(t*1000000000.0).round().to_u64()}
+priv fn switch_down(mut tr:audio.sfx.Track,t:f64,pan:f32,g:f64,weight:f64) {
+    tr.strike(at(t),.Wood,358.8*weight,59.0,0.71,pan,g*0.58)
+    tr.tap(at(t+0.0017),264.0*weight,0.54,41.0,0.21,pan,g*0.71)
+    tr.brush(at(t+0.0011),9.7,2641.0,pan,g*0.087)
+    tr.strike(at(t+0.037),.Metal,1290.0*weight,28.0,0.39,pan,g*0.12)
+    tr.tap(at(t+0.040),730.0,0.67,8.0,0.32,pan,g*0.24)
+}
+priv fn impact(mut tr:audio.sfx.Track,t:f64,g:f64) {
+    tr.sub_lock(at(t),119.0,45.0,414.0,g*0.63)
+    tr.strike(at(t+0.001),.Felt,126.8,210.0,0.59,0.0,g*0.6)
+    tr.tap(at(t+0.0045),231.8,0.41,79.0,0.11,0.0,g*0.41)
+    tr.brush(at(t+0.0054),60.0,612.0,0.0,g*0.29)
+}
+
+@derive(Copy)
+priv struct Bearing {low:f64=0.0,band:f64=0.0}
+priv fn Bearing.tick(mut filter:Bearing,input:f64,hz:f64,resistance:f64)->f64 {
+    let w=2.0*sin(TAU*hz/96000.0)
+    let h=input-filter.low-resistance*filter.band
+    filter.band+=h*w
+    filter.low+=filter.band*w
+    filter.band
+}
+
+// Two independent layers of rolling air. The faders are driven by the
+// angular velocity of the same two Baku pivots as the picture.
+priv fn spin(t:f64)->f64 {
+    bloodshot.ease_at(.Bezier {x1:0.46,y1:0.0,x2:0.23,y2:1.0},phase(t,0.12,2.48).to_f32()).to_f64()
+}
+priv fn bearings(mut tr:audio.sfx.Track) {
+    let sleeve=Bearing {}
+    let race=Bearing {}
+    let side=Bearing {}
+    for f in 0..tr.frames() {
+        let t=f.to_f64()/48000.0
+        let a=spin(t)
+        let v=limit((spin(t+0.004)-spin(t-0.004))*100.0)
+        let phase=4.48159*a
+        let pan=0.38*sin(phase*2.0)
+        let r=tr.white_noise()
+        let deep=sleeve.tick(r,76.0+419.0*v,0.52)
+        let mid=race.tick(r,355.0+1452.0*v,0.34)
+        let far=side.tick(tr.white_noise(),789.0+818.0*v,1.12)
+        let grain=0.60+0.11*cos(16.0*phase)+0.25*sin(3.0*phase)
+        let mono=v*(0.32*deep+0.105*mid*grain)
+        let space=0.027*v*far
+        tr.samples[f*2]+=(mono*(1.0-pan)+space).to_f32()
+        tr.samples[f*2+1]+=(mono*(1.0+pan)-space).to_f32()
+    }
+}
+
+priv fn mechanism()->audio.Buffer {
+    let tr=audio.sfx.Track.new(4000000000,48000u32)
+    bearings(mut tr)
+    tr.sweep(at(0.015),708.0,180.0,701.0,0.88,0.21,-0.37,0.105)
+    tr.strike(at(0.099),.Metal,812.2,494.0,0.43,-0.13,0.069)
+    tr.brush(at(0.128),123.0,976.0,-0.19,0.08)
+    tr.friction(at(0.313),556.0,414.0,1630.0,-0.43,0.24,0.028)
+    tr.sweep(at(0.61),878.0,1440.0,211.0,1.0,-0.46,0.42,0.093)
+    tr.sweep(at(0.78),998.0,321.0,125.0,2.15,0.05,0.0,0.22)
+    tr.friction(at(1.58),356.0,712.0,2430.0,0.21,0.34,0.026)
+    tr.brush(at(1.846),73.0,2112.0,-0.12,0.036)
+    tr.strike(at(2.173),.Metal,726.6,264.0,0.45,0.04,0.063)
+    tr.sweep(at(2.20),695.0,884.0,126.0,1.6,0.09,-0.02,0.116)
+    tr.brush(at(2.542),62.0,1346.0,0.0,0.066)
+    tr.tap(at(2.604),532.0,0.41,88.0,0.036,0.0,0.095)
+    tr.friction(at(2.666),172.0,1200.0,3900.0,-0.25,0.11,0.032)
+    // The housing seats in two stages, then the leaf brushes the housing.
+    impact(mut tr,2.913,0.37)
+    tr.strike(at(2.914),.Metal,421.3,574.0,0.41,-0.11,0.171)
+    tr.strike(at(2.923),.Metal,1482.0,284.0,0.51,0.18,0.046)
+    tr.strike(at(2.998),.Felt,368.0,103.0,0.31,0.14,0.081)
+    tr.friction(at(3.092),149.0,1351.0,2813.0,0.18,0.28,0.030)
+    tr.friction(at(3.322),190.0,1784.0,942.0,0.19,0.11,0.025)
+    tr.brush(at(3.57),211.0,1629.0,0.17,0.015)
+    tr.to_buffer()
+}
+priv fn intro(mut tr:audio.sfx.Track) {
+    switch_down(mut tr,0.066,0.0,0.31,0.91)
+    tr.friction(at(0.23),670.0,380.0,1328.0,-0.21,0.16,0.056)
+    tr.sweep(at(0.18),1840.0,95.0,550.0,1.26,-0.38,0.23,0.25)
+    tr.sweep(at(0.47),1210.0,311.0,1718.0,0.72,0.22,-0.22,0.071)
+    tr.sweep(at(0.87),1300.0,489.0,96.0,1.71,-0.24,0.04,0.17)
+    tr.sub_lock(at(1.32),85.0,41.0,530.0,0.155)
+    switch_down(mut tr,1.90,-0.39,0.23,1.03)
+    switch_down(mut tr,2.05,0.39,0.23,0.97)
+    tr.strike(at(2.31),.Felt,344.0,130.0,0.4,0.0,0.12)
+    tr.sweep(at(3.57),462.0,234.0,1197.0,0.96,0.10,-0.04,0.067)
+    impact(mut tr,4.0,0.26)
+    tr.tap(at(8.0),559.0,0.34,113.0,0.13,-0.21,0.226)
+    tr.strike(at(8.027),.Wood,572.2,136.0,0.48,0.19,0.132)
+    for i in 0..13 {
+        let x=i.to_f64()
+        let t=8.5+0.82*(x+1.0)/13.0
+        switch_down(mut tr,t,-0.46,0.092+0.073*hash(x),0.87+0.25*hash(13.1+x))
+        switch_down(mut tr,t+0.103,0.46,0.077+0.061*hash(10.2+x),1.03+0.24*hash(12.4+x))
+    }
+    tr.clack(at(9.61),3u32,139.0,-0.29,0.17)
+    tr.strike(at(9.699),.Metal,1163.8,203.0,0.37,0.34,0.066)
+    tr.sweep(at(9.832),580.0,480.0,177.0,0.90,0.28,-0.21,0.128)
+    tr.sweep(at(11.62),412.0,165.0,612.0,0.92,0.0,0.01,0.123)
+}
+priv fn numbers(mut tr:audio.sfx.Track,t:f64,k:f32) {
+    tr.sweep(at(t),689.0,617.0,146.0,1.15,0.24*k,-0.21*k,0.201)
+    tr.friction(at(t+0.27),762.0,500.0,792.0,-0.42*k,0.42*k,0.055)
+    tr.clack(at(t+0.46),6u32,590.0,0.32*k,0.101)
+    tr.strike(at(t+0.733),.Wood,319.1,196.0,0.56,-0.31*k,0.159)
+    tr.brush(at(t+1.003),256.0,928.3,0.24*k,0.066)
+    impact(mut tr,t+1.213,0.23)
+    tr.strike(at(t+1.223),.Metal,802.2,372.0,0.50,-0.17*k,0.081)
+}
+pub fn soundtrack()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+    let mix=bloodshot.MixGraph.new(stamp(END),48000u32)
+    mix.target_lufs= -16.8
+    mix.max_dbtp= -1.9
+    mix.early_reflections_mix=0.089
+    mix.foley.add_room_tone(-54.0)
+    intro(mut mix.foley)
+    let take=mechanism()
+    // One four-second master on every pass. Never double the impact
+    // or change its level while comparing the two pictures.
+    for start in [240u64,720,960,1200] {mix.foley.mix_buffer(take,stamp(start),0.0)}
+    mix.foley.strike(at(24.0),.Wood,487.4,62.0,0.61,0.0,0.212)
+    mix.foley.brush(at(24.01),56.0,1812.0,0.14,0.108)
+    mix.foley.strike(at(24.062),.Metal,875.0,87.0,0.31,-0.19,0.128)
+    mix.foley.sweep(at(24.05),3207.0,88.0,245.0,1.36,-0.08,0.08,0.058)
+    mix.foley.friction(at(24.11),2283.0,213.0,461.0,0.05,0.0,0.021)
+    mix.foley.sweep(at(27.56),465.0,140.0,758.0,1.13,-0.21,0.31,0.11)
+    numbers(mut mix.foley,28.0,1.0)
+    numbers(mut mix.foley,32.0,-1.0)
+    mix.foley.sweep(at(35.81),1035.0,207.0,1371.0,1.16,-0.39,0.36,0.098)
+    mix.foley.sweep(at(36.04),1328.0,481.0,127.0,1.24,0.42,-0.24,0.187)
+    impact(mut mix.foley,36.759,0.33)
+    mix.foley.strike(at(36.822),.Metal,643.1,614.0,0.34,0.02,0.129)
+    let result=mix.bounce_report()
+    let n=result.buffer.frames()
+    if n!=END*800 {fail bloodshot.err(.Audio,"incorrect 48 kHz sample count")}
+    for i in 0..7200 {
+        let fade_in=lift(i.to_f64(),1008.0,2710.0).to_f32()
+        let fade_out=lift(i.to_f64(),1540.0,6940.0).to_f32()
+        for j in 0..2 {
+            result.buffer.samples[2*i+j]*=fade_in
+            result.buffer.samples[2*(n-1-i)+j]*=fade_out
+        }
+    }
+    let check=bloodshot.analyze_audio_qa(result.buffer,bloodshot.AudioGateConfig.default(),bloodshot.AudioQaConfig.default())
+    std.sys.Stdio.write_out(check.to_json()) catch {e=>fail bloodshot.err(.Io,"cannot save audio check")}
+    if !check.passed {fail bloodshot.err(.Audio,"sound check failed")}
+    bloodshot.write_wav_i24("foley.wav",result.buffer)?
+    0
+}

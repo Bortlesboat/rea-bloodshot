@@ -1,0 +1,14 @@
+namespace film
+
+pub fn frame(mut g:Glass,c:Cinema,f:u64,t:f64) {
+    if f<240 {opening(mut g,c,t)}
+    else if f<480 {projection(mut g,c,f,0,t)}
+    else if f<720 {route(mut g,c,t-8.0)}
+    else if f<960 {projection(mut g,c,f,1,t)}
+    else if f<1200 {projection(mut g,c,f,2,t)}
+    else if f<1440 {paired(mut g,c,f,t)}
+    else if f<1680 {inspect(mut g,c,t-24.0)}
+    else if f<1920 {results(mut g,c,t-28.0,true)}
+    else if f<2160 {results(mut g,c,t-32.0,false)}
+    else {signoff(mut g,c,t-36.0)}
+}

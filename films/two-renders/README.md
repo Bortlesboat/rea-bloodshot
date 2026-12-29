@@ -1,0 +1,71 @@
+# Two renders
+
+**Can two local drawing tools recover the same motion?** A camera pulls back from a filename into two Rex sessions. An original Bloop sculpture hangs inside a pair of turning metal rings. Watch the gap between the rings, the leaves and the eyes as they pass one another.
+
+[Production plan](production.md) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
+
+## Start with the evidence
+
+The input to each program is the same silent, flattened MP4. Side A is [Rea Video](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362). Side B is [Rea for Bloodshot](https://github.com/blooplabs-ai/rea-bloodshot). Both keep their own first drawing, including visible failures. The edit uses short, typeset replays of the Rex commands. The time on screen comes from uncompressed process timings.
+
+Use the [root setup](../../README.md#first-render) and [reference setup](checks/README.md#prepare-the-reference) first. On Ubuntu, the comparison film also uses the `fonts-dejavu-core` and `fonts-noto-mono` packages and the licensed [body face](../llm/source/fonts/Body600.ttf). Run the commands below from the repository root. Use a clean checkout, a new directory per run and an available set of CPUs. Keep the checkouts fixed until scoring finishes.
+
+### Try the whole workflow without private artwork
+
+The procedural rehearsal makes a small, silent test input at 960 × 540 with six samples per pixel. It runs one pass per tool, checks both movies and renders a labeled 720p edit. Expect a noticeable CPU render time even for the rehearsal. All generated files live under `target/`.
+
+```sh
+export REA_PAIR_CPUS=2-5
+films/two-renders/render study target/sprout
+./tests/paired-run target/sprout/Sprout.mp4 target/practice rehearsal
+pair=target/practice/pair
+films/two-renders/render pixels "$pair"
+films/two-renders/render rehearsal "$pair" target/rehearsal
+(cd target/rehearsal && sha256sum -c SHA256SUMS)
+```
+
+The on-screen name `source.mp4` is the movie supplied in `pair/`. The timings in this rehearsal are for testing the edit only.
+
+## Production
+
+### 1. Render or supply the source
+
+The branded scene requires the approved 16-part Bloop GLB from the private artwork library. The [renderer](render) verifies its digest. Pass an absolute path in `REA_SEED_MODEL`. Only the author making the input needs the sculpture.
+
+```sh
+export REA_SEED_MODEL=/absolute/path/to/Bloop-Baku-Blue.glb
+films/two-renders/render seed target/seed
+```
+
+The CPU render uses 96 samples per pixel, three bounces and a 90° shutter on the moving mechanism. Allow time for path tracing. Use `seed-4k` and a separate directory for native 3840 × 2160. The regular input is 1920 × 1080. Both have 96 exposures in four seconds.
+
+Check `target/seed/SHA256SUMS` against the [approved inputs](inputs.sha256). The production edit names the source only if its digest and resolution agree. For a newly rendered Seed master with different bytes, review the silent movie and record its approved digest under the matching filename before timing. Keep alternate subjects in their own [general benchmark](checks/README.md#run) or rehearsal. Adapt the shot descriptions, foley and timing before presenting another subject.
+
+### 2. Measure and check
+
+```sh
+export REA_PAIR_CPUS=2-5
+./tests/paired-run target/seed/Seed-HD.mp4 target/trials all
+pair=target/trials/pair
+films/two-renders/render pixels "$pair"
+films/two-renders/render check "$pair" target/inspection
+```
+
+The runner saves the original routing decision, a warm pass for each method and four alternating trials per method. Each timed launch uses a new home. A manually routed comparison is marked on screen. `check` verifies the ledger, stream clocks and file digests before compiling the film. It writes eleven stills, checks five reverse seeks against them and analyzes the stereo mix.
+
+[Recount every pixel independently](checks/README.md#verify-a-handoff) before finishing. Review the two unscaled exports, the largest-error frame for each side and the visible attribution at the top and bottom of each plate. On the 60 Hz timeline each 24 Hz exposure lasts either two or three output frames. No interpolated pictures enter the comparison.
+
+### 3. Export the film
+
+```sh
+films/two-renders/render film "$pair" target/finished
+(cd target/finished && sha256sum -c SHA256SUMS)
+```
+
+`Two-Renders.mp4` runs 38 seconds at 60 fps in the input resolution. The package includes the exact measurements used by the titles, font hashes, scene lint, reference frames, uncompressed original effects and an audit of the encoded picture and sound. `SHA256SUMS` appears only after all checks pass. A failed run stays available for diagnosis. Use a new destination to retry.
+
+`render rehearsal PAIR NEW_DIRECTORY` accepts a separately marked single-trial rehearsal and renders it at 1280 × 720. `film` rejects rehearsal timings. The edit is specific to this 16:9, 24 fps motion study. The general benchmark itself accepts other constant-rate clips.
+
+## Review before sharing
+
+Keep the source, the three unaltered recordings in `pair/`, the raw process logs and the checked export together. The visual error chart uses one common scale. The inspection shot deliberately shows the worst frame of our own output. The measured time excludes the editorial render. The sound is newly synthesized in Blood and contains no music, voice or audio from the reference. Review private repository names and artwork before any external release.

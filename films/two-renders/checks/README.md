@@ -30,10 +30,12 @@ Use a flattened, authorized, silent, square-pixel H.264 YUV420P clip with even d
 
 ```sh
 export REA_PAIR_CPUS=2-5
-./tests/paired-run input.mp4 target/run all
-(cd target/run/pair && sha256sum -c SHA256SUMS)
+./tests/paired-run input.mp4 target/trials all
+pair=target/trials/pair
+films/two-renders/render pixels "$pair"
+(cd "$pair" && sha256sum -c SHA256SUMS)
 uv run --no-config --offline --no-project --python /usr/bin/python3 python -IB \
-    films/two-renders/checks/reject.py target/run/pair
+    films/two-renders/checks/reject.py "$pair"
 ```
 
 For two visible Rex sessions use `./tests/paired-run --help` to list phases. Substitute the phase for `all`, use the same directory and wait for each exit. Jobs take the directory lock. A declined automatic pass is recorded when and only when the reference identifies no code-rendered shots. The assisted run then uses its native `correct --shots all --label code_render`. The time for that command counts. A decline carries no timing score, no picture and no artificial quality penalty.
@@ -44,4 +46,17 @@ For two visible Rex sessions use `./tests/paired-run --help` to list phases. Sub
 - **Picture.** The [independent reader](../../../tests/paired_summary.py) requires byte-identical deliveries across attempts for each tool, so each distinct movie needs one score. It checks every relative PTS and the final duration with rational arithmetic. It averages absolute error over decoded BGRA8 bytes including opaque alpha. FFmpeg separately measures SSIM on all native YUV frames. Read `clocks.json` for color tags. Untagged exports can differ from the tagged input. Report encoded results as delivered and retain the source unchanged.
 - **Evidence.** `pair/film.json` drives the comparison. `runs.json` contains process receipts. `clocks.json` records each exposure and stream metadata. `*-frames.json` records every error. `source.mp4`, `video.mp4` and `bloodshot.mp4` are byte-for-byte copies. Check `SHA256SUMS` before rendering. Keep the individual take directories and raw logs private. Any changed tool, mixed CPU set, overwritten stage, missing picture or timing mismatch needs investigation and a new folder.
 
-The `--rehearsal` option of `tests/paired-summary` accepts one development run of each command and the automatic probe. A rehearsal can use uncommitted code. The resulting `film.json` is marked accordingly. Do not publish those timings.
+The `rehearsal` phase of `tests/paired-run` runs only the automatic routing probe and a single pass on each side. It passes `--rehearsal` to the summary. The `--rehearsal` option of `tests/paired-summary` accepts one development run of each command and the automatic probe. A rehearsal can use uncommitted code. The resulting `film.json` is marked accordingly. Do not publish those timings.
+
+## Verify a handoff
+
+From the Rea for Bloodshot checkout, run the following commands on a `pair` directory. The reference virtual environment supplies NumPy for the independent pixel count. No code from either renderer runs during that count. Use the staged FFmpeg version so the clock metadata and color conversions agree.
+
+```sh
+pair=target/trials/pair
+films/two-renders/render pixels "$pair"
+```
+
+[The checker](check_pair.py) verifies all eight file digests, aligns the three streams, checks the routing record, recomputes the median, range inputs, frame selection and both score summaries, then decodes the three MP4s one picture at a time. Its independent pixel pass checks the mean and maximum absolute BGRA error and the count of changed pixels in every frame. Both measurements use the same FFmpeg decoder. This catches arithmetic and reporting mistakes. It does not test decoder agreement across different FFmpeg versions.
+
+The [negative tests](reject.py) change copies of the receipts and edit data in memory. Each altered record must fail. Hashes can detect an accidental change within a handoff. For distribution, keep the agreed SHA-256 of the exported package separately so a reviewer can also verify the handoff itself.

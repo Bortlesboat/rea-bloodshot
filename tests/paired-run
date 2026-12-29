@@ -5,17 +5,23 @@ umask 077
 root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
 if [[ $# != 3 || $1 == --help ]]; then
     echo "Usage: ./tests/paired-run INPUT.mp4 DIRECTORY PHASE"
-    echo "PHASE: all, auto-video, warm-video, warm-bloodshot, video-1, bloodshot-1, bloodshot-2, video-2, video-3, bloodshot-3, bloodshot-4, video-4, score"
+    echo "PHASE: all, rehearsal, auto-video, warm-video, warm-bloodshot, video-1, bloodshot-1, bloodshot-2, video-2, video-3, bloodshot-3, bloodshot-4, video-4, score"
     if [[ ${1:-} == --help ]]; then exit 0; else exit 2; fi
 fi
 source_file=$(realpath -e -- "$1")
 phase=$3
-if [[ $phase == all || $phase == auto-video ]]; then mkdir -- "$2"; fi
+if [[ $phase == all || $phase == rehearsal || $phase == auto-video ]]; then mkdir -- "$2"; fi
 base=$(realpath -e -- "$2")
 [[ -d $base ]]
 exec 8<"$base"
 flock -n 8 || { echo "A paired run is active." >&2; exit 2; }
 order=(auto-video warm-video warm-bloodshot video-1 bloodshot-1 bloodshot-2 video-2 video-3 bloodshot-3 bloodshot-4 video-4 score)
+score=()
+if [[ $phase == rehearsal ]]; then
+    order=(auto-video video-1 bloodshot-1 score)
+    score=(--rehearsal)
+    phase=all
+fi
 prev=""
 for name in "${order[@]}"; do
     if [[ $phase == all || $phase == "$name" ]]; then
@@ -24,7 +30,7 @@ for name in "${order[@]}"; do
             exit 2
         fi
         if [[ $name == score ]]; then
-            "$root/tests/paired-summary" "$source_file" "$base" "$base/pair"
+            "$root/tests/paired-summary" "$source_file" "$base" "$base/pair" "${score[@]}"
         elif [[ $name == auto-video ]]; then
             if "$root/tests/paired" video "$source_file" "$base/$name"; then :
             else
