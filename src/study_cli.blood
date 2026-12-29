@@ -5,7 +5,7 @@ priv const STUDY_HELP:str="""
         [--sound | --copy-aac] [--srt FILE] [--review FILE | --shot-map FILE]
         [--reviewed DIR] [--from-study DIR] [--asr | --speech DIR]
         [--model NAME_OR_BIN] [--language CODE] [--audio-previews]
-        [--ocr LANG] [--ocr-band X,Y,W,H] [--source VIDEO] [--ocr-min SCORE] [--tessdata DIR]
+        [--ocr LANG] [--ocr-band auto|X,Y,W,H] [--source VIDEO] [--ocr-min SCORE] [--tessdata DIR]
         [--title TEXT] [--dpi 72..600] [--font FILE] [--no-pdf] [--check]
 
     Compact studies keep measurements, pictures and replay instructions.

@@ -27,6 +27,7 @@ priv struct Reading {
     language:str
     min_confidence:f64
     samples:Vec<TextObservation>=[]
+    discovery:Vec<TextObservation>=[]
     band:Vec<u64>=[]
     candidates:u64=0
     cues:Vec<Cue>=[]
@@ -159,9 +160,20 @@ priv fn study_ocr(root:str,out:str,p:Project,b:Breakdown,book:Production,revs:Re
     let r=reading_engine(o,p.clock)?
     let doc=Reading {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
         language:o.ocr.clone(),min_confidence:o.score}
-    if o.band.is_empty() {sample_reading(out,r,p.clock,book,revs,mut doc,mut extras)?}
-    else {
-        let area=window_of(o.band,p.clock)?
+    let selected:Option<Window>=.None
+    if o.band.is_empty() || o.band=="auto" {
+        sample_reading(out,r,p.clock,book,revs,mut doc,mut extras)?
+        if o.band=="auto" {
+            selected=caption_window(doc.samples,r.width,r.height)
+            if selected.is_some() {
+                doc.discovery=doc.samples.clone()
+                doc.samples=[]
+            } else {
+                doc.caveat="No caption line selected. Inspect the sparse samples or give --ocr-band X,Y,W,H."
+            }
+        }
+    } else {selected=.Some(window_of(o.band,p.clock)?)}
+    if selected is .Some(area) {
         let media=if o.take && o.original.is_empty() {
             let master=member(root,"master.mov")?
             insist(verify_files(root,master,.Some(false))?)?
@@ -172,13 +184,13 @@ priv fn study_ocr(root:str,out:str,p:Project,b:Breakdown,book:Production,revs:Re
             move input
         }
         doc.band=[area.x,area.y,area.w,area.h]
-        doc.caveat="Estimated bright outlined captions only. Check timing and spelling against the original."
+        doc.caveat="One high-contrast line, bright or dark. Check timing and spelling against the original."
         follow_caption(media,out,area,r,p.clock,book,mut doc,mut extras)?
         doc.script_aligned=transfer_spelling(doc.cues,b.cues)?
         if !doc.cues.is_empty() {bloodshot.write_text_file("$out/packaging/estimated.srt",srt(doc.cues))?}
         if !doc.script_aligned.is_empty() {bloodshot.write_text_file("$out/packaging/aligned.srt",srt(doc.script_aligned))?}
     }
-    let count=if o.band.is_empty() {doc.samples.len()} else {b.frames.len()}
+    let count=if doc.band.is_empty() {doc.samples.len()} else {b.frames.len()}
     let totals=ReadingTotals {sampled:count,candidates:doc.candidates,cues:doc.cues.len(),script_aligned:doc.script_aligned.len()}
     for row in doc.samples {totals.words+=row.words.len()}
     bloodshot.write_text_file("$out/packaging/ocr.json",std.json.encode_pretty(doc))?

@@ -955,6 +955,21 @@ def study():
         assert [x["text"] for x in lines["script_aligned"]] == ["Round", "Three."]
         assert "Three." in Path("letters/packaging/aligned.srt").read_text()
         assert all(40 <= word["box"][0] < 440 for s in lines["samples"] for word in s["words"])
+        # An unchanging label competes with a dark one-line subtitle.
+        # Only the key sample contains a cue. Recover all cues, even one
+        # occupying only five frames and absent in the sparse sample.
+        title = f"drawtext=fontfile='{font}':fontsize=26:fontcolor=black:text='FIXED LABEL':x=34:y=20"
+        track = f"drawtext=fontfile='{font}':fontsize=42:fontcolor=0x182c40:x=(w-tw)/2:y=270"
+        expected = [(8, 28, "ROUND ONE"), (33, 55, "ROUND TWO"), (59, 64, "LOOK UP")]
+        filters = [title, *(f"{track}:text='{text}':enable='between(n,{a},{b-1})'" for a,b,text in expected)]
+        ff("-f", "lavfi", "-i", "color=c=0xffffed:s=640x360:d=4:r=24",
+           "-vf", ",".join(filters), "-c:v", "ffv1", "-threads:v", "1", "inverse.mkv")
+        data = rea("study", "inverse.mkv", "--compact", "--no-pdf", "--ocr", "eng",
+                   "--ocr-band", "auto", "-o", "found")
+        found = read("found/packaging/ocr.json")
+        assert found["discovery"] and found["band"][1] > 150 and data["ocr"]["sampled"] == 96
+        assert [(s["frame"], s["end"], " ".join(w["text"] for w in s["words"]))
+                for s in found["samples"]] == expected, found
 
 
 def dialogue():

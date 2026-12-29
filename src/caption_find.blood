@@ -1,0 +1,81 @@
+namespace rea
+
+// Use sparse word boxes to choose one horizontal line. Weight actual ink
+// coverage, confidence and position. A permanent header must not win simply
+// because more sampled frames contain it than the changing subtitle.
+priv struct CaptionRow {
+    center:u64
+    height:u64
+    support:f64=0.0
+    frames:u64=0
+    seen:u64=0
+    first:str=""
+    current:str=""
+    changed:bool=false
+}
+
+priv fn add_word(mut row:CaptionRow,word:PrintedWord,w:u64,index:u64) {
+    if row.seen!=index {
+        if row.frames==1 {row.first=row.current.clone()}
+        if row.frames>1 && row.current!=row.first {row.changed=true}
+        row.frames+=1
+        row.current=""
+        row.seen=index
+    }
+    row.current.push(word.text)
+    let width=word.box[2]
+    let away=((word.box[0]*2+width).to_f64()-w.to_f64()).abs()/w.to_f64()
+    row.support+=width.to_f64()*(1.0-0.7*away)*word.confidence
+    row.height=std.num.max(row.height,word.box[3])
+}
+
+priv fn caption_window(samples:Vec<TextObservation>,w:u64,h:u64) -> Option<Window> {
+    if h<16 || w<16 || samples.is_empty() {return .None}
+    // Index by scanline so long surveys do not compare every pair of words.
+    let bucket=Vec.filled(h,0u64)
+    let rows:Vec<CaptionRow>=[]
+    for i in 0..samples.len() {
+        for word in samples[i].words {
+            let height=word.box[3]
+            let center=word.box[1]+height/2
+            if height<7 || height*4>h || center<height || center+height>=h {continue}
+            if bucket[center]==0 {
+                rows.push(CaptionRow {center,height})
+                let radius=height/2
+                for y in (center-radius)..(center+radius+1) {
+                    if bucket[y]==0 {bucket[y]=rows.len()}
+                }
+            }
+            add_word(mut rows[bucket[center]-1],word,w,i+1)
+        }
+    }
+    let best=0.0
+    let selected:Option<Window>=.None
+    for row in rows {
+        if row.frames==samples.len() && !row.changed && row.current==row.first {continue}
+        let half=std.num.min(row.height*7/4,std.num.min(row.center,h-row.center))
+        if half<=row.height || half*2*w>16777216 {continue}
+        let score=row.support*(0.6+row.center.to_f64()/h.to_f64())
+        if score>best {
+            best=score
+            selected=.Some(Window {x:0,y:row.center-half,w,h:2*half})
+        }
+    }
+    selected
+}
+
+test "caption finder ignores a persistent title and accepts a sparse changing line" {
+    let logo=PrintedWord {text:"Fixed",confidence:96.0,box:[35,24,240,20]}
+    let cap=PrintedWord {text:"One",confidence:95.0,box:[125,134,70,20]}
+    let a=TextObservation {id:"s0",frame:0,time_ns:0,words:[logo.clone()]}
+    let rows:Vec<TextObservation>=[a.clone(),a.clone(),a.clone()]
+    assert caption_window(rows,320,180).is_none()
+    rows[1].words.push(cap.clone())
+    let chosen=caption_window(rows,320,180) ?? Window {x:0,y:0,w:0,h:0}
+    assert chosen.x==0 && chosen.w==320 && chosen.y==109 && chosen.h==70
+    rows[0].words.push(cap.clone())
+    rows[2].words.push(cap.clone())
+    assert caption_window(rows,320,180).is_none()
+    rows[1].words[1].text="Two"
+    assert caption_window(rows,320,180).is_some()
+}

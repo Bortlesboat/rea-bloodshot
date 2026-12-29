@@ -1,6 +1,6 @@
 namespace rea
 
-// Isolate a bright, dark-edged line in an explicit band. Components are
+// Isolate a high contrast line of either polarity. Components are
 // connected across diagonals. The outline test uses each outside pixel
 // once, even when several adjacent stems cover the same neighbourhood.
 @derive(Copy)
@@ -24,7 +24,11 @@ priv fn band_scratch(n:u64) -> BandScratch {
         anchor:Vec.filled(n,0u8),current:Vec.filled(n,0u8)}
 }
 
-priv fn letter_island(gray:[u8],w:u64,h:u64,at:u64,label:u32,mut st:BandScratch) -> LetterIsland {
+priv fn caption_light(level:u8,invert:bool) -> u8 {
+    if invert {255u8-level} else {level}
+}
+
+priv fn letter_island(gray:[u8],w:u64,h:u64,at:u64,label:u32,invert:bool,mut st:BandScratch) -> LetterIsland {
     let glyph=LetterIsland {label,left:w,right:0,top:h,bottom:0,area:0}
     st.queue.clear()
     st.queue.push(at.to_u32())
@@ -43,7 +47,7 @@ priv fn letter_island(gray:[u8],w:u64,h:u64,at:u64,label:u32,mut st:BandScratch)
         for row in b..std.num.min(h,y+2) {
             for col in a..std.num.min(w,x+2) {
                 let t=row*w+col
-                if gray[t]>174 && st.labels[t]==0 {
+                if caption_light(gray[t],invert)>174 && st.labels[t]==0 {
                     st.labels[t]=label
                     st.queue.push(t.to_u32())
                 }
@@ -53,7 +57,7 @@ priv fn letter_island(gray:[u8],w:u64,h:u64,at:u64,label:u32,mut st:BandScratch)
     glyph
 }
 
-priv fn has_stroke(gray:[u8],w:u64,h:u64,g:LetterIsland,mut st:BandScratch) -> bool {
+priv fn has_stroke(gray:[u8],w:u64,h:u64,g:LetterIsland,invert:bool,mut st:BandScratch) -> bool {
     let r=std.num.max(2i64,even_pixel(h.to_f64()/80.0)).to_u64()
     let dx=g.right-g.left
     let dy=g.bottom-g.top
@@ -74,7 +78,7 @@ priv fn has_stroke(gray:[u8],w:u64,h:u64,g:LetterIsland,mut st:BandScratch) -> b
                 if st.labels[pos]!=g.label && st.border[pos]!=g.label {
                     st.border[pos]=g.label
                     rim+=1
-                    if gray[pos]<85 {dark+=1}
+                    if caption_light(gray[pos],invert)<85 {dark+=1}
                 }
             }
         }
@@ -107,15 +111,15 @@ priv fn main_caption(mut spans:Vec<LetterIsland>,w:u64,h:u64) -> Option<TextGrou
     chosen
 }
 
-priv fn line_mask(gray:[u8],w:u64,h:u64,mut st:BandScratch) -> u64 {
+priv fn ink_mask(gray:[u8],w:u64,h:u64,invert:bool,mut st:BandScratch) -> u64 {
     let spans:Vec<LetterIsland>=[]
     let label=0u32
     for k in 0..gray.len() {st.labels[k]=0;st.border[k]=0}
     for k in 0..gray.len() {
-        if gray[k]<=174 || st.labels[k]!=0 {continue}
+        if caption_light(gray[k],invert)<=174 || st.labels[k]!=0 {continue}
         label+=1
-        let g=letter_island(gray,w,h,k,label,mut st)
-        if has_stroke(gray,w,h,g,mut st) {spans.push(g)}
+        let g=letter_island(gray,w,h,k,label,invert,mut st)
+        if has_stroke(gray,w,h,g,invert,mut st) {spans.push(g)}
     }
     let .Some(chosen)=main_caption(mut spans,w,h) else {return 0}
     let ink=Vec.filled(label.to_u64()+1,0u8)
@@ -129,6 +133,22 @@ priv fn line_mask(gray:[u8],w:u64,h:u64,mut st:BandScratch) -> u64 {
     if count*1000<18*h*h {return 0}
     for k in 0..gray.len() {st.current[k]=ink[st.labels[k].to_u64()]}
     count
+}
+
+// Try the sparse foreground first. Both passes write the same positive
+// ink mask, so switching the backing color need not split a held title.
+priv fn line_mask(gray:[u8],w:u64,h:u64,mut st:BandScratch) -> u64 {
+    let light=0u64
+    let dark=0u64
+    for level in gray {
+        if level>170 {light+=1}
+        if level<85 {dark+=1}
+    }
+    if light==0 || dark==0 {return 0}
+    let invert=light>dark && light*2>=gray.len()
+    let n=ink_mask(gray,w,h,invert,mut st)
+    if n!=0 {return n}
+    ink_mask(gray,w,h,!invert,mut st)
 }
 
 priv fn extends_line(st:BandScratch,count:u64) -> bool {
@@ -148,7 +168,7 @@ priv fn begin_line(mut st:BandScratch,count:u64,frame:u64) {
     }
 }
 
-test "caption mask needs a dark edge and a stable central line" {
+test "caption masks match a stable central line across a polarity switch" {
     let image=Vec.filled(80*40,0u8)
     for y in 13..29u64 {for x in 36..43u64 {image[y*80+x]=225}}
     let st=band_scratch(3200)
@@ -156,6 +176,10 @@ test "caption mask needs a dark edge and a stable central line" {
     begin_line(mut st,112,0)
     let n=line_mask(image,80,40,mut st)
     assert extends_line(st,n)
+    for i in 0..image.len() {image[i]=255u8-image[i]}
+    let inverse=line_mask(image,80,40,mut st)
+    assert inverse==n && extends_line(st,inverse)
+    for i in 0..image.len() {image[i]=255u8-image[i]}
     for i in 0..image.len() {if image[i]==0 {image[i]=152}}
     assert line_mask(image,80,40,mut st)==0
     assert !extends_line(st,0)
