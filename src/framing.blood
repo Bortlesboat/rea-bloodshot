@@ -1,0 +1,177 @@
+namespace rea
+
+// For rapid pullbacks a later key can show the whole scene while the
+// correct scale falls outside the tracker's small-displacement regime.
+// Try centered crops in the analysis image, then let the Bloodshot feature
+// tracker estimate the residual translation, scale and rotation. None of
+// these low-resolution samples enter the drawing.
+priv fn camera_crop(mut key:bloodshot.GrayImage,frame:bloodshot.GrayImage) -> f64 {
+    let w=key.width
+    let h=key.height
+    if w<16 || h<16 || frame.width!=w || frame.height!=h || !frame.valid() || !key.valid() {return 1.0}
+    let step=std.num.max(1u64,(std.num.max(w,h)+79)/80)
+    let best=0u64
+    let low=std.u64.MAX
+    let initial=0u64
+    // A sample at x maps to ((64-k)*x + k*(w-1)/2)/64.
+    for k in 0..17 {
+        let cost=0u64
+        let y=step/2
+        while y<h {
+            let row=((128-2*k)*y+k*(h-1)+64)/128*w
+            let x=step/2
+            while x<w {
+                let col=((128-2*k)*x+k*(w-1)+64)/128
+                let a=key.pixels[row+col]
+                let b=frame.pixels[y*w+x]
+                cost+=(if a>b {a-b} else {b-a}).to_u64()
+                x+=step
+            }
+            y+=step
+        }
+        if k==0 {initial=cost}
+        if cost<low {best=k;low=cost}
+    }
+    if best<2 || 10*low>9*initial {return 1.0}
+    let resized=Vec.with_capacity<u8>(w*h)
+    for y in 0..h {
+        let v=(128-2*best)*y+best*(h-1)
+        let j=v/128*w
+        let fy=v%128
+        for x in 0..w {
+            let u=(128-2*best)*x+best*(w-1)
+            let i=j+u/128
+            let fx=u%128
+            let a=key.pixels[i].to_u64()*(128-fx)+key.pixels[i+1].to_u64()*fx
+            let b=key.pixels[i+w].to_u64()*(128-fx)+key.pixels[i+w+1].to_u64()*fx
+            resized.push(((a*(128-fy)+b*fy+8192)/16384).to_u8())
+        }
+    }
+    key.pixels=move resized
+    64.0/(64-best).to_f64()
+}
+
+// Keep an edge-constrained camera fit only if the new full viewport
+// improves on the accepted uncorrected prediction. The comparison and the
+// editor render the very same pins. No new key picture is introduced.
+priv fn try_camera_net(mut film:bloodshot.Scene<Rig>,mut reader:bloodshot.SceneReader,
+    mut work:std.bytes.Bytes,i:u64,mut pair:Pair)
+    needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let pose=film.rig.project.poses[i]
+    if film.rig.warp.is_none() || pose.motion.inliers==0 || pose.separated ||
+       pose.drawing.is_some() || pose.plate.is_none() || !pose.pins16.is_empty() {return}
+    let g=pin_net(pair.width,pair.height)
+    if g.slots()*film.rig.project.poses.len()>12000000 {return}
+    let pins=camera_pins(g,pose.motion)
+    if pins.is_empty() || std.bytes.common_prefix_len(pair.base.view_of(),pair.source.view_of())==pair.source.len() {return}
+    film.rig.project.poses[i].motion.lock_border=true
+    let proposed=Vec.zeroed_u8(pair.base.len())
+    render_pose(mut reader,mut film,i,mut work,mut proposed)?
+    if improves(pair.base.view_of(),proposed.view_of(),pair.source.view_of())? {
+        pair.base=move proposed
+    } else {
+        film.rig.project.poses[i].motion.lock_border=false
+    }
+}
+
+// If the camera is moving back, an earlier picture can lack the edges
+// visible today. Track the next key directly backwards onto this frame.
+// try_next has already checked the cut and maximum span before it loads
+// that key. Keep a proposal only when it beats the current drawing.
+priv fn try_reverse_camera(next:NextKey,mut film:bloodshot.Scene<Rig>,mut reader:bloodshot.SceneReader,
+    mut work:std.bytes.Bytes,key:u64,i:u64,mut pair:Pair)
+    needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    if key+1>=film.rig.project.plates.len() || next.index!=.Some(film.rig.project.plates[key+1]) ||
+        next.pixels.len()!=pair.source.len() || film.rig.warp.is_none() {return}
+    let pose=film.rig.project.poses[i]
+    if pose.separated || pose.drawing.is_some() || pose.plate.is_none() ||
+        std.bytes.common_prefix_len(pair.base.view_of(),pair.source.view_of())==pair.source.len() {return}
+    let w=pair.width
+    let h=pair.height
+    let ref=gray_image(next.pixels.view_of(),w,h)
+    let gw=ref.width
+    let gh=ref.height
+    if gw<16 || gh<16 {return}
+    let sample=gray_image(pair.source.view_of(),w,h)
+    let crop=camera_crop(mut ref,sample)
+    let roi=bloodshot.TrackRegion {x:0,y:0,width:gw,height:gh}
+    let tracker=bloodshot.AnchorTracker.new(move ref,roi,.Similarity) catch {
+        e=>{
+            if e is .TooFewMatches || e is .Degenerate {return}
+            fail bloodshot.err(.Verify,"invalid next camera key for frame $i")
+        }
+    }
+    if tracker.sample().state is .Lost {reason:_} {return}
+    let result=tracker.advance(sample.pixels.view_of()) catch {
+        e=>{
+            if e is .TooFewMatches || e is .Degenerate || e is .InvalidMatch {return}
+            fail bloodshot.err(.Verify,"invalid reverse tracking frame $i")
+        }
+    }
+    let m=motion_at(result,w,h,gw,gh)
+    m.zoom*=crop
+    if !tracked_bleed(m,w.to_f32(),h.to_f32()) || m.zoom<1.0 ||
+        unhelpful_move(m,next.pixels.view_of(),pair.source.view_of(),w,h) {return}
+    let current=pose.clone()
+    film.rig.project.poses[i]=Pose {plate:.Some(key+1),motion:m}
+    let proposed=Vec.zeroed_u8(pair.base.len())
+    render_pose(mut reader,mut film,i,mut work,mut proposed)?
+    if improves(pair.base.view_of(),proposed.view_of(),pair.source.view_of())? {
+        pair.base=move proposed
+    } else {film.rig.project.poses[i]=move current}
+}
+
+// A crop measured at three resolutions must agree, including the last
+// row and column. The key covers a wider field than the picture.
+test "reverse tracking estimates a centered pullback and leaves a static key alone" {
+    for w in [32u64,97,384] {
+        let h=w/2+3
+        let key=bloodshot.GrayImage {width:w,height:h,pixels:Vec.zeroed_u8(w*h)}
+        let zoomed=key.clone()
+        for y in 0..h {
+            for x in 0..w {
+                key.pixels[y*w+x]=((x/4*37+y/5*83+x*y/64)%256).to_u8()
+            }
+        }
+        let still=key.clone()
+        assert camera_crop(mut key,still)==1.0
+        assert key.pixels==still.pixels
+        for y in 0..h {
+            for x in 0..w {
+                let u=(12*x+2*(w-1)+8)/16
+                let v=(12*y+2*(h-1)+8)/16
+                zoomed.pixels[y*w+x]=key.pixels[v*w+u]
+            }
+        }
+        assert camera_crop(mut key,zoomed)==64.0/48.0
+        assert key.valid()
+    }
+}
+
+test "camera grid retains the frame boundary and central motion" {
+    let g=pin_net(960,540)
+    let m=Motion {zoom:0.9, x:2.0, y: -3.0, inliers:24, confidence:0.7}
+    let pins=camera_pins(g,m)
+    assert g.check(pins.view_of())
+    let p=g.points(pins.view_of())
+    let mid=(g.rows/2)*(g.cols+1)+g.cols/2
+    assert p[mid].x==482.0 && p[mid].y==267.0
+    for i in 0..p.len() {
+        let x=i%(g.cols+1)
+        let y=i/(g.cols+1)
+        if x==0 || x==g.cols || y==0 || y==g.rows {
+            assert p[i].x==(g.w*x).to_f64()/g.cols.to_f64() && p[i].y==(g.h*y).to_f64()/g.rows.to_f64()
+        }
+    }
+    assert camera_pins(g, Motion {zoom:1.2, ..m}).is_empty()
+    assert camera_pins(g, Motion {inliers:0, ..m}).is_empty()
+    assert camera_pins(pin_net(961,540),m).is_empty()
+    assert camera_pins(pin_net(3840,2160),m).len()==pins.len()
+}
+
+test "a saved rigid camera still uses the original transform" {
+    let legacy=std.json.decode<Motion>(r#"{"x":4.0,"y":0.0,"zoom":0.9,"angle":0.0,"confidence":0.7,"inliers":30}"#)?
+    assert !legacy.lock_border && legacy.x==4.0 && legacy.zoom==0.9 && legacy.inliers==30
+    let fresh=std.json.decode<Motion>(std.json.encode(Motion {lock_border:true, ..legacy}))?
+    assert fresh.lock_border && fresh.x==legacy.x && fresh.inliers==legacy.inliers
+}

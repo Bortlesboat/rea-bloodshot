@@ -94,3 +94,45 @@ test "pin grids keep the edge fixed and reject short, escaping or folded maps" {
     pins[0]=-900
     assert !g.check(pins.view_of())
 }
+
+// A rigid camera fit can beat a hold but leave the sides of the stage
+// uncovered. Also try the same camera on a mesh with a fixed perimeter.
+// It keeps the original coordinates at the edge and follows the rigid fit
+// inside. Limit compression in the edge cells and reject folded triangles.
+priv fn camera_pins(g:Net,m:Motion) -> Vec<i64> {
+    if !g.supported() || !tracked_bleed(m,g.w.to_f32(),g.h.to_f32()) ||
+        !(m.zoom>=0.5 && m.zoom<=2.0) || !(m.angle.abs()<45.0) {return []}
+    let w=g.w.to_f64()
+    let h=g.h.to_f64()
+    let radians=m.angle*(std.f64.PI/180.0)
+    let a=std.f64.cos(radians)*m.zoom
+    let b=std.f64.sin(radians)*m.zoom
+    // A transformed rectangle covers the view if its inverse contains
+    // all four viewport corners. Skip transforms that expose no edge.
+    let covered=true
+    for x in [-w*0.5,w*0.5] {
+        for y in [-h*0.5,h*0.5] {
+            let dx=x-m.x
+            let dy=y-m.y
+            if (a*dx+b*dy).abs()>0.5*w*m.zoom*m.zoom || (a*dy-b*dx).abs()>0.5*h*m.zoom*m.zoom {
+                covered=false
+            }
+        }
+    }
+    if covered {return []}
+    let pins=Vec.with_capacity<i64>(g.slots())
+    for y in 1..g.rows {
+        let v=(y*g.h).to_f64()/g.rows.to_f64()
+        for x in 1..g.cols {
+            let u=(x*g.w).to_f64()/g.cols.to_f64()
+            let dx=(a-1.0)*(u-w*0.5)-b*(v-h*0.5)+m.x
+            let dy=(a-1.0)*(v-h*0.5)+b*(u-w*0.5)+m.y
+            let ex=std.num.max(-0.7*u,std.num.min(0.7*(w-u),dx))
+            let ey=std.num.max(-0.7*v,std.num.min(0.7*(h-v),dy))
+            pins.push((ex*16.0).round().to_i64())
+            pins.push((ey*16.0).round().to_i64())
+        }
+    }
+    if !g.check(pins.view_of()) {return []}
+    move pins
+}

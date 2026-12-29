@@ -35,6 +35,15 @@ priv fn push_residual(mut out: Vec<u8>, a: [u8], b: [u8]) {
     }
 }
 
+// Repeat each green error in its blue and red slots. Out-of-range
+// swizzle indices supply zero to the green and alpha slots.
+@inline
+priv fn green_channels(v:simd<u8,16>) -> simd<u8,16> {
+    let idx=std.simd.u8x16.from_array([
+        1u8,255,1,255, 5,255,5,255, 9,255,9,255, 13,255,13,255])
+    std.simd.u8x16.swizzle(v,idx)
+}
+
 /// The color components of neighboring errors often travel together.
 /// Take differences between adjacent pixels after a reversible green
 /// subtraction. Each lane gets its own contiguous run for Zstd. There
@@ -42,11 +51,29 @@ priv fn push_residual(mut out: Vec<u8>, a: [u8], b: [u8]) {
 priv fn color_deltas(mut raw:Vec<u8>, base:[u8], original:[u8]) {
     let count=base.len()/4
     let _=raw.write_zeroed_u8(base.len()) {mut dst=>
-        let g=0u8
-        let b=0u8
-        let r=0u8
-        let a=0u8
-        for i in 0..count {
+        // Transpose the four BGRA pixels into four words in GBR-alpha order.
+        let split=std.simd.u8x16.from_array([
+            1u8,5,9,13, 0,4,8,12, 2,6,10,14, 3,7,11,15])
+        let previous=std.simd.u8x16.splat(0u8)
+        let first=0u64
+        while first+4<=count {
+            let p=first*4
+            let delta=std.simd.u8x16.wrapping_sub(std.simd.u8x16.load(original,p),std.simd.u8x16.load(base,p))
+            let values=std.simd.u8x16.wrapping_sub(delta,green_channels(delta))
+            let left=std.simd.u8x16.alignr(previous,values,12u32)
+            let diff=std.simd.u8x16.wrapping_sub(values,left)
+            let words=std.simd.u8x16.to_array(std.simd.u8x16.swizzle(diff,split))
+            for lane in 0..4 {
+                std.bytes.store_u32_le_slice(mut dst,first+lane*count,std.bytes.load_u32_le(words,4*lane))
+            }
+            previous=values
+            first+=4
+        }
+        let g=std.simd.u8x16.lane(previous,13)
+        let b=std.simd.u8x16.lane(previous,12)
+        let r=std.simd.u8x16.lane(previous,14)
+        let a=std.simd.u8x16.lane(previous,15)
+        for i in first..count {
             let p=i*4
             let green=original[p+1].wrapping_sub(base[p+1])
             let blue=original[p].wrapping_sub(base[p]).wrapping_sub(green)
@@ -67,11 +94,37 @@ priv fn color_deltas(mut raw:Vec<u8>, base:[u8], original:[u8]) {
 
 priv fn add_color_deltas(mut pixels:[u8], body:[u8]) {
     let count=pixels.len()/4
-    let g=0u8
-    let b=0u8
-    let r=0u8
-    let a=0u8
-    for i in 0..count {
+    // Return each group of four plane words to interleaved BGRA order.
+    let unsplit=std.simd.u8x16.from_array([
+        4u8,0,8,12, 5,1,9,13, 6,2,10,14, 7,3,11,15])
+    let last=std.simd.u8x16.from_array([
+        12u8,13,14,15, 12,13,14,15, 12,13,14,15, 12,13,14,15])
+    let zero=std.simd.u8x16.splat(0u8)
+    let previous=zero
+    let first=0u64
+    while first+4<=count {
+        let words:[u8;16]=[0u8;16]
+        for lane in 0..4 {
+            std.bytes.store_u32_le_slice(mut words,4*lane,body.load_u32_le(first+lane*count))
+        }
+        let steps=std.simd.u8x16.swizzle(std.simd.u8x16.from_array(words),unsplit)
+        // Prefix sums restore the four neighbors, then add the preceding
+        // group's last pixel to all four positions.
+        let pair=std.simd.u8x16.wrapping_add(steps,std.simd.u8x16.alignr(zero,steps,12u32))
+        let prefix=std.simd.u8x16.wrapping_add(pair,std.simd.u8x16.alignr(zero,pair,8u32))
+        let values=std.simd.u8x16.wrapping_add(prefix,previous)
+        previous=std.simd.u8x16.swizzle(values,last)
+        let delta=std.simd.u8x16.wrapping_add(values,green_channels(values))
+        let p=first*4
+        let result=std.simd.u8x16.wrapping_add(std.simd.u8x16.load(pixels,p),delta)
+        std.simd.u8x16.store(result,mut pixels,p)
+        first+=4
+    }
+    let g=std.simd.u8x16.lane(previous,13)
+    let b=std.simd.u8x16.lane(previous,12)
+    let r=std.simd.u8x16.lane(previous,14)
+    let a=std.simd.u8x16.lane(previous,15)
+    for i in first..count {
         let p=i*4
         g=g.wrapping_add(body[i])
         b=b.wrapping_add(body[i+count])
@@ -94,6 +147,19 @@ pub fn detail(prediction: [u8], target: [u8]) -> Detail fails { DetailError } {
     delta_stats(prediction, target, .Picture)?
 }
 
+// Only the final group can be shorter than four pixels. Pad the two
+// pictures equally so the last comparison adds neither pixels nor error.
+@inline
+priv fn pixel_group(bytes:[u8],at:u64) -> simd<u8,16> requires at<=bytes.len {
+    if at+16<=bytes.len() {std.simd.u8x16.load(bytes,at)}
+    else {std.simd.u8x16.load_tail(bytes,at,0u8)}
+}
+
+@inline
+priv fn byte_errors(p:simd<u8,16>,q:simd<u8,16>) -> simd<u8,16> {
+    std.simd.u8x16.wrapping_sub(std.simd.u8x16.max(p,q),std.simd.u8x16.min(p,q))
+}
+
 pub fn delta_stats(prediction: [u8], target: [u8], mode: DetailMode) -> Detail fails { DetailError } {
     let n = prediction.len()
     if n != target.len() { fail DetailError { detail: "BGRA8 frame sizes differ" } }
@@ -102,21 +168,37 @@ pub fn delta_stats(prediction: [u8], target: [u8], mode: DetailMode) -> Detail f
     let peak: u64 = 0
     let total: u64 = 0
     let sparse_size: u64 = 0
-    let at: u64 = 0
-    while at < n {
-        let (start, end) = detail_span(prediction, target, at)
-        if start == n { break }
-        changed += (end - start) / 4
-        sparse_size += 8 + (end - start)
-        for i in start..end {
-            let a = prediction[i]
-            let b = target[i]
-            let error = if a > b { a - b } else { b - a }
-            total += error.to_u64()
-            peak = std.num.max(peak, error.to_u64())
+    // One SIMD group covers four BGRA pixels. Summing the four error
+    // channels per pixel also gives us the exact mask of changes.
+    let at=std.bytes.common_prefix_len(prediction,target)/4*4
+    let maxima=std.simd.u8x16.splat(0u8)
+    let ones=std.simd.u8x16.splat(1u8)
+    let zero=std.simd.u32x4.splat(0u32)
+    let prior=0u32
+    while at<n {
+        let p=pixel_group(prediction,at)
+        let q=pixel_group(target,at)
+        let errors=byte_errors(p,q)
+        let sums=std.simd.u8x16.udot(zero,errors,ones)
+        let mask=std.simd.boolx4.bitmask(sums>zero)
+        at+=16
+        if mask==0 {
+            prior=0
+            if at<n {at+=std.bytes.common_prefix_len(prediction[at..],target[at..])/4*4}
+            continue
         }
-        at = end
+        maxima=std.simd.u8x16.max(maxima,errors)
+        total+=std.simd.u32x4.reduce_add(sums).to_u64()
+        changed+=std.u32.popcount(mask).to_u64()
+        // A changed pixel starts a span only after an equal pixel.
+        // Carry the fourth bit into the next group to count each header once.
+        let previous=(mask<<1)|prior
+        let starts=mask & ~previous
+        sparse_size+=8*std.u32.popcount(starts).to_u64()
+        prior=mask>>3
     }
+    for e in std.simd.u8x16.to_array(maxima) {peak=std.num.max(peak,e.to_u64())}
+    sparse_size+=4*changed
     if changed == 0 {
         return Detail { payload: [], changed_pixels: 0, max_error: 0, mae: 0.0 }
     }

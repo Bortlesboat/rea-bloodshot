@@ -9,6 +9,9 @@ pub struct Motion {
     pub angle: f64 = 0.0
     pub confidence: f64 = 0.0
     pub inliers: u64 = 0
+    // Project a tracked camera onto a fixed-perimeter grid when it would
+    // otherwise expose the stage. Older takes retain their rigid motion.
+    pub lock_border: bool = false
 }
 
 @derive(std.Json)
@@ -79,6 +82,11 @@ pub fn Project.validate(p: Project) fails { bloodshot.Error } {
         if !pose.pins16.is_empty() && (pose.plate.is_none() || pose.separated || pose.drawing.is_some() ||
             p.panorama.is_some() || !pin_net(p.clock.width,p.clock.height).check(pose.pins16.view_of())) {
             fail bloodshot.err(.Timeline,"invalid plate mesh at frame $i")
+        }
+        if m.lock_border && (pose.plate.is_none() || pose.separated || pose.drawing.is_some() ||
+            p.panorama.is_some() || !pose.pins16.is_empty() || !pin_net(p.clock.width,p.clock.height).supported() ||
+            m.inliers==0 || !(m.confidence>0.0)) {
+            fail bloodshot.err(.Timeline,"invalid camera border at frame $i")
         }
         if !(m.zoom > 0.0 && m.zoom <= 100.0 && m.x.abs() <= 65536.0 && m.y.abs() <= 65536.0 && m.angle.abs() <= 36000.0) {
             fail bloodshot.err(.Timeline, "invalid transform at frame $i")
@@ -215,14 +223,16 @@ impl bloodshot.Painter for Rig {
         let bg = if pose.drawing is .Some(d) { d.background } else { 0u32 }
         let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(bg, 1.0)) })
         v.stack("root", ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
-            let m = pose.motion
+            let grid=pin_net(rig.project.clock.width,rig.project.clock.height)
+            let edge=if pose.motion.lock_border {camera_pins(grid,pose.motion)} else {[]}
+            let m=if edge.is_empty() {pose.motion} else {Motion {}}
             let moved = m.x != 0.0 || m.y != 0.0 || m.zoom != 1.0 || m.angle != 0.0
             let transform = bloodshot.gpu.LayerTransform.about(rig.full_w*0.5-rig.ox, rig.full_h*0.5-rig.oy)
                 .scaled(m.zoom.to_f32()).rotated(m.angle.to_f32()).moved(m.x.to_f32(), m.y.to_f32())
             let separate = pose.plate.is_some() && pose.drawing.is_some()
             let origin: Option<Origin> = if pose.plate is .Some(k) { rig.project.origin(k) } else { .None }
             let pan = origin.is_some() && !separate && m.zoom==1.0 && m.angle==0.0
-            let warped=!pose.pins16.is_empty()
+            let warped=!edge.is_empty() || !pose.pins16.is_empty()
             if (moved && !pan) || warped { stage.layer_begin(v, transform) }
             if pose.plate is .Some(index) && rig.plates is .Some(video) {
                 let t = bloodshot.frame_to_ns(index, bloodshot.Fps(30u32))
@@ -246,8 +256,7 @@ impl bloodshot.Painter for Rig {
                 } else { stage.video(video,t,clip,1.0) }
             }
             if warped && rig.warp is .Some(mesh) {
-                let grid=pin_net(rig.project.clock.width,rig.project.clock.height)
-                let goals=grid.points(pose.pins16.view_of())
+                let goals=if edge.is_empty() {grid.points(pose.pins16.view_of())} else {grid.points(edge.view_of())}
                 stage.layer_puppet(mesh,goals.view_of(),[])
             }
             if pose.separated {

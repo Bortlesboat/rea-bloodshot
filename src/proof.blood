@@ -244,17 +244,25 @@ priv fn improves(held: [u8], moved: [u8], raw: [u8]) -> bool fails { bloodshot.E
     if held.len()!=raw.len() || moved.len()!=raw.len() || raw.len()%4!=0 || raw.len()>std.u32.MAX.to_u64() {
         fail bloodshot.err(.Verify,"invalid motion comparison buffers")
     }
-    // With the same denominator, absolute sums and mean errors order the
-    // proposals identically. One pass avoids building sparse runs twice.
-    // A u32-sized span of u8 values has a sum strictly below 2^40.
+    // Sum the two absolute errors together. A block of 2^24 bytes
+    // contributes at most 255 * 2^24, so its lanes and reduction fit in
+    // u32. Accumulate block totals in u64 for high-resolution pictures.
     let rest=0u64
     let motion=0u64
-    for i in 0..raw.len() {
-        let x=raw[i]
-        let a=held[i]
-        let b=moved[i]
-        rest=rest.wrapping_add((if a>x {a-x} else {x-a}).to_u64())
-        motion=motion.wrapping_add((if b>x {b-x} else {x-b}).to_u64())
+    let ones=std.simd.u8x16.splat(1u8)
+    let i=0u64
+    while i<raw.len() {
+        let end=std.num.min(raw.len(),i+16777216)
+        let a=std.simd.u32x4.splat(0u32)
+        let b=std.simd.u32x4.splat(0u32)
+        while i<end {
+            let x=pixel_group(raw,i)
+            a=std.simd.u8x16.udot(a,byte_errors(pixel_group(held,i),x),ones)
+            b=std.simd.u8x16.udot(b,byte_errors(pixel_group(moved,i),x),ones)
+            i+=16
+        }
+        rest+=std.simd.u32x4.reduce_add(a).to_u64()
+        motion+=std.simd.u32x4.reduce_add(b).to_u64()
     }
     motion<rest
 }
@@ -404,6 +412,8 @@ priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:ImportReader,
                 let use_next=try_next(mut following,mut film,mut reader,mut work,k,i,shot.end,mut pairs[offset])?
                 let anchor=if use_next {following.pixels.view_of()} else {held.view_of()}
                 try_local(mut film,mut reader,mut work,anchor,i,mut pairs[offset])?
+                try_reverse_camera(following,mut film,mut reader,mut work,k,i,mut pairs[offset])?
+                try_camera_net(mut film,mut reader,mut work,i,mut pairs[offset])?
             }
         }
         pairs[offset].base_from=if pairs[offset].preview.is_some() {
@@ -559,4 +569,43 @@ pub fn finish_pixels(dir: str, i: u64, frame: Frame, mode: Mode, mut pixels: Vec
     }
     let actual = if frame.detail_bytes == 0 { base_hash } else { digest(pixels.view_of()) }
     if actual != frame.source_sha256 { fail bloodshot.err(.Verify, "restored pixels differ at frame $i") }
+}
+
+// Put the deciding byte in the last lane of a partial group and exercise
+// the first complete block twice, once per candidate. A wrapped u32 sum
+// would reverse the decision.
+test "motion scoring carries absolute sums past the 32-bit limit" {
+    let size=16777216u64
+    let n=size+131076
+    let raw=Vec.zeroed_u8(n)
+    let a=Vec.filled(n,255u8)
+    let b=a.clone()
+    for k in size..n {b[k]=0}
+    assert improves(a,b,raw)?
+    assert !improves(b,a,raw)?
+    assert !improves(b,b,raw)?
+    a[n-1]=254
+    for k in size..(n-1) {a[k]=0}
+    assert improves(a,b,raw)?
+    assert !improves(b,a,raw)?
+}
+
+test "motion scoring agrees with a scalar sum for shifted slices" (seed:u64) {
+    for tail in 0..4 {
+        let offset=seed%16
+        let n=16*(2+seed%257)+4*tail
+        let raw=Vec.zeroed_u8(n+offset)
+        let a=raw.clone()
+        let b=raw.clone()
+        let delta=0i64
+        let state=seed
+        for k in offset..(n+offset) {
+            state=state.wrapping_mul(6364136223846793005).wrapping_add(1)
+            raw[k]=(state>>56).to_u8()
+            a[k]=((state>>40)%256).to_u8()
+            b[k]=((state>>32)%256).to_u8()
+            delta+=(a[k].to_i64()-raw[k].to_i64()).abs()-(b[k].to_i64()-raw[k].to_i64()).abs()
+        }
+        assert improves(a.view_of()[offset..],b.view_of()[offset..],raw.view_of()[offset..])? == (delta>0)
+    }
 }

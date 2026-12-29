@@ -153,3 +153,102 @@ test "reject invalid color deltas before mutating pixels" {
     assert (try restore(mut base,std.compress.zstd.compress(noop))).is_err()
     assert base==expected
 }
+
+test "grouped deltas count exact spans, alpha errors and short tails" (seed:u64) {
+    let count=5+seed%91
+    let n=count*4
+    let a=Vec.zeroed_u8(n)
+    let b=Vec.zeroed_u8(n)
+    let total=0u64
+    let peak=0u64
+    let changed=0u64
+    let spans=0u64
+    let prior=false
+    let state=seed
+    for i in 0..count {
+        state=state.wrapping_mul(6364136223846793005).wrapping_add(1)
+        let change=i==count-1 || ((state>>32)%100<seed%100)
+        if change {
+            if !prior {spans+=1}
+            let value=1+(state>>32)%255
+            let k=4*i+(state>>27)%4
+            if i%2==0 {b[k]=value.to_u8()} else {a[k]=value.to_u8()}
+            total+=value
+            peak=std.num.max(peak,value)
+            changed+=1
+        }
+        prior=change
+    }
+    let d=detail(a,b)?
+    assert d.changed_pixels==changed && d.max_error==peak && d.mae==total.to_f64()/n.to_f64()
+    let expected=if 4*changed+8*spans<n {n+1} else {n}
+    let raw=std.compress.zstd.decompress(d.payload,n+4)?
+    assert raw.view_of().load_u32_le(0).to_u64()==expected
+    restore(mut a,d.payload)?
+    assert a==b
+}
+
+// Pin the on-disk byte order independently of the vector decoder. A
+// one- to three-pixel tail continues the previous full group's predictor.
+test "each color plane matches a scalar stream across vector boundaries" {
+    for count in [1u64,3,4,5,7,8,9,10,11,12,41,103] {
+        let base=Vec.zeroed_u8(4*count)
+        let original=Vec.zeroed_u8(4*count)
+        for k in 0..base.len() {
+            base[k]=((k*31+237)%256).to_u8()
+            original[k]=((k*k+103*k+12)%256).to_u8()
+        }
+        let expected=Vec.with_capacity<u8>(4*count)
+        for channel in [1u64,0,2,3] {
+            let prior=0u8
+            for i in 0..count {
+                let k=4*i+channel
+                let value=original[k].wrapping_sub(base[k])
+                if channel==0 || channel==2 {
+                    value=value.wrapping_sub(original[4*i+1].wrapping_sub(base[4*i+1]))
+                }
+                expected.push(value.wrapping_sub(prior))
+                prior=value
+            }
+        }
+        let stream:Vec<u8>=[]
+        color_deltas(mut stream,base,original)
+        assert stream==expected
+        add_color_deltas(mut base,expected)
+        assert base==original
+    }
+}
+
+test "one run across the fourth pixel keeps the exact sparse size boundary" {
+    for (count,header) in [(7u64,28u32),(8,33)] {
+        let base=Vec.zeroed_u8(count*4)
+        let target=base.clone()
+        for k in 0..20 {target[k]=255}
+        let d=detail(base,target)?
+        assert d.changed_pixels==5 && d.max_error==255 && d.mae==1275.0/count.to_f64()
+        let raw=std.compress.zstd.decompress(d.payload,count*4+4)?
+        assert std.bytes.load_u32_le(raw,0)==header
+        restore(mut base,d.payload)?
+        assert base==target
+    }
+}
+
+test "prediction and native modes agree at the color plane threshold" {
+    let n=16384u64
+    let base=Vec.zeroed_u8(n)
+    for k in [1023u64,1024] {
+        let target=base.clone()
+        for i in 0..k {target[4*i+3]=255}
+        let check=delta_stats(base,target,.Check)?
+        assert check.changed_pixels==k && check.max_error==255 && check.payload.is_empty()
+        for (mode,header) in [(DetailMode.Picture,if k==1024 {16386u32} else {16385u32}),(DetailMode.Planes,16385)] {
+            let d=delta_stats(base,target,mode)?
+            assert d.changed_pixels==check.changed_pixels && d.max_error==check.max_error && d.mae==check.mae
+            let raw=std.compress.zstd.decompress(d.payload,n+4)?
+            assert std.bytes.load_u32_le(raw,0)==header
+            let restored=base.clone()
+            restore(mut restored,d.payload)?
+            assert restored==target
+        }
+    }
+}
