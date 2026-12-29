@@ -36,11 +36,15 @@ The branded scene requires the approved 16-part Bloop GLB from the private artwo
 ```sh
 export REA_SEED_MODEL=/absolute/path/to/Bloop-Baku-Blue.glb
 films/two-renders/render seed target/seed
+(cd target/seed && sha256sum -c SHA256SUMS)
+films/two-renders/render input target/seed/Seed-HD.mp4
 ```
 
 The CPU render uses 96 samples per pixel, three bounces and a 90° shutter on the moving mechanism. Allow time for path tracing. Use `seed-4k` and a separate directory for native 3840 × 2160. The regular input is 1920 × 1080. Both have 96 exposures in four seconds.
 
-Check `target/seed/SHA256SUMS` against the [approved inputs](inputs.sha256). The production edit names the source only if its digest and resolution agree. For a newly rendered Seed master with different bytes, review the silent movie and record its approved digest under the matching filename before timing. Keep alternate subjects in their own [general benchmark](checks/README.md#run) or rehearsal. Adapt the shot descriptions, foley and timing before presenting another subject.
+The renderer checks the input at full size. A reflection can pass when a picture shrinks inside a panel and still trigger a local flash check in the original. `input` repeats the test without rendering. It checks a single silent H.264 track, limited-range BT.709, all 96 presentation times, flash limits and freezes. Read the [test cases](../../tests/seed) and check `target/seed/audit.json` before using the input. A generated source that fails inspection gets no checksum list.
+
+Compare the movie hash in `target/seed/SHA256SUMS` with the [approved inputs](inputs.sha256). The production edit names the source only if its digest and resolution agree. For a newly rendered Seed master with different bytes, review the silent movie and record its approved digest under the matching filename before timing. Keep alternate subjects in their own [general benchmark](checks/README.md#run) or rehearsal. Adapt the shot descriptions, foley and timing before presenting another subject.
 
 ### 2. Measure and check
 

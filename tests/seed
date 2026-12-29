@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Check the flattened input separately from the composed comparison film.
+# Generate test signals in the temporary directory and never play them.
+set -Eeuo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/environment"
+render="$root/films/two-renders/render"
+tmp=$(mktemp -d "$root/target/seed.XXXXXXXX")
+trap 'rm --recursive -- "$tmp"' EXIT
+cd "$tmp"
+make_clip() {
+    local out=$1 transfer=bt709
+    if [[ $out == mistagged ]]; then transfer=smpte170m; fi
+    shift
+    ffmpeg -nostdin -v error -xerror -n -f lavfi -i "color=c=0x153450:s=960x540:r=24:d=4,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=$transfer" \
+        -filter_threads 1 -c:v libx264 -threads:v 1 -preset ultrafast -pix_fmt yuv420p \
+        -color_primaries bt709 -color_trc "$transfer" -colorspace bt709 -color_range tv "$@" "$out.mp4"
+}
+reject() {
+    local exit_code=0
+    "$render" input "$1.mp4" >"$1.json" 2>"$1.err" || exit_code=$?
+    [[ $exit_code == "$2" ]] || { echo "unexpected result $exit_code on $1" >&2; exit 1; }
+}
+make_clip good -vf 'drawbox=x=20:y=30:w=310:h=350:color=tan:t=fill,scroll=h=0.008'
+"$render" input good.mp4 >good.json
+jq -e --arg hash "$(sha256sum <good.mp4 | cut -d' ' -f1)" '
+    .passed and .source_sha256==$hash and .picture.frames==96 and .picture.flash_violations==0
+' good.json >/dev/null
+make_clip reflection -vf "drawbox=x=330:y=180:w=290:h=156:color=white:t=fill:enable='lt(mod(n,4),2)'"
+reject reflection 1
+jq -e '.passed==false and .picture.flash_violations>0 and
+    any(.picture.flash_spans[]; .scope=="local_window" and .warning==false)' reflection.json >/dev/null
+make_clip still
+reject still 1
+jq -e '.passed==false and (.picture.frozen_spans|length)>0' still.json >/dev/null
+make_clip short -frames:v 95
+make_clip mistagged
+ffmpeg -nostdin -v error -n -i good.mp4 -f lavfi -i anullsrc=r=48000:d=4 -c:v copy -c:a aac extra.mp4
+for name in short mistagged extra; do
+    reject "$name" 2
+    grep -q 'Expected a silent Seed' "$name.err"
+done
+echo 'PASS  full-size input, local flash, frozen input, short stream, wrong transfer and extra audio'

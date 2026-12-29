@@ -31,6 +31,7 @@ uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB t
 ./tests/anchors
 ./tests/report
 ./tests/shot-map
+./tests/seed
 ./tests/aac
 ./tests/jobs
 ./tests/editor

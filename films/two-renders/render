@@ -8,6 +8,7 @@ Usage:
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed NEW_DIRECTORY
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-4k NEW_DIRECTORY
   films/two-renders/render study NEW_DIRECTORY
+  films/two-renders/render input MOVIE.mp4
   films/two-renders/render pixels PAIR
   films/two-renders/render review PAIR NEW_FILE.html
   films/two-renders/render delivery PAIR EXPORT_DIRECTORY
@@ -15,6 +16,7 @@ Usage:
   films/two-renders/render rehearsal PAIR NEW_DIRECTORY
   films/two-renders/render film PAIR NEW_DIRECTORY
 
+Use input to recheck the full-size silent Seed or Sprout recording.
 Use check for the mix, cover, eleven frames and reverse seeks.
 Use delivery to compare a finished film with the three recordings.
 Use film for a checked run set, rehearsal only for a labeled rehearsal.
@@ -28,7 +30,43 @@ root=$(cd -P -- "$base/../.." && pwd)
 rea="$root/rea"
 mode=${1:-}
 digest() { sha256sum <"$1" | cut -d' ' -f1; }
+# The portrait can pass inside a smaller panel even when a moving reflection
+# fails at full scale. Check every exposure of the actual asset before timing.
+inspect_source() {
+    local path dimensions sha
+    path=$(realpath -e -- "$1")
+    [[ -f $path && -s $path ]]
+    dimensions=$2
+    sha=$(digest "$path")
+    ffprobe -v error -protocol_whitelist file -f mov -count_frames -show_streams -show_frames \
+        -show_entries 'stream=codec_name,codec_type,width,height,pix_fmt,nb_read_frames,time_base,start_pts,avg_frame_rate,r_frame_rate,duration,duration_ts,sample_aspect_ratio,color_space,color_range,color_transfer,color_primaries:frame=pts,duration' \
+        -of json "$path" |
+        jq -e --arg size "$dimensions" '
+            (.streams|length)==1 and (.streams[0] |
+                .codec_type=="video" and .codec_name=="h264" and .pix_fmt=="yuv420p" and
+                .nb_read_frames=="96" and .duration=="4.000000" and .start_pts==0 and
+                .avg_frame_rate=="24/1" and .r_frame_rate=="24/1" and
+                (.sample_aspect_ratio // "1:1")=="1:1" and
+                .color_range=="tv" and .color_space=="bt709" and
+                .color_transfer=="bt709" and .color_primaries=="bt709" and
+                ("\(.width)x\(.height)" as $wh |
+                    ($size=="" or $wh==$size) and
+                    ($wh=="960x540" or $wh=="1920x1080" or $wh=="3840x2160"))) and
+            (.frames as $f | ($f|length)==96 and $f[0].duration>0 and
+                (.streams[0].duration_ts==96*$f[0].duration) and
+                all(range(96);. as $i |
+                    $f[$i].pts==$i*$f[0].duration and $f[$i].duration==$f[0].duration))
+        ' >/dev/null || { echo 'Expected a silent Seed or Sprout export with its original color tags and 96 evenly spaced frames.' >&2; exit 2; }
+    "$rea" audit "$path" --strict | jq -e --arg sha "$sha" '
+        if .source_sha256!=$sha or .picture.frames!=96 then error("the input changed during inspection")
+        else . end'
+}
 case "$mode" in
+    input)
+        [[ $# == 2 ]] || { usage; exit 2; }
+        inspect_source "$2" ""
+        exit 0
+        ;;
     seed|seed-4k|study)
         [[ $# == 2 ]] || { usage; exit 2; }
         samples=96
@@ -53,11 +91,9 @@ case "$mode" in
             --no-audio --render "$out/$name"
         (
             cd "$out"
+            inspect_source "$name" "$size" >audit.json
             ffprobe -v error -count_frames -show_streams -of json "$name" >source.json
-            jq -e --arg size "$size" '(.streams|length)==1 and (.streams[0] |
-                "\(.width)x\(.height)"==$size and .nb_read_frames=="96" and .duration=="4.000000" and
-                .avg_frame_rate=="24/1" and .codec_name=="h264" and .pix_fmt=="yuv420p")' source.json >/dev/null
-            sha256sum "$name" source.json >SHA256SUMS
+            sha256sum "$name" source.json audit.json >SHA256SUMS
             chmod 400 "$name"
             rm seed
         )
@@ -116,6 +152,7 @@ render_comparison() {
         echo "This input is absent from the reviewed Seed recordings. See films/two-renders/README.md." >&2
         exit 2
     fi
+    if [[ $mode == film ]]; then inspect_source "$pair/source.mp4" "" >/dev/null; fi
     mkdir -- "$3"
     out=$(realpath -e -- "$3")
     work=$(mktemp -d "$out/.program.XXXXXXXX")
