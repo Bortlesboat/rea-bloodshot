@@ -70,7 +70,10 @@ pub fn opening(mut g:Glass,c:Cinema,t:f64) {
     let slide=lift(t,0.48,2.46)
     let angle=1.0-slide
     let travel=bloodshot.ease_at(.Bezier {x1:0.54,y1:0.0,x2:0.22,y2:1.0},phase(t,0.23,2.60).to_f32()).to_f64()
-    let zoom=std.f64.exp(blend(1.716,0.0,travel))*(1.0-0.023*lift(t,2.05,3.96))
+    // Keep the dolly moving through the cut. Easing all the way to zero
+    // makes the last half second of the title look like a stopped frame.
+    let drift=phase(t,2.05,4.0)
+    let zoom=std.f64.exp(blend(1.716,0.0,travel))*(1.0-0.038*drift*lift(t,2.05,2.47))
     let x=blend(539.0,960.0,slide)-22.0*sin(slide*TAU)
     let y=blend(612.0,540.0,slide)-21.0*sin(slide*TAU*0.5)
     air(mut g,t,0.92)

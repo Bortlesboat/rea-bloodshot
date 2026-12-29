@@ -56,7 +56,7 @@ Use `./rea help COMMAND` for command options. The [command guide](docs/commands.
 
 ## What the tests show
 
-**[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side, both uncorrected movies and every frame score.
+**[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
 
 | Test | Result and scope |
 | --- | --- |

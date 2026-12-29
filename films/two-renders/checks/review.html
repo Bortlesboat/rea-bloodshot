@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Two renders · Frame review</title>
+<style>
+:root{color-scheme:dark;--base:#0e1115;--ink:#f6f4ee;--dim:#a6b2be;--line:#313943;--a:#ffbd78;--b:#69d6ff;--mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 82% -5%,#102333 0,transparent 43%),var(--base);color:var(--ink);font:15px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+main{width:min(1460px,94%);margin:0 auto;padding:27px 0 48px}
+button,a,summary,input{touch-action:manipulation}
+button,summary{cursor:pointer}
+button{background:transparent;color:var(--ink);font:inherit;min-height:38px;border:1px solid var(--line);border-radius:6px;padding:6px 14px}
+button:enabled:hover{background:#222e39}
+button[aria-pressed=true],button#play{color:#0f151c;background:var(--ink);border-color:transparent}
+button[aria-pressed=true]:hover,button#play:hover{background:#d9e8ef}
+button:disabled{opacity:.4;cursor:wait}
+:focus-visible{outline:2px solid var(--b);outline-offset:4px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}
+.group{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.mono,time,output{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.eyebrow{font:12px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--dim)}
+.mark{display:flex;align-items:center;gap:12px}
+.mark svg{width:51px;height:24px}
+h1,h2,p{margin:0}
+h1{letter-spacing:-.048em;font:normal clamp(38px,5vw,67px)/1.1 Georgia,'Times New Roman',serif;letter-spacing:-.045em}
+h2{font-size:19px;font-weight:550;letter-spacing:-.025em}
+small,.note{font-size:13px;color:var(--dim)}
+.a{color:var(--a)}.b{color:var(--b)}
+#mode{color:var(--ink)}
+.hero{align-items:flex-end;margin:16px 0 23px}
+#meta{margin-top:9px;font:13px/1.5 var(--mono);color:var(--dim)}
+.segment{border:1px solid var(--line);display:flex;border-radius:7px;padding:3px;gap:4px}
+.segment button{border:0;font-size:14px;padding:6px 12px;min-height:34px;border-radius:4px}
+#labels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-bottom:10px}
+#labels>div{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;justify-content:space-between}
+#labels output{font-size:13px;white-space:nowrap}
+#labels span{font-size:16px;font-weight:580}
+#view.split{max-width:940px;margin:0 auto}
+#view.split #labels{grid-template-columns:1fr 1fr}
+#view.split #labels>div:first-child{justify-content:start}
+#view.split #labels>div:last-child{justify-content:end}
+#pane{position:relative}
+canvas{display:block;width:100%;background:#03070d}
+#picture{aspect-ratio:1944/360}
+.split #picture{aspect-ratio:16/9}
+#wipe{position:absolute;inset:0;display:none}
+.split #wipe{display:block}
+#grip{position:absolute;top:0;bottom:0;width:2px;background:white;left:50%;box-shadow:0 0 6px #0006;pointer-events:none}
+#grip::after{content:"↔";position:absolute;top:50%;left:50%;width:38px;height:38px;display:grid;place-items:center;transform:translate(-50%,-50%);background:var(--ink);color:var(--base);border-radius:50%;font-size:22px}
+#slider,#seam{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
+#seam{touch-action:none}
+#plot:focus-within,#wipe:focus-within{outline:2px solid var(--b);outline-offset:3px}
+#chart{width:100%;height:76px;display:block;overflow:visible}
+#plot{position:relative;margin:7px 7px 0;min-width:100px}
+.transport{margin:17px 0 12px}
+#play{min-width:100px}.step{font-size:18px;line-height:1}
+#frameNo{font:14px/1.4 var(--mono);padding:0 9px}
+#read{font-size:13px}
+.ends{font:12px/1.3 var(--mono);color:var(--dim);margin:7px 4px 21px}
+.results{border-top:1px solid var(--line);padding-top:18px}
+.summary{margin:0 0 9px}
+table{font-variant-numeric:tabular-nums;border-collapse:collapse;width:100%;text-align:right}
+th,td{font-weight:400;border-bottom:1px solid var(--line);padding:10px 3px}
+td{font:15px/1.5 var(--mono)}
+th:first-child,td:first-child{text-align:left}
+thead th{font-size:13px;color:var(--dim)}
+th button{font:inherit;font-size:14px;color:inherit}
+.jump{border-color:transparent;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px;font:inherit;color:inherit;padding:2px 5px;min-height:32px}
+#methods{padding-top:12px;font-size:14px;color:#bdc7d1}
+details{margin-top:19px;border-top:1px solid var(--line);padding-top:13px}
+summary{font-weight:540}
+dl{display:grid;grid-template-columns:190px 1fr;gap:9px 18px;font-size:13px}
+dd{margin:0;overflow-wrap:anywhere;font-family:var(--mono)}
+dt{color:var(--dim)}
+#foot{font-size:13px;color:var(--dim);margin-top:18px;line-height:1.65}
+.error{color:#ff8f7c}
+@media(max-width:860px){
+main{padding-top:17px;width:93%}.hero{gap:13px;margin-bottom:15px}
+#labels span{font-size:14px}#labels>div{gap:5px}
+#labels>div,#view.split #labels>div{display:flex;flex-direction:column;align-items:start;justify-content:space-between}
+#view.split #labels>div:last-child{align-items:end;text-align:right}
+.segment{flex-wrap:wrap}.segment button{font-size:13px;padding:6px 9px}
+th,td{font-size:13px}.wide{display:none}.transport{gap:8px}
+dl{grid-template-columns:1fr}
+}
+@media(max-width:600px){
+body{font-size:14px}.mark{gap:8px}.mark svg{width:41px}.eyebrow{font-size:10px}.row{gap:8px}
+h1{font-size:42px}#meta{font-size:11px}#view.split #labels{gap:6px}
+#labels output{font-size:11px}#labels span{font-size:12px}
+#mode{width:100%}#labels{gap:5px}#log{font-size:12px}.ends{margin-bottom:14px}
+#picture{aspect-ratio:auto}#chart{height:66px}
+.segment{display:grid;grid-template-columns:1fr 1fr;flex-basis:100%}
+button{min-height:41px}#play{min-width:73px}#frameNo{font-size:12px;padding:0}
+#read{font-size:12px}.ends{font-size:11px}.results h2{font-size:17px}
+table{font-size:12px}th,td{font-size:12px;padding:10px 2px}.jump{padding:2px 0}#rows th{max-width:96px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="row eyebrow"><div class="mark"><svg viewBox="0 0 70 30" aria-hidden="true"><g fill="none" stroke-width="1.9"><ellipse stroke="#ffbd78" cx="24" cy="15" rx="20" ry="8" transform="rotate(-19 24 15)"/><ellipse stroke="#69d6ff" cx="46" cy="15" rx="20" ry="8" transform="rotate(19 46 15)"/></g></svg>Bloop Labs &nbsp;/&nbsp; Frame review</div><span id="mode"></span></div>
+<div class="row hero"><div><h1>Two renders</h1><p id="meta"></p></div>
+<nav aria-label="Comparison mode" class="segment">
+<button data-mode="all" aria-pressed="true">All three</button>
+<button data-mode="a" aria-pressed="false">Source / Video</button>
+<button data-mode="b" aria-pressed="false">Source / Bloodshot</button>
+<button data-mode="ab" aria-pressed="false">Video / Bloodshot</button>
+</nav></div></header>
+<section id="view" aria-label="Synchronized pictures">
+<div id="labels"></div>
+<div id="pane"><canvas width="1944" height="360" id="picture" aria-label="Source and both first drawings"></canvas>
+<div id="wipe"><div id="grip"></div><input id="seam" type="range" aria-label="Wipe position" min="0" max="1000" value="500"></div></div>
+</section>
+<section aria-label="Playback">
+<div class="row transport">
+<div class="group"><button id="play" disabled>Loading</button>
+<button id="prev" class="step" aria-label="Previous frame" title="Previous frame">←</button>
+<button id="next" class="step" aria-label="Next frame" title="Next frame">→</button>
+<output id="frameNo"></output></div>
+<p id="read" class="note">Error per frame · Lower means closer to the source</p></div>
+<div id="plot"><svg viewBox="0 0 950 76" preserveAspectRatio="none" id="chart" aria-hidden="true"></svg><input id="slider" type="range" aria-label="Picture frame" min="0" max="95" value="0" step="1"></div>
+<div class="row ends"><span>0.00 s</span><time id="playtime"></time><span>4.00 s</span></div>
+</section>
+<section class="results" aria-label="Results">
+<div class="row summary"><h2 id="summaryTitle">Measured results</h2><small>Select a worst frame to inspect it</small></div>
+<table><thead><tr><th>Tool</th><th>Time to MP4</th><th class="wide">Range</th><th>MAE</th><th class="wide">YUV SSIM</th><th>Worst frame</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="methods"></p>
+<details><summary>Trials, revisions and recording hashes</summary>
+<div id="log"></div><dl id="history"></dl></details>
+<p id="foot">Use ← and → to step by one frame or Shift with an arrow to move by 12. In a two-picture view, drag the vertical divider to compare. Preview images are 640 × 360 per view. Scores cover the full-resolution recordings. MAE is mean absolute error on BGRA bytes, including opaque alpha. SSIM measures structural similarity on YUV frames. A score of 1 is an exact structural match. Both use the MP4s as delivered. Setup, warmups and review are excluded from the times.</p>
+</section>
+<noscript>Open this file in a browser with JavaScript enabled. All image and measurement data are included.</noscript>
+</main>
+<script type="application/json" id="data">@@REVIEW_DATA@@</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const {film:f,strips,steps}=JSON.parse($('data').textContent)
+$('data').remove()
+const sides=['video','bloodshot'], names=['Source','Rea Video','Rea for Bloodshot'], colors=['','#ffbd78','#69d6ff'], codes=['','a','b']
+const canvas=$('picture'),pen=canvas.getContext('2d',{alpha:false}), limit=f.frames-1
+const getTime=n=>n.toFixed(2)+' s', id=n=>String(n).padStart(3,'0')
+const cleanName=(tag,value,cls='')=>{const el=document.createElement(tag);el.textContent=value;el.className=cls;return el}
+const narrow=matchMedia('(max-width:600px)')
+let mode=narrow.matches?'b':'all', indexes=[], pos=0, token=0, origin=0, ready=false, views=[]
+const shots=strips.map(data=>{const im=new Image();im.src=data;return im})
+$('mode').textContent=f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
+$('meta').textContent=f.width+' × '+f.height+'     /     24 fps     /     96 frames     /     '+(f.assisted?'Manual label on Rea Video':'Automatic routes')
+$('summaryTitle').textContent=f.rehearsal?'Rehearsal results':'Median time and picture scores'
+$('methods').textContent=(f.assisted?'Rea Video declined the automatic drawing. Its time includes the code_render label change. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' Both movies show the first attempt, before any pixel corrections.'
+if(!f.video.color_matches || !f.bloodshot.color_matches) $('methods').textContent+=' Color metadata differs from the input.'
+for(const [i,side] of sides.entries()){
+    const m=f[side], tr=document.createElement('tr')
+    const th=cleanName('th',names[i+1],codes[i+1])
+    th.scope='row'
+    tr.append(th,cleanName('td',getTime(m.median_s)),cleanName('td',f.runs>1?Math.min(...m.times).toFixed(2)+'–'+getTime(Math.max(...m.times)):'—','wide'),cleanName('td',m.mae.toFixed(2)),cleanName('td',m.ssim.toFixed(4),'wide'))
+    const jump=cleanName('button',id(m.worst_frame)+' ↗','jump '+codes[i+1])
+    jump.setAttribute('aria-label',names[i+1]+' worst frame '+m.worst_frame)
+    jump.onclick=()=>{pause();pos=m.worst_frame;switchMode(codes[i+1]);$('view').scrollIntoView({block:'nearest'})}
+    const end=document.createElement('td');end.append(jump);tr.append(end);$('rows').append(tr)
+    const section=document.createElement('div')
+    section.append(cleanName('strong',names[i+1],codes[i+1]))
+    steps[side].forEach((p,j)=>section.append(cleanName('div','Run '+(j+1)+' · Import '+getTime(p.decompose)+(p.correct!==undefined?' · Label '+getTime(p.correct):'')+' · Render '+getTime(p['code-remake'])+' · Total '+getTime(m.times[j]),'mono')))
+    section.style.margin='14px 0';$('log').append(section)
+}
+function note(label,value){$('history').append(cleanName('dt',label),cleanName('dd',value))}
+note('Processor',f.cpu_model+' · CPUs '+f.cpus);note('Bloodshot revision',f.engine);note('Input SHA-256',f.input_sha256)
+sides.forEach((side,i)=>{note(names[i+1],f[side].revision);note('Output SHA-256',f[side].sha256)})
+const ceil=5*Math.max(1,Math.ceil(Math.max(...f.video.errors,...f.bloodshot.errors)/5))
+const value=(x)=>72-x*68/ceil
+function path(tag,attrs){
+    const el=document.createElementNS('http://www.w3.org/2000/svg',tag)
+    for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v)
+    $('chart').append(el);return el
+}
+for(let y of [4,38,72])path('line',{x1:0,x2:950,y1:y,y2:y,stroke:'#34404b','stroke-width':1})
+sides.forEach((s,j)=>{
+    const coords=f[s].errors.map((e,i)=>i*10+','+value(e)).join(' ')
+    path('polygon',{points:'0,72 '+coords+' 950,72',fill:colors[j+1],opacity:.07})
+    path('polyline',{points:coords,fill:'none',stroke:colors[j+1],'stroke-width':2,'vector-effect':'non-scaling-stroke'})
+})
+const cursor=path('line',{x1:0,x2:0,y1:-2,y2:78,stroke:'#f6f4ee','stroke-width':1.4})
+const dots=sides.map((_,j)=>path('circle',{r:4,stroke:'#0e1115',fill:colors[j+1]}))
+function draw(){
+    if(!ready)return
+    pos=Math.max(0,Math.min(limit,Math.round(pos)))
+    const img=shots[pos], seam=+$('seam').value/1000
+    pen.fillStyle='#0e1115';pen.fillRect(0,0,canvas.width,360)
+    indexes.forEach((src,k)=>{
+        const l=mode==='all'?0:(k===0?0:Math.round(seam*640)), r=mode==='all'?640:(k===0?Math.round(seam*640):640)
+        if(r>l)pen.drawImage(img,src*640+l,0,r-l,360,(mode==='all'?k*652:0)+l,0,r-l,360)
+        if(src>0)views[k].textContent='MAE '+f[sides[src-1]].errors[pos].toFixed(2)
+    })
+    $('grip').style.left=seam*100+'%'
+    $('slider').value=pos
+    $('slider').setAttribute('aria-valuetext','Frame '+pos+' of '+limit+', '+(pos/24).toFixed(3)+' seconds')
+    $('seam').setAttribute('aria-valuetext',Math.round(seam*100)+'% '+names[indexes[0]]+', '+Math.round(100-seam*100)+'% '+names[indexes[1]])
+    $('frameNo').textContent='Frame '+id(pos)+' / '+id(limit)
+    $('playtime').textContent=(pos/24).toFixed(3)+' s'
+    cursor.setAttribute('x1',10*pos);cursor.setAttribute('x2',10*pos)
+    dots.forEach((d,j)=>{d.setAttribute('cx',10*pos);d.setAttribute('cy',value(f[sides[j]].errors[pos]))})
+}
+function switchMode(code){
+    mode=code
+    indexes=({all:[0,1,2],a:[0,1],b:[0,2],ab:[1,2]})[mode]
+    canvas.width=mode==='all'?1944:640
+    $('view').classList.toggle('split',mode!=='all')
+    $('labels').replaceChildren();views=[]
+    for(const k of indexes){
+        const cell=document.createElement('div'),out=cleanName('output',k?'':'Reference')
+        cell.className=codes[k];cell.append(cleanName('span',names[k]),out);$('labels').append(cell);views.push(out)
+    }
+    canvas.setAttribute('aria-label',indexes.map(j=>names[j]).join(' versus '))
+    document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)))
+    draw()
+}
+function pause(){if(token)cancelAnimationFrame(token);token=0;if(ready)$('play').textContent='Play'}
+function clock(now){
+    const n=Math.floor((now-origin)*24/1000)
+    if(n>=f.frames){pos=limit;draw();pause();return}
+    if(n!==pos){pos=n;draw()}
+    token=requestAnimationFrame(clock)
+}
+function play(){
+    if(!ready)return
+    if(token){pause();return}
+    if(pos===limit)pos=0
+    origin=performance.now()-pos*1000/24
+    $('play').textContent='Pause'
+    draw();token=requestAnimationFrame(clock)
+}
+function step(n){if(!ready)return;pause();pos=n;draw()}
+$('play').onclick=play;$('prev').onclick=()=>step(pos-1);$('next').onclick=()=>step(pos+1)
+$('slider').oninput=e=>step(+e.target.value);$('seam').oninput=draw
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>switchMode(b.dataset.mode))
+document.addEventListener('keydown',e=>{
+    if(e.altKey||e.ctrlKey||e.metaKey||!ready)return
+    if(e.code==='Space'&&!e.target.matches('button,summary')){e.preventDefault();play();return}
+    if(e.target.matches('input'))return
+    const delta=e.shiftKey?12:1
+    const target=({ArrowLeft:pos-delta,ArrowRight:pos+delta,Home:0,End:limit})[e.key]
+    if(target!==undefined){e.preventDefault();step(target)}
+})
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
+switchMode(mode)
+Promise.all(shots.map(img=>img.decode())).then(()=>{
+    if(!shots.every(img=>img.naturalWidth===1920&&img.naturalHeight===360))throw Error('row')
+    ready=true;$('play').disabled=false;pause();draw()
+}).catch(()=>{$('play').textContent='Unavailable';$('read').className='error';$('read').textContent='A picture is missing. Rebuild the checked review.'})
+</script>
+</body>
+</html>

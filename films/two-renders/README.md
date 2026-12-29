@@ -2,11 +2,11 @@
 
 **Can two local drawing tools recover the same motion?** A camera pulls back from a filename into two Rex sessions. An original Bloop sculpture hangs inside a pair of turning metal rings. Watch the gap between the rings, the leaves and the eyes as they pass one another.
 
-[Production plan](production.md) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
+[Production plan](production.md) · [Frame viewer](#compare-every-frame) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
 
 ## Start with the evidence
 
-The input to each program is the same silent, flattened MP4. Side A is [Rea Video](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362). Side B is [Rea for Bloodshot](https://github.com/blooplabs-ai/rea-bloodshot). Both keep their own first drawing, including visible failures. The edit uses short, typeset replays of the Rex commands. The time on screen comes from uncompressed process timings.
+The input to each program is the same silent, flattened MP4. Side A is [Rea Video](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362). Side B is [Rea for Bloodshot](https://github.com/blooplabs-ai/rea-bloodshot). Both keep their own first drawing, including visible failures. The edit uses short, typeset replays of the Rex commands. The elapsed times come from the recorded CLI runs.
 
 Use the [root setup](../../README.md#first-render) and [reference setup](checks/README.md#prepare-the-reference) first. On Ubuntu, the comparison film also uses the `fonts-dejavu-core` and `fonts-noto-mono` packages and the licensed [body face](../llm/source/fonts/Body600.ttf). Run the commands below from the repository root. Use a clean checkout, a new directory per run and an available set of CPUs. Keep the checkouts fixed until scoring finishes.
 
@@ -19,7 +19,7 @@ export REA_PAIR_CPUS=2-5
 films/two-renders/render study target/sprout
 ./tests/paired-run target/sprout/Sprout.mp4 target/practice rehearsal
 pair=target/practice/pair
-films/two-renders/render pixels "$pair"
+films/two-renders/render review "$pair" target/practice.html
 films/two-renders/render rehearsal "$pair" target/rehearsal
 (cd target/rehearsal && sha256sum -c SHA256SUMS)
 ```
@@ -47,13 +47,19 @@ Check `target/seed/SHA256SUMS` against the [approved inputs](inputs.sha256). The
 export REA_PAIR_CPUS=2-5
 ./tests/paired-run target/seed/Seed-HD.mp4 target/trials all
 pair=target/trials/pair
-films/two-renders/render pixels "$pair"
+films/two-renders/render review "$pair" target/review.html
 films/two-renders/render check "$pair" target/inspection
 ```
 
 The runner saves the original routing decision, a warm pass for each method and four alternating trials per method. Each timed launch uses a new home. A manually routed comparison is marked on screen. `check` verifies the ledger, stream clocks and file digests before compiling the film. It writes eleven stills, checks five reverse seeks against them and analyzes the stereo mix.
 
 [Recount every pixel independently](checks/README.md#verify-a-handoff) before finishing. Review the two unscaled exports, the largest-error frame for each side and the visible attribution at the top and bottom of each plate. On the 60 Hz timeline each 24 Hz exposure lasts either two or three output frames. No interpolated pictures enter the comparison.
+
+### Compare every frame
+
+Open the generated HTML file locally in a browser. It includes all 96 frames of the source and both first drawings. Drag the chart or press the arrow keys to move one frame at a time. Hold Shift to step 12 frames. Choose a pair and move the divider across the image. Each **Worst frame** button opens the corresponding drawing against the original.
+
+The viewer fits 640 × 360 preview images to the window. The chart and table report **full-resolution** measurements. Expand the trial details to see command times, revision IDs and recording hashes. Use the three original MP4s for pixel-level inspection. Keep the HTML as private as the source.
 
 ### 3. Export the film
 

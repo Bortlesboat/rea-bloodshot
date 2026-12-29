@@ -59,4 +59,6 @@ films/two-renders/render pixels "$pair"
 
 [The checker](check_pair.py) verifies all eight file digests, aligns the three streams, checks the routing record, recomputes the median, range inputs, frame selection and both score summaries, then decodes the three MP4s one picture at a time. Its independent pixel pass checks the mean and maximum absolute BGRA error and the count of changed pixels in every frame. Both measurements use the same FFmpeg decoder. This catches arithmetic and reporting mistakes. It does not test decoder agreement across different FFmpeg versions.
 
+For a 96-frame, 16:9 clip at 24 fps, run `films/two-renders/render review "$pair" target/review.html` to run the same pixel checks and export a [self-contained viewer](../README.md#compare-every-frame). Pick a new filename. The viewer includes downsampled images and results for every exposure, including all trial times and the recording hashes. It has no external scripts or network dependencies.
+
 The [negative tests](reject.py) change copies of the receipts and edit data in memory. Each altered record must fail. Hashes can detect an accidental change within a handoff. For distribution, keep the agreed SHA-256 of the exported package separately so a reviewer can also verify the handoff itself.

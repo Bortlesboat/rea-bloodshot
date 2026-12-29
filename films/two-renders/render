@@ -9,6 +9,7 @@ Usage:
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-4k NEW_DIRECTORY
   films/two-renders/render study NEW_DIRECTORY
   films/two-renders/render pixels PAIR
+  films/two-renders/render review PAIR NEW_FILE.html
   films/two-renders/render check PAIR NEW_DIRECTORY
   films/two-renders/render rehearsal PAIR NEW_DIRECTORY
   films/two-renders/render film PAIR NEW_DIRECTORY
@@ -60,12 +61,19 @@ case "$mode" in
         )
         exit 0
         ;;
-    pixels)
-        [[ $# == 2 ]] || { usage; exit 2; }
+    pixels|review)
+        if [[ $mode == pixels && $# == 2 ]]; then
+            inspect=("$base/checks/check_pair.py" --pixels "$2")
+        elif [[ $mode == review && $# == 3 ]]; then
+            inspect=("$base/checks/review.py" "$2" "$3")
+        else
+            usage >&2
+            exit 2
+        fi
         ref=${REA_VIDEO_ROOT:-$root/../rea-video}/.venv/bin/python
         [[ -x $ref ]] || { echo 'Install the reference environment for independent pixel checks.' >&2; exit 2; }
         exec uv run --no-config --offline --no-project --python "$ref" \
-            python -IB "$base/checks/check_pair.py" --pixels "$2"
+            python -IB "${inspect[@]}"
         ;;
     check|rehearsal|film)
         [[ $# == 3 ]] || { usage; exit 2; }
