@@ -539,6 +539,7 @@ scrolling="crop=160:120:0:2*abs(n-8),drawbox=0:0:160:16:black:fill,drawbox=0:110
 ff -f lavfi -i "$page" -vf "$scrolling" -c:v png -pix_fmt rgb24 -threads:v 1 screen.mov
 check screen screen.mov --cuts 0
 assert screen/summary.json '.layered==18 and .pieces==2 and .exact_before_detail==18 and .detail_bytes==0'
+assert screen/scene.json '.panorama.width==160 and .panorama.height==256'
 assert screen/scene.json '[.pieces[]|[.y,.height,.hold]]==[[0,16,true],[110,10,true]] and .poses[8].motion.y==16'
 if ((film));then
     assert screen-editor/proof.json '.matched_before_detail==18 and .corrected_pixels==0'

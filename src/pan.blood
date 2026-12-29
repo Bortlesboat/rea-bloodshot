@@ -269,6 +269,12 @@ pub fn extend_pans(mut p: Project, mut src: ImportReader, dir: str)
     if w<=7680 && h<=7680 && w*h<=2*s.width*s.height && w*h<=35389440 {
         s.width=w
         s.height=h
+    } else if s.width==spec.width_px.to_u64() && h<=7680 && s.width*h<=35389440 {
+        // For a vertical scroll, normalized coordinates need to be exact
+        // along the moving axis. Padding just that axis still costs <2x.
+        s.height=h
+    } else if s.height==spec.height_px.to_u64() && w<=7680 && w*s.height<=35389440 {
+        s.width=w
     }
     let old = open_plates(dir,p)?
     defer old.close()
