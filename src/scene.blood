@@ -17,6 +17,7 @@ pub struct Pose {
     pub drawing: Option<Drawing> = .None
     pub plate: Option<u64> = .None
     pub motion: Motion = Motion {}
+    pub pins16: Vec<i64> = []
 }
 
 /// A hand-authored addition. Frame ranges are zero-based and half open.
@@ -75,6 +76,10 @@ pub fn Project.validate(p: Project) fails { bloodshot.Error } {
             fail bloodshot.err(.Timeline, "frame $i needs a drawing or a valid plate index")
         }
         let m = pose.motion
+        if !pose.pins16.is_empty() && (pose.plate.is_none() || pose.separated || pose.drawing.is_some() ||
+            p.panorama.is_some() || !pin_net(p.clock.width,p.clock.height).check(pose.pins16.view_of())) {
+            fail bloodshot.err(.Timeline,"invalid plate mesh at frame $i")
+        }
         if !(m.zoom > 0.0 && m.zoom <= 100.0 && m.x.abs() <= 65536.0 && m.y.abs() <= 65536.0 && m.angle.abs() <= 36000.0) {
             fail bloodshot.err(.Timeline, "invalid transform at frame $i")
         }
@@ -134,6 +139,7 @@ pub struct Rig {
     pub oy: f32 = 0.0
     pub plates: Option<bloodshot.VideoPlate>
     pub rolls: Vec<bloodshot.VideoPlate> = []
+    pub warp: Option<bloodshot.PuppetWarp> = .None
     pub matte: Option<u32> = .None
     pub show_overlays: bool = false
 }
@@ -216,7 +222,8 @@ impl bloodshot.Painter for Rig {
             let separate = pose.plate.is_some() && pose.drawing.is_some()
             let origin: Option<Origin> = if pose.plate is .Some(k) { rig.project.origin(k) } else { .None }
             let pan = origin.is_some() && !separate && m.zoom==1.0 && m.angle==0.0
-            if moved && !pan { stage.layer_begin(v, transform) }
+            let warped=!pose.pins16.is_empty()
+            if (moved && !pan) || warped { stage.layer_begin(v, transform) }
             if pose.plate is .Some(index) && rig.plates is .Some(video) {
                 let t = bloodshot.frame_to_ns(index, bloodshot.Fps(30u32))
                 let clip = ui.Rect.new(0.0, 0.0, sample.vw_pt, sample.vh_pt)
@@ -238,6 +245,11 @@ impl bloodshot.Painter for Rig {
                     stage.bleed_end(v)
                 } else { stage.video(video,t,clip,1.0) }
             }
+            if warped && rig.warp is .Some(mesh) {
+                let grid=pin_net(rig.project.clock.width,rig.project.clock.height)
+                let goals=grid.points(pose.pins16.view_of())
+                stage.layer_puppet(mesh,goals.view_of(),[])
+            }
             if pose.separated {
                 draw_art(rig,frame,ui.Rect.new(0.0,0.0,sample.vw_pt,sample.vh_pt),mut stage,mut v)
             }
@@ -255,7 +267,7 @@ impl bloodshot.Painter for Rig {
                     shape(mut v, mut stage, "shape$j", r, s.kind, ui.Color.from_rgb(s.rgb, 1.0))
                 }
             }
-            if (moved && !pan) || separate { stage.layer_end(v) }
+            if (moved && !pan) || separate || warped { stage.layer_end(v) }
             if rig.show_overlays { overlays(rig, frame, mut stage, mut v) }
         }
     }
@@ -284,9 +296,13 @@ pub fn scene(move project: Project, plate: Option<bloodshot.VideoPlate>) -> bloo
     seq.seek(duration)
     let w = spec.width_px.to_u64()
     let h = spec.height_px.to_u64()
+    let g=pin_net(project.clock.width,project.clock.height)
+    let warp:Option<bloodshot.PuppetWarp>=if !project.plates.is_empty() && project.panorama.is_none() && g.supported() {
+        .Some(bind_net(g)?)
+    } else {.None}
     bloodshot.Scene<Rig> {
         title: "Reconstruction", spec, duration_ns: duration, tl: seq.compile_timeline()?,
-        rig: Rig { project: move project, plates: plate, windows:views(w,h), full_w:w.to_f32(), full_h:h.to_f32() }, cuts: move marks, audio: []
+        rig: Rig { project: move project, plates: plate, warp:move warp, windows:views(w,h), full_w:w.to_f32(), full_h:h.to_f32() }, cuts: move marks, audio: []
     }
 }
 
@@ -380,7 +396,7 @@ pub struct PlateCache {
 
 priv fn reusable_key(pose:Pose) -> Option<u64> {
     let m=pose.motion
-    if pose.separated || pose.drawing.is_some() || m.x!=0.0 || m.y!=0.0 || m.zoom!=1.0 || m.angle!=0.0 {
+    if pose.separated || pose.drawing.is_some() || !pose.pins16.is_empty() || m.x!=0.0 || m.y!=0.0 || m.zoom!=1.0 || m.angle!=0.0 {
         return .None
     }
     pose.plate

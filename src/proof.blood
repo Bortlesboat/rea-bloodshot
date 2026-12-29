@@ -146,7 +146,7 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
     let held = 0u64
     let changed = 0u64
     let bytes = 0u64
-    let locked = 0u64
+    let drawing=DrawingEvidence {worst_frame:start}
     let far = Motion {}
     for i in start..end {
         if p.poses[i].drawing is .Some(art) && !art.shapes.is_empty() { frames_with_shapes+=1 }
@@ -155,22 +155,40 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
         } else if p.poses[i].drawing.is_some() {
             if p.poses[i].plate.is_some() { hybrid += 1 } else { traced += 1 }
         }
-        if i > start && frames[i].source_sha256 == frames[i - 1].source_sha256 { held += 1 }
+        if i>start {
+            if frames[i].source_sha256==frames[i-1].source_sha256 { held+=1 }
+            else if frames[i].base_sha256==frames[i-1].base_sha256 { drawing.held_on_change+=1 }
+        }
+        if p.poses[i].plate is .Some(k) {
+            drawing.plate_frames+=1
+            if p.plates[k]==i {drawing.key_pictures+=1}
+            if p.plates[k]>i {drawing.frames_from_next_key+=1}
+        }
+        if !p.poses[i].pins16.is_empty() {drawing.mesh_frames+=1}
+        if frames[i].changed_pixels==0 {drawing.exact_frames+=1}
+        drawing.mean_bgra_error+=frames[i].mae
+        if frames[i].mae>drawing.worst_error {
+            drawing.worst_frame=i
+            drawing.worst_error=frames[i].mae
+        }
         changed += frames[i].changed_pixels
         bytes += frames[i].detail_bytes
         let m = p.poses[i].motion
         if m.inliers > 0 {
-            locked += 1
+            drawing.tracked_frames+=1
             if m.x.abs() + m.y.abs() + (m.zoom - 1.0).abs() * 100.0 >
                 far.x.abs() + far.y.abs() + (far.zoom - 1.0).abs() * 100.0 { far = m }
         }
     }
     let count = end - start
+    drawing.mean_bgra_error/=count.to_f64()
+    let locked=drawing.tracked_frames
     let method = if layered>0 { "Separate graphic layers" }
         else if traced == count { "Bloodshot shapes" }
         else if hybrid == count { "Shapes over a still" }
         else if traced + hybrid > 0 { "Shapes and plates" }
         else if held + 1 == count { "Still plate" }
+        else if drawing.mesh_frames>0 { "Local motion on key pictures" }
         else if locked > 0 { "Tracked plate" } else { "Plate and frame detail" }
     let motion = if count == 1 { "One frame" }
         else if held + 1 == count { "Static across $count frames" }
@@ -194,6 +212,8 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
         "Adjust fill colors and shape bounds in the drawing poses."
     } else if hybrid > 0 {
         "Edit the foreground paths in film.blood or layers.json. The still background retains the original artwork."
+    } else if drawing.mesh_frames>0 {
+        "Check edges at frame ${drawing.worst_frame}. Adjust pins16 in scene.json to edit the local movement. Clear the array to hold the picture."
     } else {
         "Use the key pictures in plates.mov and adjust the per-frame transform in scene.json."
     }
@@ -210,8 +230,10 @@ priv fn shot_summary(p: Project, frames: Vec<Frame>, look: Appearance, start: u6
             let fixed=if still_graphics==1 {"graphic"} else {"graphics"}
             let moving=if motion_graphics==1 {"layer"} else {"layers"}
             "$still_graphics held $fixed and $motion_graphics moving $moving. $frames_with_shapes frames with editable shapes. ${look.evidence}"
+        } else if drawing.plate_frames>0 && traced+hybrid==0 {
+            "Source keys ${drawing.key_pictures}. Local motion on ${drawing.mesh_frames} frames. Held through ${drawing.held_on_change} changes. ${look.evidence}"
         } else {"$traced of $count frames fully traced. $hybrid with foreground layers. ${look.evidence}"},
-        lighting: look.lighting.clone(), color: std.text.join(look.palette, ", ")
+        lighting: look.lighting.clone(), color: std.text.join(look.palette, ", "), drawing:.Some(move drawing)
     }
 }
 
@@ -293,8 +315,60 @@ priv fn save_stills(dir:str,r:ShotRange,i:u64,image:[u8]) needs {std.sys.Fs} fai
     if i+1==r.end {write_new("$dir/frames/${r.number}-last.png",image)?}
 }
 
+// Try local motion only after a global fit has failed. A mesh is evidence
+// for motion only when its full Bloodshot drawing beats the measured hold.
+priv fn try_local(mut film:bloodshot.Scene<Rig>,mut reader:bloodshot.SceneReader,mut work:std.bytes.Bytes,
+    held:[u8],i:u64,mut pair:Pair) needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    if film.rig.warp.is_none() || held.len!=pair.source.len() {return}
+    let pose=film.rig.project.poses[i]
+    if pose.motion.inliers!=0 || pose.separated || pose.drawing.is_some() || pose.plate.is_none() {return}
+    let g=pin_net(pair.width,pair.height)
+    if g.slots()*film.rig.project.poses.len()>12000000 {return}
+    let pins=local_fit(g,held,pair.source.view_of())
+    if pins.is_empty() {return}
+    film.rig.project.poses[i].pins16=move pins
+    render_pose(mut reader,mut film,i,mut work,mut pair.base)?
+    if !improves(held,pair.base.view_of(),pair.source.view_of())? {
+        film.rig.project.poses[i].pins16=[]
+        pair.base.items.copy_from_slice(0,held,0,held.len)
+    }
+}
+
+priv struct NextKey {
+    index:Option<u64>=.None
+    pixels:Vec<u8>=[]
+}
+
+// A zoom out often exposes pixels absent from the previous key. Let the
+// next measured key compete over the last half of a short interval. Never
+// sample over a cut, a drawn layer, a panorama or a long stationary hold.
+priv fn try_next(mut next:NextKey,mut film:bloodshot.Scene<Rig>,mut reader:bloodshot.SceneReader,
+    mut work:std.bytes.Bytes,key:u64,i:u64,end:u64,mut pair:Pair)
+    -> bool needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    if film.rig.warp.is_none() || key+1>=film.rig.project.plates.len() {return false}
+    let a=film.rig.project.plates[key]
+    let j=film.rig.project.plates[key+1]
+    if j<=i || j>=end || i-a<j-i || j-i>16 || film.rig.project.clock.ns(j)-film.rig.project.clock.ns(i)>320000000 {
+        return false
+    }
+    for k in i..(j+1) {
+        let p=film.rig.project.poses[k]
+        if p.drawing.is_some() || p.separated || p.plate!=.Some(if k==j {key+1} else {key}) {return false}
+    }
+    if next.index!=.Some(j) {
+        if next.pixels.len()!=pair.base.len() {next.pixels=Vec.filled(pair.base.len(),0u8)}
+        render_pose(mut reader,mut film,j,mut work,mut next.pixels)?
+        next.index=.Some(j)
+    }
+    if !improves(pair.base.view_of(),next.pixels.view_of(),pair.source.view_of())? {return false}
+    pair.base.items.copy_from_slice(0,next.pixels.view_of(),0,next.pixels.len())
+    film.rig.project.poses[i].plate=.Some(key+1)
+    film.rig.project.poses[i].motion=Motion {}
+    true
+}
+
 priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:ImportReader,
-    mut reader:bloodshot.SceneReader,mut work:std.bytes.Bytes,mut cache:PlateCache,mut held:Vec<u8>,
+    mut reader:bloodshot.SceneReader,mut work:std.bytes.Bytes,mut cache:PlateCache,mut held:Vec<u8>,mut following:NextKey,
     mut report:Breakdown,mut pairs:Vec<Pair>,shot:ShotRange,first:u64,count:u64)
     needs {bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
     let w=report.width
@@ -326,6 +400,11 @@ priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:ImportReader,
                 pairs[offset].base.items.copy_from_slice(0,held.view_of(),0,held.len())
                 report.rejected_motion+=1
             }
+            if film.rig.project.plates[k]!=i {
+                let use_next=try_next(mut following,mut film,mut reader,mut work,k,i,shot.end,mut pairs[offset])?
+                let anchor=if use_next {following.pixels.view_of()} else {held.view_of()}
+                try_local(mut film,mut reader,mut work,anchor,i,mut pairs[offset])?
+            }
         }
         pairs[offset].base_from=if pairs[offset].preview.is_some() {
             preview_base(mut cache,film.rig.project.poses[i],i,pw,ph)
@@ -343,6 +422,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: ImportRe
     let h = report.height
     let work = std.bytes.Bytes.zeroed(spec.frame_bytes())
     let held:Vec<u8>=[]
+    let following=NextKey {}
     let cache=PlateCache {}
     let frame_bytes=w*h*4
     let (slots,pipeline)=proof_buffers(frame_bytes,std.tasks.Tasks.width())
@@ -363,7 +443,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: ImportRe
         let range=ShotRange {number,start,end,key}
         let first=start
         let count=std.num.min(end-start,slots)
-        fill_pairs(mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,
+        fill_pairs(mut film,mut src,mut reader,mut work,mut cache,mut held,mut following,mut report,
             mut pairs,range,first,count)?
         while first<end {
             let next=first+count
@@ -376,7 +456,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: ImportRe
                         std.tasks.par_map_dynamic(pairs.view_of()[0..count],1) {pair=>try measure_pair(pair,pw,ph)}
                     }
                     let read=try fill_pairs(mut film,mut src,mut reader,mut work,mut cache,
-                        mut held,mut report,mut spare,range,next,size)
+                        mut held,mut following,mut report,mut spare,range,next,size)
                     (std.tasks.Task.join_ok(move pending),move read)
                 }
                 if read is .Err(e) {fail e}
@@ -405,7 +485,7 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: ImportRe
                 }
             }
             if !pipeline && size>0 {
-                fill_pairs(mut film,mut src,mut reader,mut work,mut cache,mut held,mut report,
+                fill_pairs(mut film,mut src,mut reader,mut work,mut cache,mut held,mut following,mut report,
                     mut pairs,range,next,size)?
             }
             count=size

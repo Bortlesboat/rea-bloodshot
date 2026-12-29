@@ -1,5 +1,21 @@
 namespace rea
 
+/// Counts describe the native scene before any stored differences are
+/// applied. Frame numbers use the source clock and include the shot start.
+@derive(std.Json)
+pub struct DrawingEvidence {
+    pub key_pictures: u64 = 0
+    pub plate_frames: u64 = 0
+    pub frames_from_next_key: u64 = 0
+    pub tracked_frames: u64 = 0
+    pub mesh_frames: u64 = 0
+    pub held_on_change: u64 = 0
+    pub exact_frames: u64 = 0
+    pub mean_bgra_error: f64 = 0.0
+    pub worst_frame: u64
+    pub worst_error: f64 = 0.0
+}
+
 /// Zero-based frames and nanoseconds, both with exclusive ends.
 @derive(std.Json)
 pub struct Shot {
@@ -22,6 +38,7 @@ pub struct Shot {
     pub still_graphics: u64 = 0
     pub motion_graphics: u64 = 0
     pub frames_with_shapes: u64 = 0
+    pub drawing: Option<DrawingEvidence> = .None
     pub gradual: Option<GradualEdit> = .None
     pub changed_pixels: u64,
     pub detail_bytes: u64,

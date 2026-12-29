@@ -1,0 +1,226 @@
+namespace rea
+
+// Local optical flow for a plate that a single camera transform cannot
+// explain. Solve only positions. Source colors never enter the pin array.
+@derive(Copy)
+priv struct FlowPoint {
+    x:f64=0.0
+    y:f64=0.0
+}
+
+@derive(Copy)
+priv struct Normal {
+    xx:f64=0.0
+    yy:f64=0.0
+    xy:f64=0.0
+    x:f64=0.0
+    y:f64=0.0
+}
+
+priv fn luma_sum(bgra:[u8],k:u64) -> u64 {
+    54*bgra[k+2].to_u64()+183*bgra[k+1].to_u64()+19*bgra[k].to_u64()
+}
+
+// Samples straddle each analysis pixel's center in all four quadrants.
+priv fn flow_level(g:Net,bgra:[u8]) -> Vec<f64> {
+    let w=g.cols*8
+    let h=g.rows*8
+    let img=Vec.with_capacity<f64>(w*h)
+    for y in 0..h {
+        let a=(4*y+1)*g.h/(4*h)*g.w
+        let b=(4*y+3)*g.h/(4*h)*g.w
+        for x in 0..w {
+            let l=(4*x+1)*g.w/(4*w)
+            let r=(4*x+3)*g.w/(4*w)
+            let k=luma_sum(bgra,(a+l)*4)+luma_sum(bgra,(a+r)*4)+
+                luma_sum(bgra,(b+l)*4)+luma_sum(bgra,(b+r)*4)
+            img.push(k.to_f64()/1024.0)
+        }
+    }
+    move img
+}
+
+priv fn smaller(img:[f64],w:u64,h:u64) -> Vec<f64> {
+    let result=Vec.with_capacity<f64>(w*h/4)
+    for r in 0..(h/2) {
+        for c in 0..(w/2) {
+            let i=2*(r*w+c)
+            result.push(0.25*(img[i]+img[i+1]+img[i+w]+img[i+w+1]))
+        }
+    }
+    move result
+}
+
+@inline
+priv fn Normal.add(mut a:Normal,n:Normal,weight:f64) {
+    a.x+=weight*n.x
+    a.y+=weight*n.y
+    a.xx+=weight*n.xx
+    a.xy+=weight*n.xy
+    a.yy+=weight*n.yy
+}
+
+priv fn build_system(g:Net,edge:u64,reference:[f64],sample:[f64],pins:[FlowPoint],mut sums:Vec<Normal>) {
+    let w=g.cols*edge
+    let h=g.rows*edge
+    let size=edge.to_f64()
+    let cols=g.cols+1
+    for y in 0..h {
+        let v=((y%edge).to_f64()+0.5)/size
+        for x in 0..w {
+            let u=((x%edge).to_f64()+0.5)/size
+            let k=(y/edge)*cols+x/edge
+            // Barycentric weights for the very same two triangles that
+            // Bloodshot will rasterize. Evaluate the target at the current fit.
+            let upper=u+v<=1.0
+            let i=if upper {k} else {k+cols+1}
+            let j=k+1
+            let l=k+cols
+            let a=(1.0-u-v).abs()
+            let b=if upper {u} else {1.0-v}
+            let c=if upper {v} else {1.0-u}
+            let sx=x.to_f64()+size*(pins[i].x*a+pins[j].x*b+pins[l].x*c)
+            let sy=y.to_f64()+size*(pins[i].y*a+pins[j].y*b+pins[l].y*c)
+            if sx<0.0 || sy<0.0 || sx>=(w-1).to_f64() || sy>=(h-1).to_f64() {continue}
+            let p=sy.to_u64()*w+sx.to_u64()
+            let tx=sx-sx.to_u64().to_f64()
+            let ty=sy-sy.to_u64().to_f64()
+            let top=sample[p]+tx*(sample[p+1]-sample[p])
+            let bottom=sample[p+w]+tx*(sample[p+w+1]-sample[p+w])
+            let dy=bottom-top
+            let dx=(1.0-ty)*(sample[p+1]-sample[p])+ty*(sample[p+w+1]-sample[p+w])
+            let err=reference[y*w+x]-top-ty*dy
+            let weight=20.0/(20.0+err.abs())
+            let s=Normal {xx:dx*dx,yy:dy*dy,xy:dx*dy,x:dx*err,y:dy*err}
+            sums[i].add(s,weight*a)
+            sums[j].add(s,weight*b)
+            sums[l].add(s,weight*c)
+        }
+    }
+}
+
+// A damped Lucas-Kanade update. Penalize disagreement with neighbors in
+// low-contrast regions instead of dividing by an ill-conditioned tensor.
+priv fn solve_level(g:Net,edge:u64,rounds:u64,a:[f64],b:[f64],mut flow:Vec<FlowPoint>) {
+    let cols=g.cols+1
+    let size=edge.to_f64()
+    for _ in 0..rounds {
+        let sums=Vec.filled(flow.len(),Normal {})
+        build_system(g,edge,a,b,flow.view_of(),mut sums)
+        let next=flow.clone()
+        for y in 1..g.rows {
+            for x in 1..g.cols {
+                let i=y*cols+x
+                let n=sums[i]
+                let f=flow[i]
+                let ax=(flow[i-1].x+flow[i+1].x+flow[i-cols].x+flow[i+cols].x)*0.25
+                let ay=(flow[i-1].y+flow[i+1].y+flow[i-cols].y+flow[i+cols].y)*0.25
+                let drag=55.0*size*size
+                let xx=n.xx+drag
+                let yy=n.yy+drag
+                let u=n.x+drag*size*(ax-f.x)
+                let v=n.y+drag*size*(ay-f.y)
+                let det=xx*yy-n.xy*n.xy
+                let dx=(yy*u-n.xy*v)/det
+                let dy=(xx*v-n.xy*u)/det
+                let rate=0.84/(size*std.num.max(1.0,std.f64.sqrt(dx*dx+dy*dy)))
+                next[i]=FlowPoint {x:f.x+dx*rate,y:f.y+dy*rate}
+            }
+        }
+        // Use the same neighborhood on either side of each edge. Spurious
+        // aperture matches should not pull a rigid contour into a zigzag.
+        for y in 1..g.rows {
+            for x in 1..g.cols {
+                let i=y*cols+x
+                let dx=next[i-1].x+next[i+1].x+next[i-cols].x+next[i+cols].x
+                let dy=next[i-1].y+next[i+1].y+next[i-cols].y+next[i+cols].y
+                flow[i]=FlowPoint {x:0.32*next[i].x+0.17*dx,y:0.32*next[i].y+0.17*dy}
+            }
+        }
+    }
+}
+
+priv fn cross_area(a:FlowPoint,b:FlowPoint,c:FlowPoint) -> f64 {
+    (1.0+b.x-a.x)*(1.0+c.y-a.y)-(b.y-a.y)*(c.x-a.x)
+}
+
+priv fn relax(g:Net,mut flow:Vec<FlowPoint>,selected:[bool]) {
+    let old=flow.clone()
+    let stride=g.cols+1
+    for y in 1..g.rows {
+        for x in 1..g.cols {
+            let i=y*stride+x
+            if selected.len!=0 && !selected[i] {continue}
+            flow[i].x=0.2*(old[i].x+old[i-1].x+old[i+1].x+old[i-stride].x+old[i+stride].x)
+            flow[i].y=0.2*(old[i].y+old[i-1].y+old[i+1].y+old[i-stride].y+old[i+stride].y)
+        }
+    }
+}
+
+// Relax a neighborhood on both sides of an inversion. Avoid attenuating
+// good motion across the entire composition when two triangles collide.
+priv fn flatten(g:Net,mut flow:Vec<FlowPoint>) {
+    let stride=g.cols+1
+    for _ in 0..10 {
+        let fixed=Vec.filled(flow.len(),false)
+        let bad=false
+        for y in 0..g.rows {
+            for x in 0..g.cols {
+                let a=y*stride+x
+                let d=a+stride+1
+                let q=flow[d]
+                let u=flow[d-1]
+                let v=flow[a+1]
+                let upper=cross_area(flow[a],v,u)
+                let lower=(1.0+q.x-u.x)*(1.0+q.y-v.y)-(q.y-u.y)*(q.x-v.x)
+                let bend=std.num.max(edge_change(flow[a],u),edge_change(flow[a],v))
+                let twist=std.num.max(edge_change(q,u),edge_change(q,v))
+                if upper<0.70 || lower<0.70 || upper>1.30 || lower>1.30 || std.num.max(bend,twist)>0.027 {
+                    fixed[a]=true
+                    fixed[a+1]=true
+                    fixed[d-1]=true
+                    fixed[d]=true
+                    bad=true
+                }
+            }
+        }
+        if !bad {return}
+        relax(g,mut flow,fixed.view_of())
+    }
+}
+
+priv fn edge_change(a:FlowPoint,b:FlowPoint) -> f64 {
+    (a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)
+}
+
+pub fn local_fit(g:Net,plate:[u8],picture:[u8]) -> Vec<i64> {
+    let bytes=g.w*g.h*4
+    if !g.supported() || plate.len!=bytes || picture.len!=bytes {return []}
+    let a=flow_level(g,plate)
+    let b=flow_level(g,picture)
+    let e=0.0
+    for i in 0..a.len() {e+=(a[i]-b[i]).abs()}
+    if e<a.len().to_f64()*0.25 {return []}
+    let a4=smaller(a.view_of(),g.cols*8,g.rows*8)
+    let b4=smaller(b.view_of(),g.cols*8,g.rows*8)
+    let a2=smaller(a4.view_of(),g.cols*4,g.rows*4)
+    let b2=smaller(b4.view_of(),g.cols*4,g.rows*4)
+    let flow=Vec.filled((g.cols+1)*(g.rows+1),FlowPoint {})
+    solve_level(g,2,7,a2.view_of(),b2.view_of(),mut flow)
+    solve_level(g,4,5,a4.view_of(),b4.view_of(),mut flow)
+    solve_level(g,8,4,a.view_of(),b.view_of(),mut flow)
+    flatten(g,mut flow)
+    for _ in 0..3 {relax(g,mut flow,[])}
+    let pins=Vec.with_capacity<i64>(g.slots())
+    let sx=g.w.to_f64()*16.0/g.cols.to_f64()
+    let sy=g.h.to_f64()*16.0/g.rows.to_f64()
+    for y in 1..g.rows {
+        for x in 1..g.cols {
+            let d=flow[y*(g.cols+1)+x]
+            pins.push((d.x*sx).round().to_i64())
+            pins.push((d.y*sy).round().to_i64())
+        }
+    }
+    if !g.check(pins.view_of()) {return []}
+    move pins
+}

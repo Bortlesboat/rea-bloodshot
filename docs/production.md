@@ -208,7 +208,13 @@ Use `./rea render take --base -o drawing.mov` to inspect the first drawing. Read
 
 Rea tries stable camera motion, separated artwork and exact panoramas first. For an ordinary image track with unreliable motion over at least a quarter of the span, the [key selection pass](../src/relock.blood) weighs the sampled error of a long hold against the cost of another image. Each extra key covers at least four frames. Adjacent new starts are at least 160 ms apart. No key can cross a cut, move a presentation time or turn a verified panorama back into separate images. Additional keys use space and can reduce the amount of pixel detail needed later.
 
-This pass uses a transient 24 × 16 grid of luma and color differences. It is bounded to 65,536 pictures, canvases at least 64 × 48 and individual key spans of at most 192 pictures. Outside those limits the camera tracker keeps its regular schedule. [The integration test](../tests/anchors) checks the held tail, the original cut, every uncorrected frame hash and the final lossless replay independently.
+This pass uses a transient 24 × 16 grid of luma and color differences. It is bounded to 65,536 pictures, canvases at least 64 × 48 and individual key spans of at most 192 pictures. Outside those limits the camera tracker keeps its regular schedule.
+
+In the second half of a short gap the next image can be a better match. Rea tries it only in the same shot, at most 16 frames and 320 ms ahead. For a plain image with no reliable global transform, [local optical flow](../src/local_motion.blood) estimates where parts of the picture moved. Bloodshot’s [puppet mesh](../src/pins.blood) renders that proposal. Both decisions require strictly lower full-frame absolute error against the original picture. A lower average can still hide a distorted face or edge. Inspect those areas before approving the shot.
+
+The mesh uses even canvases from 128 × 96 through 4,096 pixels per edge with at most 8,388,608 pixels. Automatic fitting skips a take if a full set of poses would exceed 12 million coordinate values. A nonempty `pins16` holds signed x and y displacements in sixteenths of a display pixel, row by row, with a fixed perimeter. See `pin_net` for grid sizing. Clearing the array removes the local motion. The reader rejects short, folded or out-of-bounds grids. [The integration test](../tests/anchors) exercises both camera rotation and independent movement, seeks in reverse, checks uncorrected hashes and verifies lossless recovery.
+
+Use `.shots[].drawing` in `breakdown.json` or `production.json` for the counts of key pictures, frames using a later key, global fits, local fits and exact drawings. `held_on_change` counts identical successive drawings when the original changed within a shot. `worst_frame` is the first frame with the highest mean absolute BGRA error in that shot. Older takes can lack this field.
 
 ## Direct the shot
 
@@ -412,7 +418,7 @@ Use one to eight workers. Start with two and check memory and available disk bef
 
 When you join sections with `stitch`, Rea checks each file and its clock, decodes the frames and compares them with the finished movie. A section in Rea’s own layout can reuse its compressed PNG frames. The entire index must match the expected layout, and each frame needs the original three PNG chunks with valid sizes and checksums. A foreign index or additional PNG chunks trigger re-encoding of the affected pictures. This keeps ancillary text and profiles out of the new track. The output still needs to pass the pixel and timing checks.
 
-To inspect a source-bound code remake, `./rea code-remake take -o comparison` writes an editable Bloodshot timeline, `base.mov` and `quality.json`. An exact result can require large residuals. Always inspect the uncorrected base and the number of editable shapes before quoting redraw accuracy.
+To inspect a source-bound code remake, `./rea code-remake take -o comparison` writes an editable Bloodshot timeline, `base.mov` and `quality.json`. Quote `uncorrected.matched_frames` for the native drawing in `base.mov`. This drawing can use key pictures and local meshes. The portable editor uses image layers and global transforms, with correction media where needed. Compare `editor.exact_before_detail` with `editor.matched_after_detail` and `editor.corrected_pixels`. The top-level `matched_frames` retains the corrected editor count for older readers. Always inspect the uncorrected base and the number of editable shapes before quoting redraw accuracy.
 
 ### Storage and migration
 

@@ -1,5 +1,23 @@
 namespace rea
 
+// Keep the original three editor counters for readers of quality.json v1.
+// The uncorrected native drawing is independently rendered and verified.
+@derive(Copy,std.Json)
+priv struct EditorQuality {
+    exact_before_detail:u64
+    matched_after_detail:u64
+    corrected_pixels:u64
+}
+
+@derive(std.Json)
+priv struct RemakeQuality {
+    frames:u64
+    matched_frames:u64
+    corrected_pixels:u64
+    editor:EditorQuality
+    uncorrected:Option<Verdict>
+}
+
 priv const HELP: str = """
     rea · Film production and reconstruction with Blood, Baku and Bloodshot
 
@@ -381,7 +399,10 @@ pub fn run(args: Vec<str>) -> u8
             errdefer {std.sys.Fs.remove_tree(out) ?? ()}
             let proof=timeline(args[1],"$out/editor")?
             let base=render(Render {dir:args[1].clone(),out:"$out/base.mov",mode:.Base})?
-            let report="{\"frames\":${proof.frames},\"matched_frames\":${proof.matched_frames},\"corrected_pixels\":${proof.corrected_pixels},\"uncorrected\":${std.json.encode(base)}}"
+            let editor=EditorQuality {exact_before_detail:proof.matched_before_detail,
+                matched_after_detail:proof.matched_frames,corrected_pixels:proof.corrected_pixels}
+            let report=std.json.encode(RemakeQuality {frames:proof.frames,matched_frames:proof.matched_frames,
+                corrected_pixels:proof.corrected_pixels,editor,uncorrected:move base})
             bloodshot.write_text_file("$out/quality.json",report)?
             bloodshot.measure_stdout("$report\n")?
         }

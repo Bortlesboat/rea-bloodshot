@@ -51,6 +51,7 @@ This is a clean-room reimplementation of the local reconstruction workflow descr
 | --- | --- |
 | Can it find the edits? | Across [nine production films](docs/verification.md#nine-production-films), Rea found 94 of 97 cuts on the labeled frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |
 | How does it treat gradual edits? | On [66 short development clips](docs/verification.md#gradual-edits-and-shot-boundaries-29-december-2026), it found all 22 labeled gradual edits within one frame of their midpoint. Review the proposed spans in `cadence.json`. |
+| Does the first drawing keep moving? | Across [7,488 development frames](docs/verification.md#motion-before-recovery), improved tracking reduced mean absolute BGRA error from 16.39 to 5.23. Drawings held through 1,024 changes, down from 3,641. Image keys plus estimated correction data grew by 5%. |
 | What can I edit? | The first drawing matched 779 of 1,248 frames on [nine controlled inputs](docs/verification.md#controlled-inputs). All 1,248 matched after detail recovery. On [The Last Light](docs/verification.md#restoration-and-intentional-edits), 11 of 3,660 matched before recovery. Inspect the base before choosing the edit. |
 | Which step is fast? | Across [two sets of six trials](docs/verification.md#timing) per method, survey finished sooner on nine of nine completed comparisons and reconstruction on eight of nine in each set. On the [release checkout](docs/verification.md#repeat-on-the-release-checkout-29-december-2026), Rea reconstructed the long proxy in 28.280 s. Rea Video took 25.860 s and added one cut. |
 
@@ -63,6 +64,7 @@ This is a clean-room reimplementation of the local reconstruction workflow descr
 | Import a Bloodshot timeline | `./rea direct films/llm/source --shot-map > lesson.json` | [Keep authored cuts and beat names](docs/production.md#reuse-the-authored-timeline) with `survey --shot-map lesson.json`. |
 | Edit exact cut positions | `./rea survey input.mp4 --scrub -o trim` | Open `cuts.html` offline to inspect every exposure. [Download the edit list and reimport it](docs/production.md#edit-the-cuts). |
 | Measure a reconstruction | `./rea decompose input.mp4 --measure-only -o measure` | A native scene, measured correction costs and visual report. Reimport to recover the source pixels. |
+| Compare a first drawing | `./rea code-remake take -o comparison` | Watch `base.mov`. Use `uncorrected` in `quality.json` for that drawing. Inspect `editor` for the [separate correction costs](docs/production.md#what-happens-when-tracking-fails). |
 | Make a recoverable take | `./rea decompose input.mp4 -o take` | Everything required to regenerate the master. |
 | Make a lossless master | `./rea remake input.mp4 --sound -o take` | The take plus a verified master with authorized audio. |
 | Refresh a comparison | `./rea report take --frame 42 -o review.html` | Rebuild a sharper offline comparison directly from a recoverable take. The [report guide](docs/production.md#rebuild-a-comparison) explains what gets checked. |

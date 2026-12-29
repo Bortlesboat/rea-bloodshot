@@ -1,5 +1,19 @@
 # Verification
 
+## Motion before recovery
+
+The [motion ledger](benchmarks/motion.jsonl) covers the same 66 short development inputs as the [cut test](benchmarks/transitions.jsonl). Join by `sha256`. All three passes ran `decompose --measure-only --bgra` on the same source bytes with identical shot starts. These figures compare three versions of Rea for Bloodshot. They do not measure Rea Video. The inputs were available during development.
+
+| Method | Image keys | Identical drawings on changed frames | Exact drawings | Mean absolute error ↓ | Sampled SSIM ↑ | Keys + estimated detail |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original tracker | 146 | 3,641 | 750 | 16.3890 | 0.6585 | 645,213,196 B |
+| Additional keys | 624 | 2,502 | 1,233 | 6.2796 | 0.8594 | 633,137,569 B |
+| Additional keys, nearby picture selection and local motion | 624 | 1,024 | 1,233 | 5.2301 | 0.8937 | 677,297,278 B |
+
+Each of 7,488 frames has equal weight. Mean absolute error includes the alpha byte of each BGRA8 pixel. Sampled SSIM compares RGB grids. The hold count compares consecutive SHA-256 pairs across the entire clip, including cuts and subtle compression changes. A hold is a diagnostic, not necessarily a visible freeze. The last column sums `plates.mov` bytes and compressed differences estimated in memory. It excludes project files, the mesh coordinates, a finished movie and any native plane corrections. The last row uses 5.0% more bytes by that measure than the original tracker.
+
+On the 36 moving sequence edits alone (3,960 frames), identical drawings on changes fell from 2,556 to 5 and mean error from 22.9267 to 8.3223. None of the 66 clips had higher mean error than the first pass. Many frames still depend on the original image. Inspect [key selection, local motion and the largest errors](production.md#what-happens-when-tracking-fails) before choosing how to edit them.
+
 ## Gradual edits and shot boundaries, 29 December 2026
 
 The [per-clip ledger](benchmarks/transitions.jsonl) binds each test to a SHA-256 and records expected cuts, allowed intervals, each set of proposed boundaries, misses by subtraction and extras. The old detector used Rea `3b9c907`. The [reference CLI](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362) and old detector columns reuse the earlier runs on hash-matched inputs. The new run used `survey --marks-only`. These are development measurements. All 75 cases were available while tuning the heuristics.

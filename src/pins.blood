@@ -1,0 +1,96 @@
+namespace rea
+
+// A regular mesh in layer coordinates. Store just its interior displacements
+// in sixteenths of a display pixel, row-major x then y. The whole perimeter
+// stays fixed so a lost local feature cannot uncover a black border.
+@derive(Copy)
+pub struct Net {
+    pub w:u64
+    pub h:u64
+    pub cols:u64
+    pub rows:u64
+}
+
+pub fn pin_net(w:u64,h:u64) -> Net {
+    let long=std.num.max(1u64,std.num.max(w,h))
+    let cells=std.num.min(32u64,long/12)
+    let cols=std.num.max(4u64,(w*cells+long/2)/long)
+    let rows=std.num.max(4u64,(h*cells+long/2)/long)
+    Net {w,h,cols,rows}
+}
+
+pub fn Net.supported(g:Net) -> bool {
+    g.w>=128 && g.h>=96 && g.w%2==0 && g.h%2==0 && g.w<=4096 && g.h<=4096 && g.w*g.h<=8388608
+}
+
+pub fn Net.slots(g:Net) -> u64 {(g.cols-1)*(g.rows-1)*2}
+
+pub fn Net.points(g:Net,pins:[i64]) -> Vec<bloodshot.RigPoint> {
+    let points=Vec.with_capacity<bloodshot.RigPoint>((g.cols+1)*(g.rows+1))
+    let slot=0u64
+    for y in 0..(g.rows+1) {
+        for x in 0..(g.cols+1) {
+            let p=bloodshot.RigPoint {x:(g.w*x).to_f64()/g.cols.to_f64(), y:(g.h*y).to_f64()/g.rows.to_f64()}
+            if pins.len==g.slots() && x!=0 && x!=g.cols && y!=0 && y!=g.rows {
+                p.x+=pins[slot].to_f64()/16.0
+                p.y+=pins[slot+1].to_f64()/16.0
+                slot+=2
+            }
+            points.push(p)
+        }
+    }
+    move points
+}
+
+priv fn pin_area(a:bloodshot.RigPoint,b:bloodshot.RigPoint,c:bloodshot.RigPoint) -> f64 {
+    (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
+}
+
+pub fn Net.check(g:Net,pins:[i64]) -> bool {
+    if pins.len!=g.slots() || !g.supported() {return false}
+    let pts=g.points(pins)
+    for v in pts {
+        if v.x<0.0 || v.x>g.w.to_f64() || v.y<0.0 || v.y>g.h.to_f64() {return false}
+    }
+    let floor=0.08*(g.w*g.h).to_f64()/(g.cols*g.rows).to_f64()
+    for y in 0..g.rows {
+        for x in 0..g.cols {
+            let a=y*(g.cols+1)+x
+            let d=a+g.cols+2
+            if pin_area(pts[a],pts[a+1],pts[d-1])<floor || pin_area(pts[d],pts[d-1],pts[a+1])<floor {return false}
+        }
+    }
+    true
+}
+
+pub fn bind_net(g:Net) -> bloodshot.PuppetWarp fails {bloodshot.Error} {
+    let points=g.points([])
+    let faces:Vec<bloodshot.PuppetTriangle>=[]
+    let pins:Vec<bloodshot.PuppetPin>=[]
+    for i in 0..points.len() {
+        pins.push(bloodshot.PuppetPin {vertex:i,driver:.Target {slot:i}})
+        if i%(g.cols+1)==g.cols || i/(g.cols+1)==g.rows {continue}
+        let c=i+g.cols+1
+        faces.push(bloodshot.PuppetTriangle {a:i,b:i+1,c})
+        faces.push(bloodshot.PuppetTriangle {a:c+1,b:c,c:i+1})
+    }
+    bloodshot.PuppetWarp.bind(points.view_of(),faces.view_of(),pins.view_of(),[]) catch {
+        e=>fail bloodshot.err(.Timeline,"could not bind plate mesh at ${e.at}")
+    }
+}
+
+test "pin grids keep the edge fixed and reject short, escaping or folded maps" {
+    let g=pin_net(480,270)
+    assert g.supported() && g.cols==32 && g.rows==18
+    let pins=Vec.filled(g.slots(),0i64)
+    assert g.check(pins.view_of())
+    assert !g.check(pins.view_of()[0..4])
+    pins[0]=64
+    let p=g.points(pins.view_of())
+    assert p[0].x==0.0 && p[1].x==15.0 && p[34].x==19.0
+    assert g.check(pins.view_of())
+    pins[0]=280
+    assert !g.check(pins.view_of())
+    pins[0]=-900
+    assert !g.check(pins.view_of())
+}

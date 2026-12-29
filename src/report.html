@@ -352,6 +352,9 @@ function select(k){
         num(a.still_graphics)+' held · '+num(a.motion_graphics)+' moving'+
         (a.frames_with_shapes?' · shapes in '+num(a.frames_with_shapes)+' frames':''):
         a.frames_hybrid?(a.frames_traced?a.frames_traced+' full frames, ':'')+a.frames_hybrid+' foregrounds':
+        a.drawing?.plate_frames && !a.frames_traced ?
+            num(a.drawing.key_pictures)+' keys · '+num(a.drawing.mesh_frames)+' with local motion · '+
+            num(a.drawing.held_on_change)+' holds on changes' :
         a.frames_traced+' of '+(a.end-a.start)+' frames traced');
     write('plan',a.plan);
     $('swatches').replaceChildren();

@@ -27,6 +27,7 @@ pub struct Beat {
     pub tracks: Vec<Performance> = []
     pub changed_fraction: f64
     pub base_exact: u64
+    pub drawing: Option<DrawingEvidence> = .None
     pub detail_bytes: u64
 }
 
@@ -114,7 +115,7 @@ priv fn beat(p: Project,b: Breakdown,j: u64, cue_start: u64, onset_start: u64) -
     let result = Beat { id:"s${shot.start}",start:shot.start,end:shot.end,key:shot.key,
         start_ns:shot.start_ns,end_ns:shot.end_ns,role_hint:story_hint(j,b.shots.len(),question,high,held),
         boundary_hint:if shot.gradual is .Some(span) {transition_note(span)} else {visual_boundary(b,shot.start)},
-        medium_hint:medium,route,
+        medium_hint:medium,route,drawing:shot.drawing.clone(),
         peak,peak_change:high,holds,captions:move cues,base_exact:exact,detail_bytes:shot.detail_bytes,
         changed_fraction:shot.changed_pixels.to_f64()/pixels,tracks:performances(p.poses,shot.start,shot.end) }
     result.camera=camera_path(p,b.frames,shot.start,shot.end)

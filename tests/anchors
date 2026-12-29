@@ -19,7 +19,11 @@ jq -e '
     (.plates|length)>2 and (.plates|length)<=13 and
     (.plates as $keys | all(range(1;($keys|length)); $keys[.]-$keys[.-1]>=4)) and
     (.plates as $keys | .poses as $poses |
-        all(range(0;72); . as $i | $keys[$poses[$i].plate]<=$i)) and
+        all(range(0;72); . as $i | $keys[$poses[$i].plate] as $a |
+            $a <= $i+8 and (($a<48)==($i<48))) and
+        all($keys[]; . as $i | $keys[$poses[$i].plate]==$i)) and
+    any(.poses[:48][]; .motion.inliers>0) and
+    all(.poses[48:][]; (.pins16|length)==0) and
     ([.poses[48:][] | .plate] | unique | length)==1
 ' take/scene.json >/dev/null
 "$rea" render take --base -o measured.mov >/dev/null
@@ -31,4 +35,44 @@ ffmpeg -nostdin -v error -xerror -i measured.mov -map 0:v:0 -pix_fmt bgra \
     awk '!/^#/ {print $NF}' | cmp expected -
 "$rea" render take -o rebuilt.mov >/dev/null
 "$rea" verify original.mov rebuilt.mov --bgra | jq -e '.exact and .matched_frames==72 and .timing_errors==0' >/dev/null
-echo 'PASS  moving texture reacquires bounded keys, keeps the cut, reuses the still and recovers every frame'
+for n in 62 25 1 43 0; do
+    "$rea" frame take "$n" --base -o "seek-$n.png"
+    ffmpeg -nostdin -v error -i "seek-$n.png" -pix_fmt bgra -f hash -hash sha256 - |
+        grep -Fix "sha256=$(sed -n "$((n+1))p" expected)" >/dev/null
+done
+# Colored shapes move independently against a stationary field. A global
+# rotation cannot describe this fixture. Verify actual replay, including
+# seeking backward from a last frame with another texture bound.
+ffmpeg -nostdin -v error -xerror -filter_threads 1 -f lavfi \
+    -i 'testsrc2=size=288x192:rate=24:duration=1' -threads 1 -c:v png -pix_fmt rgb24 local.mov
+"$rea" decompose local.mov --bgra --cuts 0 -o warp >local-receipt
+jq -e '(.cuts==[0]) and any(.poses[]; (.pins16|length)>0) and
+    all(.poses[]; (.pins16|length)==0 or (.motion.inliers==0 and .plate!=null))' warp/scene.json >/dev/null
+jq -e -s '.[0].shots[0].drawing as $d | .[0].frames as $f |
+    $d==.[1].shots[0].drawing and $d.exact_frames==.[1].shots[0].base_exact and
+    $d.mesh_frames==([.[2].poses[]|select((.pins16|length)>0)]|length) and
+    $d.key_pictures==(.[2].plates|length) and $d.plate_frames==24 and
+    $d.worst_error==($f|map(.mae)|max) and $d.worst_error==$f[$d.worst_frame].mae and
+    (($d.mean_bgra_error-($f|map(.mae)|add/length))|fabs)<1e-7' \
+    warp/breakdown.json warp/production.json warp/scene.json >/dev/null
+"$rea" code-remake warp -o remake >quality
+cmp quality <(cat remake/quality.json; echo)
+jq -e -s '.[0] as $q | $q.frames==24 and $q.editor.matched_after_detail==$q.matched_frames and
+    $q.editor.corrected_pixels==$q.corrected_pixels and $q.editor.exact_before_detail<24 and
+    $q.uncorrected.matched_frames==.[1].shots[0].drawing.exact_frames and $q.matched_frames==24' \
+    quality warp/production.json >/dev/null
+jq -r '.frames[].base_sha256' warp/breakdown.json >local-expected
+ffmpeg -nostdin -v error -xerror -i remake/base.mov -map 0:v:0 -pix_fmt bgra \
+    -fps_mode passthrough -threads:v 1 -f framehash -hash sha256 - |
+    awk '!/^#/ {print $NF}' | cmp local-expected -
+while read -r n; do
+    "$rea" frame warp "$n" --base -o "warp-$n.png"
+    ffmpeg -nostdin -v error -i "warp-$n.png" -pix_fmt bgra -f hash -hash sha256 - |
+        grep -Fix "sha256=$(sed -n "$((n+1))p" local-expected)" >/dev/null
+done < <(jq -r '[.poses|to_entries[]|select((.value.pins16|length)>0)|.key]|[last,first]|unique|reverse[]' warp/scene.json)
+jq '.poses[1].pins16=[0,0]' take/scene.json >invalid
+mv invalid take/scene.json
+if "$rea" frame take 1 --base -o refused.png 2>err; then exit 1; fi
+grep -q 'invalid plate mesh' err
+test ! -e refused.png
+echo 'PASS  moving texture reacquires bounded keys, keeps cuts, reuses stills, warps local motion and recovers every frame'
