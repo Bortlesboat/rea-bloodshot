@@ -464,11 +464,13 @@ To inspect a source-bound code remake, `./rea code-remake take -o comparison` wr
 
 ### Storage and migration
 
-Rea probes the presentation clock while hashing the source. For H.264 `yuv420p` in MP4, MOV or M4V, it can read the original through [Bloodshot’s video reader](../src/import_reader.blood). This requires a usable packet index starting at zero, a constant cadence and at least two pictures. It applies to `decompose`, including `--measure-only`, and `remake`. No setting is required.
+Rea probes the presentation clock while hashing the source. For H.264 `yuv420p` in MP4, MOV or M4V, it can read the original through [Bloodshot’s video reader](../src/import_reader.blood). This requires BT.709 or unspecified primaries and transfer, a usable packet index starting at zero, a constant cadence and at least two pictures. It applies to `decompose`, including `--measure-only`, and `remake`. No setting is required.
 
 Bloodshot and an independent decode must agree on the display dimensions, frame count, clock and pixels. The reader requests each frame at the rational time given by `bloodshot.edit.Timebase`. Rea checks the returned frame number, compares the display hashes with the independent decoder and checks repeated reads against the first pass. Look for `Verified … pictures directly with Bloodshot VideoSource`. If the reader fails a check, Rea discards that attempt and retries once with a lossless movie, provided the source file is unchanged. Any persistent picture disagreement stops the import.
 
 Other inputs and retries use a temporary movie with a numbered frame clock. At up to 2 GiB of pixel data, Rea can write the temporary roll as BGRA. Larger jobs use QTRLE compression. Budget separately for key pictures, corrections and the final movie. Its presentation times come from the source. See [the measured effect on writes](verification.md#direct-input-with-bloodshot).
+
+For sRGB, wider primaries or HDR, Rea measures the decoder's BGRA code values. The internal RGB movie carries no transfer or primary tags. This prevents a second color conversion inside Bloodshot. The original tags stay on the project clock. Use `--native` to verify original sample values, format and color metadata at delivery. Preview images are unsuitable for judging HDR brightness. Rea does not grade or tone-map them.
 
 A direct render of a take with native planes streams the verified Bloodshot frames into plane conversion and FFV1 encoding. This skips a second full display roll during export. Leave room for the encoded FFV1 file and its retimed copy. The final check compares presentation times as well as hashes on both the display and native streams. A fast packet clock is only a proposal. If it disagrees with decoded timestamps during import, Rea rescans using the full decoded clock.
 

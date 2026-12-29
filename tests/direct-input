@@ -100,3 +100,28 @@ for name in turned upside variable;do
     diff -qr "$name-base" "$name"
 done
 echo 'PASS  Rotation and variable exposures retain the normalized display frames and clock'
+
+# A color-managed reader must not reinterpret the measurement bytes. Check
+# the tags on the generated sources first. A dropped tag is a false positive.
+for spec in 'pq bt2020 smpte2084 bt2020nc yuv420p10le' \
+            'hlg bt2020 arib-std-b67 bt2020nc yuv420p' \
+            'wide bt2020 bt2020-10 bt2020nc yuv420p10le' \
+            'srgb bt709 iec61966-2-1 bt709 yuv420p'; do
+    read -r name primaries transfer matrix pixel <<<"$spec"
+    ffmpeg -v error -nostdin -n -xerror -filter_threads 1 -f lavfi -i testsrc2=size=128x80:rate=24 \
+        -frames:v 12 -pix_fmt "$pixel" -c:v libx264 -threads 1 \
+        -x264-params "colorprim=$primaries:transfer=$transfer:colormatrix=$matrix" "$name.mp4"
+    : >"$READER_LOG"
+    "$rea" remake "$name.mp4" --native -o "$name" >out 2>log || { cat log >&2;exit 1; }
+    cmp "$READER_LOG" <(printf 'conform\n')
+    for file in "$name.mp4" "$name/master.mov";do
+        ffprobe -v error -select_streams v:0 -of json \
+            -show_entries stream=color_space,color_primaries,color_transfer,pix_fmt "$file" |
+            jq -e --arg m "$matrix" --arg p "$primaries" --arg t "$transfer" --arg f "$pixel" \
+                '.streams[0]|.color_space==$m and .color_primaries==$p and .color_transfer==$t and .pix_fmt==$f' >/dev/null
+    done
+    "$rea" verify "$name.mp4" "$name/master.mov" --native |
+        jq -e '.exact and .color_matches and .matched_frames==12 and .timing_errors==0 and
+            .native_metadata_matches and .matched_native_frames==12' >/dev/null
+done
+echo 'PASS  PQ, HLG, wide SDR and sRGB retain their planes, comparison bytes and original color tags'

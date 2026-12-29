@@ -80,9 +80,13 @@ test "the ordinal scratch cap counts all four channels of every exposure" {
 
 priv fn ordinal_roll(path:str,target:str,plain:bool) needs {std.sys.Process} fails {bloodshot.Error} {
     let (codec,pixel)=if plain {("rawvideo","bgra")} else {("qtrle","argb")}
+    // These temporary RGB bytes are already in the comparison space. Do
+    // not let a color-aware VideoSource apply a second transform to them.
+    // Keep the input tags on Clock for native recovery and final delivery.
+    let roll="format=bgra,setparams=color_primaries=unknown:color_trc=unknown:colorspace=gbr:range=full,settb=1/30,setpts=N"
     let _ = tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-n", "-filter_threads", "1",
         "-protocol_whitelist", "file", "-i", path.clone(), "-map", "0:v:0", "-map_metadata", "-1",
-        "-an", "-sn", "-dn", "-vf", "format=bgra,settb=1/30,setpts=N", "-fps_mode", "passthrough",
+        "-an", "-sn", "-dn", "-vf", roll, "-fps_mode", "passthrough",
         "-enc_time_base:v", "1/30", "-c:v", codec.clone(), "-pix_fmt", pixel.clone(), "-video_track_timescale",
         "30000", "-f", "mov", target.clone()], 1048576)?
 }

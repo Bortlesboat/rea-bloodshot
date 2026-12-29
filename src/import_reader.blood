@@ -4,6 +4,9 @@
 namespace rea
 
 priv fn direct_candidate(path:str,c:Clock,packet_index:bool) -> bool {
+    // The native reader may convert wide-gamut or sRGB footage to BT.709
+    // and can refuse HDR. Rea measures the original decoder's code values.
+    if c.primaries>2 || c.transfer>2 {return false}
     if !packet_index || c.codec!="h264" || c.format!="yuv420p" || c.variable ||
         c.pts.len()<2 || c.pts[0]!=0 {return false}
     let name=std.text.ascii_lower_str(path)
@@ -105,6 +108,15 @@ test "source readers use the exact Bloodshot timebase and the full display clock
     assert !same_index(bloodshot.VideoMetadata {display_width:180,display_height:320,..info},c)
     assert !same_index(bloodshot.VideoMetadata {variable_rate:true,..info},c)
     assert !same_index(bloodshot.VideoMetadata {fps_den:0,..info},c)
+    c.primaries=9
+    assert !direct_candidate("clip.mp4",c,true)
+    c.primaries=1
+    c.transfer=16
+    assert !direct_candidate("clip.mp4",c,true)
+    c.transfer=13
+    assert !direct_candidate("clip.mp4",c,true)
+    c.transfer=1
+    assert direct_candidate("clip.mp4",c,true)
     c.variable=true
     assert !direct_candidate("clip.mp4",c,true)
     assert !same_index(info,c)
