@@ -5,6 +5,7 @@ umask 077
 usage() {
     cat <<'HELP'
 Usage:
+  REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-preview NEW_DIRECTORY
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed NEW_DIRECTORY
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-4k NEW_DIRECTORY
   films/two-renders/render study NEW_DIRECTORY
@@ -21,6 +22,7 @@ Use check for the mix, cover, eleven frames and reverse seeks.
 Use delivery to compare a finished film with the three recordings.
 Use film for a checked run set, rehearsal only for a labeled rehearsal.
 The quick 960x540 study uses a procedural sprout and no supplied artwork.
+Use seed-preview for a 960x540 rehearsal with the approved Bloop sculpture.
 HELP
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
@@ -67,11 +69,12 @@ case "$mode" in
         inspect_source "$2" ""
         exit 0
         ;;
-    seed|seed-4k|study)
+    seed-preview|seed|seed-4k|study)
         [[ $# == 2 ]] || { usage; exit 2; }
         samples=96
         name=Seed-HD.mp4
         size=1920x1080
+        if [[ $mode == seed-preview ]]; then name=Seed-SD.mp4; size=960x540; samples=12; fi
         if [[ $mode == seed-4k ]]; then name=Seed-4K.mp4; size=3840x2160; fi
         if [[ $mode == study ]]; then
             unset REA_SEED_MODEL

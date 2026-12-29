@@ -40,6 +40,8 @@ films/two-renders/render seed target/seed
 films/two-renders/render input target/seed/Seed-HD.mp4
 ```
 
+To rehearse with the sculpture, use `films/two-renders/render seed-preview target/small`. Substitute `target/small/Seed-SD.mp4` for the procedural clip above. This 960 × 540 render uses 12 samples per pixel. Reserve it for checking the action and edit. Both production sizes require their own full-resolution trials.
+
 The CPU render uses 96 samples per pixel, three bounces and a 90° shutter on the moving mechanism. Allow time for path tracing. Use `seed-4k` and a separate directory for native 3840 × 2160. The regular input is 1920 × 1080. Both have 96 exposures in four seconds.
 
 The renderer checks the input at full size. A reflection can pass when a picture shrinks inside a panel and still trigger a local flash check in the original. `input` repeats the test without rendering. It checks a single silent H.264 track, limited-range BT.709, all 96 presentation times, flash limits and freezes. Read the [test cases](../../tests/seed) and check `target/seed/audit.json` before using the input. A generated source that fails inspection gets no checksum list.

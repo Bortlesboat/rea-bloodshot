@@ -22,6 +22,12 @@ Two release runs needed different correction byte counts on the 301-frame fixtur
 
 The first 720p edit held the end of its opening shot still for 32 frames. The revised move passed strict picture and sound checks with no frozen spans or flash violations. The audit still flagged two small regions on moving reflections. Editing the launcher during that export interrupted manifest creation after the audit. We repeated the checks on the same MP4, verified the original audit bytes and changed the launcher to read the full export block before starting. The [delivery check](../films/two-renders/checks/README.md#check-the-export) compared 1,200 projected views, checked 11 reverse seeks and rejected swapped panels, reversed stereo and a one-frame audio delay in separate fault tests. The procedural Sprout rehearsal also passed from source generation through the encoded delivery checks, without private artwork.
 
+### Comparison input and delivery
+
+A fresh 720p export of the initial rehearsal reproduced the original MP4, the stereo effects and all 11 reference frames byte for byte. The 38-second composition passed. A separate audit of the unscaled four-second input found one local flash violation during a pair of crossing highlights. On the first HD input it spanned frames 28 through 34. We retired the input before production timing.
+
+We tested six versions of the ring movement and finish. The rings now travel along the shorter arcs. The guide light comes up after the fast camera move. [Input inspection](../films/two-renders/README.md#1-render-or-supply-the-source) checks the original at its native size. The [regression test](../tests/seed) accepts a moving control and rejects a localized flash, a freeze, a missing frame, a different transfer function and an extra audio stream. The revised procedural rehearsal input passed with zero flash flags or freezes.
+
 ## Motion before recovery
 
 The [motion ledger](benchmarks/motion.jsonl) covers the same 66 short development inputs as the [cut test](benchmarks/transitions.jsonl). Join by `sha256`. All three passes ran `decompose --measure-only --bgra` on the same source bytes with identical shot starts. These figures compare three versions of Rea for Bloodshot. They do not measure Rea Video. The inputs were available during development.
