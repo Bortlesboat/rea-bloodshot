@@ -1,15 +1,38 @@
 namespace rea
 
+// A completed external edit has no equivalent local render. Check both
+// receipts so a failed copy or a missing manifest entry cannot become a
+// render request. Explicit --results can repair or replace that shot.
+priv fn previous_jobs(folder:str,b:Breakdown,plan:Recipe,provided:Map<str,str>) -> Map<str,SavedShot>
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let previous:Map<str,SavedShot>=Map.new()
+    if folder.is_empty() {return move previous}
+    let index=read_index(folder,b,plan)?
+    let report=batch_json<BatchReport>(member(folder,"build.json")?)?
+    batch_identity(b,report.version,report.source_sha256,report.clock_sha256)?
+    if report.dry_run || report.jobs.len()!=plan.jobs.len() {fail invalid_batch("incomplete build history")}
+    for r in index.parts {previous.insert(r.id.clone(),r.clone())}
+    for i in 0..report.jobs.len() {
+        let row=report.jobs[i]
+        let job=plan.jobs[i]
+        if row.id!=job.id || row.start!=job.start || row.end!=job.end {fail invalid_batch("build history refers to different shots")}
+        if provided.contains(row.id) {continue}
+        if previous.get_cloned(row.id) is .Some(part) {
+            if part.external!=row.external || part.key!=row.key {
+                fail invalid_batch("inconsistent build receipts for ${row.id}")
+            }
+        } else if row.external.is_some() {
+            fail invalid_batch("missing replacement for ${row.id}, supply --results")
+        }
+    }
+    move previous
+}
+
 priv fn choose_jobs(args:BatchArgs,plan:Recipe,b:Breakdown,p:Project,root:str,engine:str,cache:str)
     -> (BatchReport,Vec<ExportJob>) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     let opts=plan.options
     if patch_hash(args.patch)?!=opts.patch_sha256 {fail usage("supply the exact patch declared at planning")}
-    let previous:Map<str,SavedShot>=Map.new()
     let resume=if args.resume.is_empty() {""} else {batch_dir(args.resume)?}
-    if !resume.is_empty() {
-        let index=read_index(resume,b,plan)?
-        for r in index.parts {previous.insert(r.id.clone(),r.clone())}
-    }
     let selected=Vec.filled(plan.jobs.len(),args.shots.is_empty())
     if !args.shots.is_empty() {
         for id in args.shots.split(",") {
@@ -30,6 +53,7 @@ priv fn choose_jobs(args:BatchArgs,plan:Recipe,b:Breakdown,p:Project,root:str,en
         }
         if provided.len()==0 {fail usage("no .mov results found")}
     }
+    let previous=previous_jobs(resume,b,plan,provided)?
     let totals=summarize(p,b)
     let report=BatchReport {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
         workers:args.workers,dry_run:args.dry,display_detail_bytes:totals.detail_bytes,native_detail_bytes:totals.native_detail_bytes}
@@ -38,20 +62,25 @@ priv fn choose_jobs(args:BatchArgs,plan:Recipe,b:Breakdown,p:Project,root:str,en
     for i in 0..plan.jobs.len() {
         let j=plan.jobs[i]
         let file=provided.get(j.id) ?? ""
-        let hash:Option<str>=if file.is_empty() {Option.None<str>} else {.Some(file_digest(file)?)}
+        let prior=previous.get_cloned(j.id)
+        let hash:Option<str>=if !file.is_empty() {.Some(file_digest(file)?)}
+            else if prior is .Some(saved) {saved.external.clone()} else {.None}
         let key=content_key(mut inputs,p,b,opts,j,hash)?
         let row=ProgressItem {id:j.id.clone(),start:j.start,end:j.end,key:key.clone(),status:"pending",external:hash.clone()}
         let entry=ExportJob {item:move row,overlays:j.overlays.clone()}
-        if hash is .Some(hex) {
+        if !file.is_empty() && hash is .Some(hex) {
             entry.item.status="supplied"
             entry.origin=file.clone()
             entry.expected=hex.clone()
-        } else if previous.get_cloned(j.id) is .Some(prev) && key==prev.key {
+        } else if prior is .Some(prev) && key==prev.key {
             if (try original_part(resume,prev)) is .Ok(path) {
                 entry.item.status="resume"
                 entry.origin=move path
                 entry.expected=prev.sha256.clone()
             }
+        }
+        if entry.item.status=="pending" && hash.is_some() {
+            fail invalid_batch("missing, stale or corrupt replacement for ${j.id}, supply --results")
         }
         if entry.item.status=="pending" {
             if !cache.is_empty() && (try read_cached(cache_dir(cache,key),key)).is_ok() {entry.item.status="cached"}

@@ -85,6 +85,42 @@ test ! -e redirected.mov
 run plan --shots s0 --resume first -o resumed >again
 accept again '.assembled and .render_frames==6 and .jobs[0].status=="render"'
 cmp second/master.mov resumed/master.mov
+# A supplied part is authoritative even when only the last shot is selected.
+# The local render cache must never stand in for missing external artwork.
+mkdir approved
+ff -f lavfi -i 'color=0xfec044:s=160x96:r=24:d=1' -frames:v 6 \
+    -pix_fmt rgb24 -c:v png -threads:v 1 approved/s6.mov
+"$rea" remake-plan 'local take' --mode edit -o edits >overview
+run edits --cache 'fill store' -o ordinary >original
+run edits --shots s0,s6,s12 --results approved -o partial >staged
+accept staged '(.complete|not) and [.jobs[].status]==["render","supplied","render","pending"]'
+run edits --resume partial --dry-run >preview
+accept preview '.render_frames==6 and .jobs[1].external!=null and .jobs[1].status=="resume"'
+run edits --resume partial --shots s18 -o finished >done
+accept done '.assembled and [.jobs[].status]==["resume","resume","resume","render"]'
+run edits --resume finished --cache 'fill store' -o continued >again
+accept again '.assembled and .render_frames==0 and .jobs[1].external!=null'
+run edits --results approved -o clean >reference
+cmp clean/master.mov finished/master.mov
+cmp clean/master.mov continued/master.mov
+cmp approved/s6.mov continued/parts/s6.mov
+test ! approved/s6.mov -ef continued/parts/s6.mov
+if cmp -s ordinary/master.mov continued/master.mov; then exit 1; fi
+cp partial/assembly.json prior.json
+jq 'del(.parts[1])' prior.json >partial/assembly.json
+reject remake-run 'local take' edits --resume partial --dry-run
+jq '.parts[1].external=null' prior.json >partial/assembly.json
+reject remake-run 'local take' edits --resume partial --dry-run
+cp prior.json partial/assembly.json
+mv partial/parts/s6.mov missing.mov
+reject remake-run 'local take' edits --resume partial --cache 'fill store' -o blocked
+test ! -e blocked
+cp ordinary/parts/s6.mov partial/parts/s6.mov
+reject remake-run 'local take' edits --resume partial --dry-run
+run edits --resume partial --results approved -o restored >again
+cmp clean/master.mov restored/master.mov
+reject remake-run 'local take' plan --resume restored --dry-run
+echo 'PASS  preserved approved shots, rejected missing and corrupt edits, repaired with explicit replacements'
 cp second/assembly.json index
 jq '.parts[0].file="../external.mov"' index >second/assembly.json
 reject assemble 'local take' second -o escaped.mov

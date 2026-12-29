@@ -13,6 +13,7 @@ priv const BATCH_HELP:str="""
 
     Use --reviewed DECISIONS or --workspace PREFS with plan for local annotations.
     --results accepts complete sFRAME.mov replacements in edit mode.
+    --resume retains verified replacements. Pass --results to repair or replace them.
     A dry run never creates output. A partial build keeps a manifest for --resume.
     Each output needs a fresh destination. Keep local caches and projects private.
 """
