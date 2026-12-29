@@ -63,7 +63,7 @@ Use `./rea help COMMAND` for command options. The [command guide](docs/commands.
 | --- | --- |
 | [Cut detection](docs/verification.md#nine-production-films) | On nine films, Rea found 94 of 97 labeled cuts on the exact frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |
 | [Gradual edits](docs/verification.md#gradual-edits-and-shot-boundaries-29-december-2026) | Rea located 22 of 22 gradual edits within one frame of their midpoint on a 66-clip development set. |
-| [Tracking](docs/verification.md#motion-before-recovery) | Across 7,488 development frames, mean absolute BGRA error fell from 16.39 to 5.23 after the tracking changes. Key pictures plus estimated correction data grew by 5%. |
+| [Tracking](docs/verification.md#motion-before-recovery) | Across 7,488 development frames, the latest camera change lowered mean absolute BGRA error from 5.23 to 4.56 using the same 624 keys. Estimated storage grew 1.8%. Sampled similarity fell slightly on 2 of 66 clips. |
 | [Recovery](docs/verification.md#controlled-inputs) | The first drawing matched 779 of 1,248 controlled frames. All 1,248 matched after correction. On [The Last Light](docs/verification.md#restoration-and-intentional-edits), only 11 of 3,660 matched before correction. |
 
 This project independently implements the local workflow described in the [Rea Video CLI guide](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/docs/en/cli.md). All 31 command names have Blood entry points. The [comparison table](docs/coverage.md) explains differences in options, formats and capabilities. Read [the timing runs](docs/verification.md#timing) alongside the inputs and quality checks.
@@ -111,7 +111,7 @@ Use a local file with strictly increasing presentation timestamps. Allow space f
 ./rea test --release
 ```
 
-For the full local suite use `./tests/release`. It checks [local links](tests/guide.py) and [help for all 31 reference commands](tests/help). Run `./tests/engine` separately for upstream Bloodshot. The [test guide](docs/commands.md#reproduce-the-checks) lists dependencies, optional speech checks and individual stages. The [verification record](docs/verification.md) lists measured outcomes and caveats.
+For the full local suite use `./tests/release`. It checks [local links and shell syntax](tests/guide.py) and [help for all 31 reference commands](tests/help). Run `./tests/engine` separately for upstream Bloodshot. The [test guide](docs/commands.md#reproduce-the-checks) lists dependencies, optional speech checks and individual stages. The [verification record](docs/verification.md) lists measured outcomes and caveats.
 
 ## Production handoff
 

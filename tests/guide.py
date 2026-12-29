@@ -1,7 +1,8 @@
-"""Check the paths and section links in the published guides offline."""
+"""Check paths, section links and shell syntax in the published guides offline."""
 from functools import lru_cache
 from pathlib import Path
 import re
+import subprocess
 import sys
 from urllib.parse import unquote
 
@@ -44,8 +45,22 @@ for directory in ("docs", "skills", "examples", "films"):
     guides.extend((root/directory).rglob("*.md"))
 problems = []
 count = 0
+shell_blocks = 0
 for doc in sorted(guides):
-    for match in re.finditer(r"\]\(([^\s)]+)\)", doc.read_text()):
+    source = doc.read_text()
+    for fence in re.finditer(r"^```(?:sh|bash)[ \t]*\n(.*?)^```[ \t]*$", source, re.M | re.S):
+        shell_blocks += 1
+        code = fence[1]
+        line = source.count("\n", 0, fence.start()) + 2
+        # Parse only. The guides include installation and render commands.
+        result = subprocess.run(["bash", "--noprofile", "--norc", "-n"], input=code,
+                                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, text=True,
+                                capture_output=True)
+        if result.returncode or result.stderr:
+            problems.append(f"{doc.relative_to(root)}:{line}  {result.stderr.strip()}")
+        if re.search(r"(?:^|\s)\$(?=\s|$)", code):
+            problems.append(f"{doc.relative_to(root)}:{line}  missing shell variable or PID")
+    for match in re.finditer(r"\]\(([^\s)]+)\)", source):
         url = match[1]
         if url.startswith(("http:", "https:", "mailto:")):
             continue
@@ -56,4 +71,4 @@ for doc in sorted(guides):
 
 if problems:
     sys.exit("\n".join(problems))
-print(f"PASS  {len(guides)} guides, {count} local links")
+print(f"PASS  {len(guides)} guides, {count} local links, {shell_blocks} shell examples")
