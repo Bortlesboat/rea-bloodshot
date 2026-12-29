@@ -1,6 +1,20 @@
 # Verification
 
-## Release check, 29 December 2026
+## Clean installation and current renderer
+
+We tested [Bloodshot `f537a73`](https://github.com/anomalyco/bloodshot/commit/f537a731ac1806e0c0f5402ea04cbc076f132366) in a fresh checkout with an empty home directory and cache. The separate [Rea Video checkout](https://github.com/JuneYaooo/rea-video/commit/fc2879f92e7392311aa312bbba2fe5c1a7c30362) used Python 3.12, the [locked packages](../films/two-renders/checks/reference-requirements.txt) and two verified models. Rustup warned about the temporary home path. Installation still completed without a previous toolchain. The build and first checks took 22 minutes on a shared CPU host.
+
+| Check | Observed result |
+| --- | --- |
+| [Quick start](../README.md#run-the-included-example) | Four shots and 96 verified frames. The Transit input and both uncorrected MP4s matched the earlier bytes. |
+| [Both tools on a new example](../films/two-renders/README.md#try-the-whole-workflow-without-private-artwork) | Each tool ran automatically. A 38-second, 720p rehearsal passed 2,280 presentation timestamps, picture and audio checks. No external artwork was present. Rehearsal times are excluded from the comparison. |
+| [Frozen HD run](../films/two-renders/results.md#run-conditions) | Using the archived pair, the clean installation rendered all 2,280 frames. The MP4, stereo WAV, cover and delivery audit matched the original bytes. The eleven stills matched the `80508bc` check images. |
+| [Director’s copy](../films/two-renders/notes/README.md) | A new analysis of the delivered HD MP4 reproduced the same ten-page PDF and decision history. |
+| [Upstream](../tests/engine) | 3,278 of 3,278 tests and eight frame checks passed. |
+| [Local release](../tests/release) | Both build profiles passed all 201 tests. Both speech paths, wide color checks and 46 `VIDEO.md` packages passed. Independent decodes verified 896 frames across 46 masters. |
+| [Drawing preview](production.md#review-an-uncorrected-mp4) | The 66 encoded previews and 7,488 frame measurements agreed with the film renderer. |
+
+## Production check, 29 December 2026
 
 This run used [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), [Bloodshot `d6b6e12`](https://github.com/anomalyco/bloodshot/tree/d6b6e12f60047de4d49b16e6f19fad0795b903d5), the [compiler compatibility patch](../scripts/blood-0.0.26.patch) and [Baku `cb5f5b7`](https://github.com/anomalyco/baku/tree/cb5f5b730f49598cbdf38acc45c0702b3e728755). The host was Ubuntu 24.04 x86-64 with software Vulkan. These are engineering checks on known material. See the [two-command test plan](../films/two-renders/production.md) for the separate comparison with Rea Video.
 
@@ -22,13 +36,39 @@ Two release runs needed different correction byte counts on the 301-frame fixtur
 
 The first 720p edit held the end of its opening shot still for 32 frames. The revised move passed strict picture and sound checks with no frozen spans or flash violations. The audit still flagged two small regions on moving reflections. Editing the launcher during that export interrupted manifest creation after the audit. We repeated the checks on the same MP4, verified the original audit bytes and changed the launcher to read the full export block before starting. The [delivery check](../films/two-renders/checks/README.md#check-the-export) compared 1,200 projected views, checked 11 reverse seeks and rejected swapped panels, reversed stereo and a one-frame audio delay in separate fault tests. The procedural Sprout rehearsal also passed from source generation through the encoded delivery checks, without private artwork.
 
+### Upstream compatibility
+
+On [Bloodshot `80508bc`](https://github.com/anomalyco/bloodshot/commit/80508bcc1a9d791729a62fbba409c00eff12d86f), all 3,264 upstream tests and eight frame checks passed. The first release run then failed on the 10-bit PQ fixture. The new color-aware reader rejected inherited HDR tags on our comparison bytes. We also reproduced a second transfer conversion on sRGB and wide SDR inputs.
+
+The [importer](../src/media.blood) now keeps the source tags on the project and omits them from the temporary RGB measurement stream. The [color checks](../tests/direct-input) verify the transfer, primaries, matrix, pixel format, decoded pictures and native planes on PQ, HLG, sRGB and BT.2020 SDR sources. The checks passed on both pins. This measures preservation. Dynamic HDR metadata and a graded SDR version are outside this test.
+
+The second release run on `80508bc` passed both 201-case profiles and both speech paths. It verified 896 frames and 46 delivery packages. Across 66 development clips, all 7,488 preview-frame measurements and all 66 encoded previews agreed with `d6b6e12`. The two versions did produce small differences in the comparison film itself. The HD cover and stereo WAV matched. Seven of eleven check images matched. Across the four remaining images, 61 pixels differed by at most one code value per channel. We rendered the complete 38-second HD film again on `80508bc`. The eleven check images repeated exactly on that revision. The resulting MP4 matched all 52,295,279 bytes of the original `d6b6e12` delivery, and the decoded quality audit matched as well. Keep the renderer revision with the film.
+
 An isolated upgrade test of Bloodshot [`c6153d6`](https://github.com/anomalyco/bloodshot/commit/c6153d6d360e50c261dfdaf18f337de43ef71a17) passed all 3,223 upstream tests. With the earlier 189-case client it also passed the release suite and both speech paths. We kept `d6b6e12` for the film so the source, drawing and final export use the same renderer.
 
 ### Comparison input and delivery
 
+See the [timed comparison](../films/two-renders/results.md) for the measured exports from both commands on Transit and two native renders of Seed. The [published table check](../films/two-renders/checks/table.py) recomputes the figures from the command receipts and per-frame measurements.
+
 A fresh 720p export of the initial rehearsal reproduced the original MP4, the stereo effects and all 11 reference frames byte for byte. The 38-second composition passed. A separate audit of the unscaled four-second input found one local flash violation during a pair of crossing highlights. On the first HD input it spanned frames 28 through 34. We retired the input before production timing.
 
 We tested six versions of the ring movement and finish. The rings now travel along the shorter arcs. The guide light comes up after the fast camera move. [Input inspection](../films/two-renders/README.md#1-render-or-supply-the-source) checks the original at its native size. The [regression test](../tests/seed) accepts a moving control and rejects a localized flash, a freeze, a missing frame, a different transfer function and an extra audio stream. The revised procedural rehearsal input passed with zero flash flags or freezes.
+
+The first production HD export passed the audio check but failed the picture check. The last title moved too slowly after compression. Bloodshot marked frames 2,237–2,268 as a freeze. We revised the camera move and sent two highlights along the curves of the closing mark. The same strict check passed all 120 closing frames at 720p, HD and 4K. [Check the ending](../films/two-renders/README.md#2-measure-and-check) before a full render with `render check PAIR NEW_DIRECTORY --ending`.
+
+We re-rendered the whole HD edit and compared it with the rejected version. The four playback stills, input, timing records, uncompressed effects and cover remained byte-identical. The new master passed all 2,280 timestamps, 1,200 projected picture comparisons and 11 checks against the authored frames. The measured effects peak landed 3,084 ms into all four playbacks. There were no freeze or flash warnings.
+
+### Director’s copy
+
+The first attempt to change a selected still on a measurement-only take failed. We added an explicit [original-file check](production.md#change-a-key-without-storing-a-recovery-stream) for picture exports. A renamed source passed. An appended metadata change and a forged pixel digest each failed without producing a package.
+
+Two exports of the [HD director’s copy](../films/two-renders/notes/README.md) matched byte for byte. Reimporting the finished MP4 in a fresh directory reproduced the PDF and the reviewed decisions again. We extracted all ten embedded images, matched their full 1920 × 1080 BGRA frames against the take, checked the first, key and last PNG in each shot, and verified 32 cues. We also caught three duplicate rows at the edge of each PDF image. The new print path clamps sampling only while shrinking a bitmap, leaving the embedded picture at the original dimensions. The [regression test](../tests/notebook) now changes the chosen key to an interior frame with a unique marker. It decompresses the embedded PDF image and compares all 6,220,800 RGB bytes with an independent decode of that exposure.
+
+### Reading the comparison on different screens
+
+In addition to HD and Transit, five short comparison rehearsals aligned at their actual rates. These covered 45 portrait frames at 30 fps, 31 square at 24, 96 portrait at 24, 230 landscape at 60 and 47 landscape at 2997/100. On a sixth input, Rea Video changed 30000/1001 to 2997/100. We retained the failed run and excluded it from scoring.
+
+We checked the offline page at phone and desktop widths. A browser comparison checked pixels in the three-panel view and all three wipes. Alternating forward and reverse seeks covered all 288 exposures across Seed 4K, Seed HD and Transit. We checked 72 composites and divider positions against decoded image strips. Switching recordings during playback stopped the clock and retained the divider and selected frame. The viewer kept at most 16 image strips active. We found that a delayed decode could leave the final picture on screen while the player advanced from the beginning. The updated player requests nearby pictures before it waits. Its clock restarts from the picture that actually decoded. In a browser test with a 171 ms delay on each decode, all 96 pictures played after restarting from the final exposure. A separate test blocked the first decode through 12 animation callbacks and confirmed that holding Space cannot toggle playback repeatedly.
 
 ## Motion before recovery
 

@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "title": "Two renders",
+  "fps": 60,
+  "frames": 2280,
+  "duration_ns": 38000000000,
+  "cuts": [
+    4000000000,
+    8000000000,
+    12000000000,
+    16000000000,
+    20000000000,
+    24000000000,
+    28000000000,
+    32000000000,
+    36000000000
+  ],
+  "beats": [
+    {
+      "name": "Two Rex sessions",
+      "at_ns": 0
+    },
+    {
+      "name": "Input",
+      "at_ns": 4000000000
+    },
+    {
+      "name": "Routing",
+      "at_ns": 8000000000
+    },
+    {
+      "name": "Rea Video",
+      "at_ns": 12000000000
+    },
+    {
+      "name": "Rea for Bloodshot",
+      "at_ns": 16000000000
+    },
+    {
+      "name": "One clock",
+      "at_ns": 20000000000
+    },
+    {
+      "name": "Inspect the worst frame",
+      "at_ns": 24000000000
+    },
+    {
+      "name": "Elapsed time",
+      "at_ns": 28000000000
+    },
+    {
+      "name": "Image error",
+      "at_ns": 32000000000
+    },
+    {
+      "name": "Two renders",
+      "at_ns": 36000000000
+    }
+  ]
+}

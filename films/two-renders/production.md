@@ -1,6 +1,6 @@
 # Two renders
 
-[Build the film](README.md) · [Run both tools](checks/README.md) · [3D source](seed/main.blood) · [Drawing measurements](../../docs/verification.md#motion-before-recovery)
+[Measured results](results.md) · [Director’s copy](notes/README.md) · [Build the film](README.md) · [Run both tools](checks/README.md) · [3D source](seed/main.blood) · [Drawing measurements](../../docs/verification.md#motion-before-recovery)
 
 A short film comparing [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) with [blooplabs-ai/rea-bloodshot](https://github.com/blooplabs-ai/rea-bloodshot). The audience should see the original, both exported drawings and the cost of making them before drawing a conclusion. A single example can explain the workflows. It cannot establish a universal speed or fidelity ranking.
 
@@ -27,6 +27,12 @@ Use [Kit Langton’s Bloodshot launch film](https://x.com/kitlangton/status/2136
 | 36–38 s | Echo the rings in the closing mark. Credit Bloop Labs and Bloodshot. | A soft lock and a quiet tail. |
 
 Conform to the duration of a replacement input. For a longer film use equal-length excerpts with explicit source timecodes. Keep both complete outputs in the review folder. Keep the opening zoom continuous and ease out before viewers need to read a command. Omit unrelated terminal history, full machine paths, account details, access tokens and agent reasoning. No voiceover or music.
+
+## Reproduce or start a new run
+
+For this release, the [production branch](https://github.com/blooplabs-ai/rea-bloodshot/tree/production/two-renders) preserves the renderer used in the film. Use the recorded pair and the corresponding revision in [the results](results.md#run-conditions) for a replay. The [director’s notes](notes/README.md) are tied to the exact delivered MP4. Prepare another comparison from a fresh checkout of `main`. New runs get new receipts, frame scores and an independent approval.
+
+[Rehearse with the built-in sample](README.md#try-the-whole-workflow-without-private-artwork) before committing to the full render. Use the [two-session run order](checks/README.md#run-in-two-rex-sessions) for a live demonstration.
 
 ## Operating procedure
 

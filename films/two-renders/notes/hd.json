@@ -1,0 +1,275 @@
+{
+  "version": 1,
+  "source_sha256": "2c816db26f16fd8e9f7985ab957a0873a990d163ca5a9911b0497ece9b4f238b",
+  "clock_sha256": "38f7187dd08ddcb7ede1e83c14b46873904d6c6dd0cf51da0f665ae630e5d3a3",
+  "answers": [
+    {
+      "id": "s0",
+      "revision": "d7501e71f66dcac9ea0bc4d32fc2638e96d1c9fb8284db98e1d3a7a75a550fc1",
+      "changes": {
+        "key": 158,
+        "label": "Two Rex sessions",
+        "role": "Opening question",
+        "action": "Give one silent movie to two tools. Pull back from the file name until both repositories and the two operators share the frame.",
+        "camera": "One continuous move. Let the viewer read both session headings before the first cut.",
+        "note": "The terminal is a typeset replay of abbreviated commands. The receipts in the evidence package describe the measured processes.",
+        "moments": [
+          {
+            "frame": 4,
+            "action": "A key drops beside the filename."
+          },
+          {
+            "frame": 14,
+            "action": "The camera begins to pull away."
+          },
+          {
+            "frame": 114,
+            "action": "The first switch sounds on the left."
+          },
+          {
+            "frame": 123,
+            "action": "The second switch answers on the right."
+          },
+          {
+            "frame": 214,
+            "action": "A short rush of air leads into the input."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s240",
+      "revision": "ef36eb646f5c4207f44c64ce66d3ed55e0aa31f2612ad02edd7a47953e6890e5",
+      "changes": {
+        "key": 288,
+        "label": "Seed",
+        "role": "Original motion",
+        "action": "Follow the two metal rings past the face and leaves. The sculpture stays recognizable even when the mechanism briefly hides it.",
+        "camera": "The original 24 fps plate runs once, with every exposure held for two or three frames on the 60 fps timeline.",
+        "note": "Seed is an original Bloop shot. Baku supplies the geometry. Bloodshot renders the 96 exposures. Only the flattened 1920 by 1080 picture goes to the two programs.",
+        "moments": [
+          {
+            "frame": 240,
+            "action": "The source starts at exposure zero."
+          },
+          {
+            "frame": 370,
+            "action": "A metal contact follows the ring."
+          },
+          {
+            "frame": 425,
+            "action": "The ring meets its housing at exposure 74."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s480",
+      "revision": "2d5be0da2b176e2166a656cdcde459330c0f06b8b0916d9675d52fdb5260e2e2",
+      "changes": {
+        "key": 640,
+        "label": "Automatic routing",
+        "role": "Decision point",
+        "action": "Both tools choose how to draw the input on their own. Rea Video tracks a cutout. Rea for Bloodshot fits motion against the source.",
+        "camera": "Keep the repositories, colors and sides in the same order as the opening.",
+        "note": "A fresh working directory separates each trial. Only a completed drawing enters the timed results.",
+        "moments": [
+          {
+            "frame": 480,
+            "action": "The two routing decisions enter."
+          },
+          {
+            "frame": 577,
+            "action": "A mechanical catch marks the decision."
+          },
+          {
+            "frame": 697,
+            "action": "An air sweep leads into the first export."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s720",
+      "revision": "f414280987106d3e4cca6ffb4461e2963cc7462d24d4bd7a08fedcc8c666297c",
+      "changes": {
+        "key": 768,
+        "label": "Rea Video",
+        "role": "First drawing A",
+        "action": "Watch the path of the rings and the relationship between the eyes and the foreground. This is the complete delivery from the first timed run.",
+        "camera": "Keep the viewing area and the duration identical across all three presentations.",
+        "note": "The largest error for this output occurs at F4 at 0.167 seconds of the input. Open the Rea Video worst-frame button in the viewer to compare the picture with its source.",
+        "moments": [
+          {
+            "frame": 720,
+            "action": "Restart the same four-second effects recording."
+          },
+          {
+            "frame": 730,
+            "action": "This exposure has the largest full-frame error in A."
+          },
+          {
+            "frame": 905,
+            "action": "The ring lands. Check the edge of the base."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s960",
+      "revision": "43e208d6f650b2527e10fa74f6c34ed83857a8c19432a86b60d4f94707e6de4d",
+      "changes": {
+        "key": 1008,
+        "label": "Rea for Bloodshot",
+        "role": "First drawing B",
+        "action": "Compare the moving edges with the view you just saw. Rea fits motion to source pixels, then exports the drawing without the recovery layer.",
+        "camera": "Play the whole result at the source speed. Keep the original framing and sound level.",
+        "note": "This drawing uses 14 source keys. It matches 14 of 96 frames before encoding. A recovered master is checked separately and never replaces this picture.",
+        "moments": [
+          {
+            "frame": 960,
+            "action": "The mechanism starts again at the same gain."
+          },
+          {
+            "frame": 968,
+            "action": "This exposure has the largest full-frame error in B."
+          },
+          {
+            "frame": 1145,
+            "action": "The ring lands at the same instant."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s1200",
+      "revision": "31e6541ac11d009d45096d5c8cd1f7452b85b98544153529163f3d234569534c",
+      "changes": {
+        "key": 1248,
+        "label": "One clock",
+        "role": "Synchronized playback",
+        "action": "Watch both outputs together. The graphs follow the full-frame error at the current exposure. The closer a line stays to zero, the closer the drawing is to the source.",
+        "camera": "Use identical viewports and a common vertical scale for both curves.",
+        "note": "One copy of the sound serves both pictures. Playback never blends across adjacent input exposures. The error measurements come from the complete deliveries at their encoded resolution.",
+        "moments": [
+          {
+            "frame": 1200,
+            "action": "Both movies start at zero."
+          },
+          {
+            "frame": 1320,
+            "action": "Both panels reach exposure 48."
+          },
+          {
+            "frame": 1438,
+            "action": "The final exposure is visible on both sides."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s1440",
+      "revision": "7bef6c652d95d1c456e780fd369628d1633c897a04912223967c9103f9f85709",
+      "changes": {
+        "key": 1520,
+        "label": "The hardest frame",
+        "role": "Inspection",
+        "action": "Stop at Rea for Bloodshot’s largest measured error. Compare the same area in the source, Rea Video and Rea for Bloodshot.",
+        "camera": "Move closer on all three pictures together. The comparison stays on input frame 3 for this shot.",
+        "note": "The source time is 0.125 seconds. The values under these crops refer to the entire frame. The viewer lets the reviewer choose the other method’s worst exposure, too.",
+        "moments": [
+          {
+            "frame": 1440,
+            "action": "A dry stop replaces the motion."
+          },
+          {
+            "frame": 1444,
+            "action": "A brief metal decay leaves the pictures exposed."
+          },
+          {
+            "frame": 1654,
+            "action": "Air carries the cut into the timing card."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s1680",
+      "revision": "e07c3a660049c8a796250f0e891c511d07736989b89cea7b544dca108422d32b",
+      "changes": {
+        "key": 1800,
+        "label": "Time to MP4",
+        "role": "Measured cost",
+        "action": "Rea Video took 9.79 seconds at the median. Rea for Bloodshot took 30.21 seconds. The clock covers import, drawing and encoding.",
+        "camera": "Keep each number above its own range. The bars share a zero point and a common scale.",
+        "note": "Four measured passes per side on CPUs 2-5. Rea Video ranged from 9.40 to 10.39 seconds. Rea for Bloodshot ranged from 29.71 to 30.81 seconds. The MP4 check inside Rea for Bloodshot is timed. Setup, warmup, independent scoring and this edit are excluded.",
+        "moments": [
+          {
+            "frame": 1680,
+            "action": "Both scales enter together."
+          },
+          {
+            "frame": 1753,
+            "action": "A mechanical catch marks the end of the bar motion."
+          },
+          {
+            "frame": 1758,
+            "action": "Read the completed numbers and ranges."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s1920",
+      "revision": "75882d7af0bee6b48cd68639c9b63c177876b9e70a331f2a2b4dbc9a339eb630",
+      "changes": {
+        "key": 2060,
+        "label": "Distance from the source",
+        "role": "Measured fidelity",
+        "action": "Across 96 frames the mean absolute BGRA errors are 22.24 and 3.67. Lower values are closer. The smaller numbers below the bars give YUV structural similarity.",
+        "camera": "Repeat the timing layout and switch to picture error. Keep the order of the tools fixed.",
+        "note": "Structural similarity is 0.870 for A and 0.954 for B. A score of 1 is a perfect match. This shot tests motion and occlusion. Other material can produce a different result.",
+        "moments": [
+          {
+            "frame": 1920,
+            "action": "The scale changes from time to picture error."
+          },
+          {
+            "frame": 1993,
+            "action": "A second catch marks the new scale."
+          },
+          {
+            "frame": 1998,
+            "action": "The conclusion appears for this shot."
+          }
+        ]
+      }
+    },
+    {
+      "id": "s2160",
+      "revision": "adbc6f147091c3d912df0889bc53777b942ee14b7ce95b0c5ee0b9f030b36020",
+      "changes": {
+        "key": 2230,
+        "label": "Two renders",
+        "role": "Closing image",
+        "action": "The rings reappear as two drawn arcs. Their colors recall the two sessions. The title and Bloop Labs credit settle into place.",
+        "camera": "Push in as two highlights leave the outer catches and travel along the rings toward their shared axis.",
+        "note": "Every sound was synthesized for this edit in Blood. The ring impacts, keys, air, and room tone make up the whole mix. Each timeline frame covers exactly 800 samples per channel.",
+        "moments": [
+          {
+            "frame": 2160,
+            "action": "The arcs return."
+          },
+          {
+            "frame": 2206,
+            "action": "The final impact seats the mark."
+          },
+          {
+            "frame": 2267,
+            "action": "The title starts to fade. Let the last metal impact decay."
+          }
+        ]
+      }
+    }
+  ]
+}

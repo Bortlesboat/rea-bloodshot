@@ -2,7 +2,39 @@
 
 **Can two local drawing tools recover the same motion?** A camera pulls back from a filename into two Rex sessions. An original Bloop sculpture hangs inside a pair of turning metal rings. Watch the gap between the rings, the leaves and the eyes as they pass one another.
 
-[Production plan](production.md) · [Frame viewer](#compare-every-frame) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
+[Measured results](results.md) · [Director’s copy](notes/README.md) · [Production plan](production.md) · [Frame viewer](#compare-every-frame) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
+
+Use the default branch to run a new comparison. The [production branch](https://github.com/blooplabs-ai/rea-bloodshot/tree/production/two-renders) preserves the code and renderer used for the timed runs. The [results](results.md#run-conditions) identify the exact commit for each input. Run times depend on the host.
+
+## Watch a verified copy
+
+If you have the private evidence ZIP, you can check the film with coreutils and unzip before installing either renderer. From the repository root, set `downloads` to the directory that contains the ZIP. Use the HD release for this example.
+
+```sh
+set -e
+downloads="$HOME/Downloads"
+edition=HD
+name="Two-Renders-$edition"
+grep -F "  $name-Evidence.zip" films/two-renders/notes/SHA256SUMS |
+    (cd "$downloads" && sha256sum --check --strict -)
+mkdir -p target
+review=$(mktemp -d "$PWD/target/review.XXXXXXXX")
+unzip -q "$downloads/$name-Evidence.zip" -d "$review"
+(cd "$review/$name" && sha256sum --check --strict SHA256SUMS)
+printf 'Verified folder %s\n' "$review/$name"
+```
+
+Play `master/Two-Renders.mp4` and open `review.html` offline. The `pair` folder holds all three full-size recordings, the unrounded measurements and the process receipts. Keep the files private.
+
+After [setting up both tools](checks/README.md#prepare-the-reference), use the same shell and [CPU selection](checks/README.md#check-the-host) to verify the extracted edit and time a fresh run. This reuses only the flattened movie. It needs no sculpture. Preserve the archive. Choose a new output path for each retest.
+
+```sh
+checked="$review/$name"
+films/two-renders/render pixels "$checked/pair"
+films/two-renders/render delivery "$checked/pair" "$checked/master"
+./tests/paired-run "$checked/pair/source.mp4" "target/retest-$edition" all
+films/two-renders/render pixels "target/retest-$edition/pair"
+```
 
 ## Start with the evidence
 
@@ -10,14 +42,14 @@ The input to each program is the same silent, flattened MP4. Side A is [Rea Vide
 
 Use the [root setup](../../README.md#first-render) and [reference setup](checks/README.md#prepare-the-reference) first. On Ubuntu, the comparison film also uses the `fonts-dejavu-core` and `fonts-noto-mono` packages and the licensed [body face](../llm/source/fonts/Body600.ttf). Run the commands below from the repository root. Use a clean checkout, a new directory per run and an available set of CPUs. Keep the checkouts fixed until scoring finishes.
 
-Run `films/two-renders/render doctor` before a long render. It checks both clean checkouts, the reference installation and models, the selected CPUs, offline isolation, film fonts and the Bloodshot and Baku handoff. It also checks the sculpture if `REA_SEED_MODEL` is set. [Resolve setup failures](checks/README.md#check-the-host) before choosing a source.
+[Choose a free CPU list](checks/README.md#check-the-host) first. The examples use CPUs 2 through 5 when `REA_PAIR_CPUS` is unset. Run `films/two-renders/render doctor` before a long render. It checks both clean checkouts, the reference installation and models, the selected CPUs, offline isolation, film fonts and the Bloodshot and Baku handoff. It also checks the sculpture if `REA_SEED_MODEL` is set. [Resolve setup failures](checks/README.md#check-the-host) before choosing a source.
 
 ### Try the whole workflow without private artwork
 
 The procedural rehearsal makes a small, silent test input at 960 × 540 with six samples per pixel. It runs one pass per tool, checks both movies and renders a labeled 720p edit. Expect a noticeable CPU render time even for the rehearsal. All generated files live under `target/`.
 
 ```sh
-export REA_PAIR_CPUS=2-5
+export REA_PAIR_CPUS="${REA_PAIR_CPUS:-2-5}"
 films/two-renders/render doctor
 films/two-renders/render study target/sprout
 ./tests/paired-run target/sprout/Sprout.mp4 target/practice rehearsal
@@ -38,7 +70,7 @@ The branded scene requires the approved 16-part Bloop GLB from the private artwo
 
 ```sh
 export REA_SEED_MODEL=/absolute/path/to/Bloop-Baku-Blue.glb
-export REA_PAIR_CPUS=2-5
+export REA_PAIR_CPUS="${REA_PAIR_CPUS:-2-5}"
 films/two-renders/render doctor
 films/two-renders/render seed target/seed
 (cd target/seed && sha256sum -c SHA256SUMS)
@@ -47,7 +79,7 @@ films/two-renders/render input target/seed/Seed-HD.mp4
 
 To rehearse with the sculpture, use `films/two-renders/render seed-preview target/small`. Substitute `target/small/Seed-SD.mp4` for the procedural clip above. This 960 × 540 render uses 12 samples per pixel. Reserve it for checking the action and edit. Both production sizes require their own full-resolution trials.
 
-The CPU render uses 96 samples per pixel, three bounces and a 90° shutter on the moving mechanism. Allow time for path tracing. Use `seed-4k` and a separate directory for native 3840 × 2160. The regular input is 1920 × 1080. Both have 96 exposures in four seconds.
+The CPU render uses 96 samples per pixel, three bounces and a 90° shutter on the moving mechanism. The source render alone took about 1 hour 41 minutes in HD and 5 hours 54 minutes in 4K on the shared production host. Both times are outside the benchmark. Use `seed-4k` and a separate directory for native 3840 × 2160. The regular input is 1920 × 1080. Both have 96 exposures in four seconds.
 
 The renderer checks the input at full size. A reflection can pass when a picture shrinks inside a panel and still trigger a local flash check in the original. `input` repeats the test without rendering. It checks a single silent H.264 track, limited-range BT.709, all 96 presentation times, flash limits and freezes. Read the [test cases](../../tests/seed) and check `target/seed/audit.json` before using the input. A generated source that fails inspection gets no checksum list.
 
@@ -57,7 +89,7 @@ Compare the movie hash in `target/seed/SHA256SUMS` with the [approved inputs](in
 
 ```sh
 set -e
-export REA_PAIR_CPUS=2-5
+export REA_PAIR_CPUS="${REA_PAIR_CPUS:-2-5}"
 films/two-renders/render doctor
 grep -F "  Seed-HD.mp4" films/two-renders/inputs.sha256 | (cd target/seed && sha256sum -c -)
 ./tests/paired-run target/seed/Seed-HD.mp4 target/trials all

@@ -2,6 +2,8 @@
 
 This is a single-source test of local CLI paths. [Rea Video](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362) can also plan shoots and call generation services. Those paths are outside this test. The visual comparison uses the two delivered H.264 files. Both renderers can derive images from the source. Never substitute a corrected movie in the comparison.
 
+[Read the measured results](../results.md) or [check the published tables](../results.md#check-the-numbers) without installing either renderer. To time a new run, continue below.
+
 ## Prepare the reference
 
 Use a fresh sibling checkout for Rea Video. Run from the Rea for Bloodshot root on Linux with Git, uv, Python 3.12, jq, GNU time at `/usr/bin/time`, `taskset` and unprivileged user and network namespaces. A host that forbids the namespaces will stop before the measurement.
@@ -26,11 +28,11 @@ The last step can download the two public face models from locations pinned in t
 
 ## Check the host
 
-Use a CPU list available to the current process. For example, on this host CPUs 2 through 5 were available. If you have the approved sculpture, export `REA_SEED_MODEL` before this check.
+Choose a CPU list available to both sessions. The examples preserve an existing `REA_PAIR_CPUS` and default to 2 through 5, the CPUs used here. On a two-CPU host with CPUs 0 and 1, run `export REA_PAIR_CPUS=0-1` before the examples. If you have the approved sculpture, export `REA_SEED_MODEL` before this check.
 
 ```sh
 taskset --cpu-list --pid "$$"
-export REA_PAIR_CPUS=2-5
+export REA_PAIR_CPUS="${REA_PAIR_CPUS:-2-5}"
 films/two-renders/render doctor
 ```
 
@@ -49,7 +51,7 @@ Expect `PASS  comparison setup`. The check parses the three Rea Video commands u
 Complete [reference setup](#prepare-the-reference) and [check the host](#check-the-host) first. [Transit](../../../examples/transit.blood) is the four-shot film in the top-level README. The [quickstart test](../../../tests/quickstart) checks the lossless demo, makes a silent H.264 copy and tests the first drawing on the compressed copy. The last step saves that input for both tools. It requires a new destination.
 
 ```sh
-export REA_PAIR_CPUS=2-5
+export REA_PAIR_CPUS="${REA_PAIR_CPUS:-2-5}"
 ./tests/quickstart --keep-transit target/Transit.mp4
 ./tests/paired-run target/Transit.mp4 target/transit-trials rehearsal
 pair=target/transit-trials/pair
@@ -66,7 +68,7 @@ Keep the import and the checked replay as separate commands for this comparison.
 Use a flattened, authorized, silent, square-pixel H.264 YUV420P clip with even dimensions and a uniform frame duration. Use the same free CPU set for both tools. This command needs a new output directory.
 
 ```sh
-export REA_PAIR_CPUS=2-5
+export REA_PAIR_CPUS="${REA_PAIR_CPUS:-2-5}"
 ./tests/paired-run input.mp4 target/trials all
 pair=target/trials/pair
 films/two-renders/render pixels "$pair"
@@ -75,7 +77,34 @@ uv run --no-config --offline --no-project --python /usr/bin/python3 python -IB \
     films/two-renders/checks/reject.py "$pair"
 ```
 
-For two visible Rex sessions use `./tests/paired-run --help` to list phases. Substitute the phase for `all`, use the same directory and wait for each exit. Jobs take the directory lock. A declined automatic pass is recorded when and only when the reference identifies no code-rendered shots. The assisted run then uses its native `correct --shots all --label code_render`. The time for that command counts. A decline carries no timing score, no picture and no artificial quality penalty.
+### Run in two Rex sessions
+
+For a live side-by-side run, open one [Rex](https://www.superlogical.com/rex/docs/reference/cli) session for A and one for B on the same host. Start both in the Rea for Bloodshot root. Keep the path to the reference checkout, the input and `REA_PAIR_CPUS` identical. Each session can check the file with `sha256sum input.mp4` before starting. In the production run the two agents inspected the source and handed the panes back for these commands. Agent time is outside the benchmark.
+
+Use a fresh folder for this version of the test. The first step in A creates it. Export the same CPU list in B before its first command.
+
+```sh
+export REA_PAIR_CPUS="${REA_PAIR_CPUS:-2-5}"
+./tests/paired-run input.mp4 target/live auto-video
+```
+
+Leave the first two arguments unchanged in each session. Run one phase at a time, reading left to right and then down the table. The first command above is included in the first row. Wait for each process to exit successfully. The directory lock rejects overlapping commands.
+
+| Round | First | Second |
+| --- | --- | --- |
+| Route | A · `auto-video` | |
+| Warmup | A · `warm-video` | B · `warm-bloodshot` |
+| 1 | A · `video-1` | B · `bloodshot-1` |
+| 2 | B · `bloodshot-2` | A · `video-2` |
+| 3 | A · `video-3` | B · `bloodshot-3` |
+| 4 | B · `bloodshot-4` | A · `video-4` |
+| Check | B · `score` | |
+
+After scoring, use `pair=target/live/pair` for the pixel and checksum checks above. Run `./tests/paired-run --help` to see the complete sequence.
+
+### How to read the results
+
+A declined automatic pass is recorded when and only when the reference identifies no code-rendered shots. The assisted run then uses its native `correct --shots all --label code_render`. The time for that command counts. A decline carries no timing score, no picture and no artificial quality penalty.
 
 - **Isolation.** Each launch uses an empty home, new decision memory, a network namespace and the same CPU affinity. The two checkouts, local model weights and codec binaries are preinstalled. No optional model service, sound, caption or effect is involved.
 - **Timing.** [The runner](../../../tests/paired) measures process wall time from launch to return, including CLI startup, using GNU time to 0.01 s. One warm run per side is followed by A/B, B/A, A/B, B/A in sequence. A is Rea Video. B is Rea for Bloodshot. A result is the median of the four sums of stage times. Also retain all individual times. Peak RSS is the largest GNU time per-process reading. It excludes aggregate process memory.

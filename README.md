@@ -2,7 +2,7 @@
 
 Turn a local video into an editable [Bloodshot](https://github.com/anomalyco/bloodshot) project. See which frames the first drawing got right, inspect the differences and verify the recovered master against the source. You can also [author an original film](#make-an-original-film) with [Blood](https://github.com/anomalyco/blood) and the [Baku 3D SDK](docs/baku.md).
 
-[First render](#first-render) · [Comparison film](films/two-renders/) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
+[First render](#first-render) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
 
 [![Four shots from Transit. An orbit, a moving set of bars, a disc behind a grille and a red closing frame.](docs/transit.png)](examples/transit.blood)
 
@@ -54,14 +54,17 @@ To try your own movie, substitute its path in `remake` and `verify`. Choose new 
 | Compare before recovery | `./rea code-remake take -o comparison` | `base.mov` and `quality.json` |
 | Rebuild with authorized sound | `./rea remake input.mp4 --sound -o full` | `./rea verify input.mp4 full/master.mov --sound` |
 
+For a quick look, `decompose --preview` writes the MP4 during import. Use `code-remake --preview` when you need to verify that the project can draw it again. [Compare the two preview paths](films/two-renders/results.md#optional-preview-during-import).
+
 Use `./rea help COMMAND` for command options. The [command guide](docs/commands.md) covers review files, captions, audio, optional models and [troubleshooting](docs/commands.md#troubleshooting).
 
 ## What the tests show
 
-**[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Try both on Transit](films/two-renders/checks/#try-both-on-transit), [rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
+**[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Try both on Transit](films/two-renders/checks/#try-both-on-transit), [rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Open the verified release](films/two-renders/#watch-a-verified-copy) or [scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
 
 | Test | Result and scope |
 | --- | --- |
+| [First exports](films/two-renders/results.md) | On the four-second 4K shot, Rea Video finished in 32.49 s. Rea for Bloodshot took 132.46 s with 83.7% lower mean BGRA error. On the smaller Transit animation, Rea for Bloodshot finished first. [See both tools’ largest misses](films/two-renders/results.md#inspect-both-misses). |
 | [Cut detection](docs/verification.md#nine-production-films) | On nine films, Rea found 94 of 97 labeled cuts on the exact frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |
 | [Gradual edits](docs/verification.md#gradual-edits-and-shot-boundaries-29-december-2026) | Rea located 22 of 22 gradual edits within one frame of their midpoint on a 66-clip development set. |
 | [Tracking](docs/verification.md#motion-before-recovery) | Across 7,488 development frames, camera and foreground changes lowered mean absolute BGRA error from 5.23 to 4.49. The new pass used 629 keys instead of 624. Estimated storage grew 1.7%. Sampled similarity fell slightly on 2 of 66 clips. |
@@ -112,7 +115,7 @@ Use a local file with strictly increasing presentation timestamps. Allow space f
 ./rea test --release
 ```
 
-For the full local suite use `./tests/release`. It checks [local links and shell syntax](tests/guide.py) and [help for all 31 reference commands](tests/help). Run `./tests/engine` separately for upstream Bloodshot. The [test guide](docs/commands.md#reproduce-the-checks) lists dependencies, optional speech checks and individual stages. The [verification record](docs/verification.md) lists measured outcomes and caveats.
+Install `jq` before `./tests/quickstart` and `uv` before the full local suite. Run `./tests/release` for that suite. It checks [local links and shell syntax](tests/guide.py) and [help for all 31 reference commands](tests/help). Run `./tests/engine` separately for upstream Bloodshot. The [test guide](docs/commands.md#reproduce-the-checks) lists dependencies, optional speech checks and individual stages. The [verification record](docs/verification.md) lists measured outcomes and caveats.
 
 ## Production handoff
 
