@@ -27,6 +27,15 @@ for key in REA_NATIVE BLOOD_BIN BLOOD_STD_STORE REA_BAKU_SOURCE BLOODSHOT_ROOT; 
         printf 'NOTE  %s is set. Unset it to use the bundled setup.\n' "$key"
     fi
 done
+# Blood rejects a cache inside the project, including a path that points
+# back into the checkout through a symlink.
+if command -v realpath >/dev/null; then
+    cache=${BLOOD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/rea-bloodshot}
+    if [[ "$cache" != /* ]]; then cache="$root/target/workspace/$cache"; fi
+    case "$(realpath -m -- "$cache")/" in
+        "$root"/*) problem 'Set BLOOD_CACHE_DIR to an absolute path outside this checkout.' ;;
+    esac
+fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rea-doctor.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 if command -v cc >/dev/null; then

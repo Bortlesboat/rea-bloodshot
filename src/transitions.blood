@@ -204,8 +204,7 @@ priv fn soft_boundaries(f:Vec<Observation>,hard:Vec<u64>,mut selected:Vec<Gradua
     for item in choices {
         let first=item.edit.first
         let stop=item.edit.stop+2
-        let overlap=false
-        for i in first..stop {if busy[i] {overlap=true;break}}
+        let overlap=for i in first..stop {if busy[i] {break true}} else {false}
         if overlap {continue}
         for i in first..stop {busy[i]=true}
         starts.push(item.edit.boundary)

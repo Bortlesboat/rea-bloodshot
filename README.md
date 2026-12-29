@@ -268,7 +268,7 @@ Set overrides for a single command or shell. Leave these unset for a first insta
 | `BLOOD_BIN` and `BLOOD_STD_STORE` | Choose the film compiler and matching standard store. Both must pass the pinned checksums. |
 | `REA_BAKU_SOURCE` | Uses a clean Baku checkout at [the specified revision](baku/revision). Baku builds with its own compiler. |
 | `BLOODSHOT_ROOT` | Supplies the pinned Bloodshot checkout. The installer archives the committed tree. |
-| `BLOOD_CACHE_DIR` | Overrides the compiler cache under `XDG_CACHE_HOME` or `~/.cache/rea-bloodshot`. |
+| `BLOOD_CACHE_DIR` | Overrides the compiler cache at `$XDG_CACHE_HOME/rea-bloodshot` or `~/.cache/rea-bloodshot`. Use an absolute path outside the checkout. |
 | `LP_NUM_THREADS` | Controls the llvmpipe software renderer. The launcher defaults to four workers. |
 | `REA_ASR_BACKEND` | Select `native` or `faster-whisper` for speech. See [the audio guide](docs/production.md#separate-measurements-from-editorial-judgment). |
 

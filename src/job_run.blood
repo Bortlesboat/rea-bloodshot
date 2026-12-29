@@ -17,7 +17,7 @@ priv fn previous_jobs(folder:str,b:Breakdown,plan:Recipe,provided:Map<str,str>) 
         let job=plan.jobs[i]
         if row.id!=job.id || row.start!=job.start || row.end!=job.end {fail invalid_batch("build history refers to different shots")}
         if provided.contains(row.id) {continue}
-        if previous.get_cloned(row.id) is .Some(part) {
+        if previous.get_view(row.id) is .Some(part) {
             if part.external!=row.external || part.key!=row.key {
                 fail invalid_batch("inconsistent build receipts for ${row.id}")
             }

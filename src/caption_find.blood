@@ -67,7 +67,7 @@ priv fn caption_window(samples:Vec<TextObservation>,w:u64,h:u64) -> Option<Windo
 test "caption finder ignores a persistent title and accepts a sparse changing line" {
     let logo=PrintedWord {text:"Fixed",confidence:96.0,box:[35,24,240,20]}
     let cap=PrintedWord {text:"One",confidence:95.0,box:[125,134,70,20]}
-    let a=TextObservation {id:"s0",frame:0,time_ns:0,words:[logo.clone()]}
+    let a=TextObservation {id:"s0",frame:0,time_ns:0,words:[move logo]}
     let rows:Vec<TextObservation>=[a.clone(),a.clone(),a.clone()]
     assert caption_window(rows,320,180).is_none()
     rows[1].words.push(cap.clone())

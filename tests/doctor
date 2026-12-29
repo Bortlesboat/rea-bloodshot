@@ -17,7 +17,11 @@ printf 'authored\n' >a.out
 REA_NATIVE=dummy-path ./rea doctor >result
 grep -q '^PASS ' result
 grep -q 'REA_NATIVE is set' result
-! grep -Fq dummy-path result || exit 1
+if grep -Fq dummy-path result; then exit 1; fi
+ln -s "$PWD" loop
+if REA_NATIVE=dummy BLOOD_CACHE_DIR="$PWD/loop/cache" ./rea doctor >result 2>&1; then exit 1; fi
+grep -q 'outside this checkout' result
+test ! -e cache
 printf '#!/bin/sh\nexit 1\n' >bin/cc
 chmod 700 bin/cc
 if PATH="$PWD/bin:$PATH" REA_NATIVE=dummy ./rea doctor >result 2>&1; then exit 1; fi

@@ -166,8 +166,7 @@ priv fn study_ocr(root:str,out:str,p:Project,b:Breakdown,book:Production,revs:Re
         if o.band=="auto" {
             selected=caption_window(doc.samples,r.width,r.height)
             if selected.is_some() {
-                doc.discovery=doc.samples.clone()
-                doc.samples=[]
+                doc.discovery=std.mem.take(mut doc.samples)
             } else {
                 doc.caveat="No caption line selected. Inspect the sparse samples or give --ocr-band X,Y,W,H."
             }

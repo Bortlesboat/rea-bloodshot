@@ -30,9 +30,9 @@ priv fn select_keys(mut p: Project, hashes: Vec<str>) {
 
 pub fn choose_starts(samples:Vec<Observation>,options:Import,manual:Vec<u64>,mut transitions:Vec<GradualEdit>) -> Vec<u64> fails {bloodshot.Error} {
     let n=samples.len()
-    let starts = if manual.is_empty() {
-        detected_starts(samples,options.threshold,options.adaptive,mut transitions)
-    } else { manual.clone() }
+    let starts = if !manual.is_empty() {manual.clone()}
+        else if options.adaptive {detected_starts(samples,options.threshold,true,mut transitions)}
+        else {shot_starts(samples,options.threshold,false)}
     if starts.is_empty() || starts[0] != 0 { fail bloodshot.err(.Timeline, "manual cuts must begin at zero") }
     for k in 0..starts.len() {
         if starts[k] >= n || (k > 0 && starts[k] <= starts[k - 1]) {
