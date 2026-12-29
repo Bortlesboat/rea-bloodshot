@@ -1,14 +1,15 @@
 namespace film
 
 pub fn frame(mut g:Glass,c:Cinema,f:u64,t:f64) {
-    if f<240 {opening(mut g,c,t)}
-    else if f<480 {projection(mut g,c,f,0,t)}
-    else if f<720 {route(mut g,c,t-8.0)}
-    else if f<960 {projection(mut g,c,f,1,t)}
-    else if f<1200 {projection(mut g,c,f,2,t)}
-    else if f<1440 {paired(mut g,c,f,t)}
-    else if f<1680 {inspect(mut g,c,t-24.0)}
-    else if f<1920 {results(mut g,c,t-28.0,true)}
-    else if f<2160 {results(mut g,c,t-32.0,false)}
-    else {signoff(mut g,c,t-36.0)}
+    let starts=c.grid.starts
+    if f<starts[1] {opening(mut g,c,t)}
+    else if f<starts[2] {projection(mut g,c,f-starts[1],0,t)}
+    else if f<starts[3] {route(mut g,c,t-starts[2].to_f64()/60.0)}
+    else if f<starts[4] {projection(mut g,c,f-starts[3],1,t)}
+    else if f<starts[5] {projection(mut g,c,f-starts[4],2,t)}
+    else if f<starts[6] {paired(mut g,c,f-starts[5],t)}
+    else if f<starts[7] {inspect(mut g,c,t-starts[6].to_f64()/60.0)}
+    else if f<starts[8] {results(mut g,c,t-starts[7].to_f64()/60.0,true)}
+    else if f<starts[9] {results(mut g,c,t-starts[8].to_f64()/60.0,false)}
+    else {signoff(mut g,c,t-starts[9].to_f64()/60.0)}
 }

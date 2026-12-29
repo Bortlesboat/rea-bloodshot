@@ -1,8 +1,8 @@
 # Two renders
 
-**Can two local drawing tools recover the same motion?** A camera pulls back from a filename into two Rex sessions. An original Bloop sculpture hangs inside a pair of turning metal rings. Watch the gap between the rings, the leaves and the eyes as they pass one another.
+**Can two local drawing tools recover the same motion?** A camera pulls back from a filename into two Rex sessions. Each tool draws the same clip. Compare the results at full speed, inspect the largest miss and see the measured export times.
 
-[Measured results](results.md) · [Director’s copy](notes/README.md) · [Production plan](production.md) · [Frame viewer](#compare-every-frame) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
+[Screen your own clip](#screen-your-own-clip) · [Measured results](results.md) · [Director’s copy](notes/README.md) · [Production plan](production.md) · [Frame viewer](#compare-every-frame) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
 
 Use the default branch to run a new comparison. The [production branch](https://github.com/blooplabs-ai/rea-bloodshot/tree/production/two-renders) preserves the code and renderer used for the timed runs. The [results](results.md#run-conditions) identify the exact commit for each input. Run times depend on the host.
 
@@ -61,6 +61,46 @@ films/two-renders/render delivery "$pair" target/rehearsal
 ```
 
 The on-screen name `source.mp4` is the movie supplied in `pair/`. The timings in this rehearsal are for testing the edit only.
+
+## Screen your own clip
+
+The [two-session benchmark](checks/README.md#run) records the first drawing from each program. Give `screen` the same local MP4 and its measured pair. It checks the source byte for byte before compiling the edit. A stale pair, a different source or an unverified set of timings stops the render. The movie uses `clip.mp4` on screen so the original path stays private.
+
+Use an unrotated, square-pixel H.264 track in YUV420P with even dimensions and evenly spaced exposures starting at zero. The screening edit takes 2 or more frames, up to 60 seconds and up to 60 fps. Keep each source in its own working folder. Use fresh output paths.
+
+If your local MP4 or MOV has sound, [extract the picture track](checks/silent) once. This leaves the uploaded file untouched and checks each compressed packet and its presentation and decode timestamps. Keep the original digest and packet record private. All benchmark timings exclude this step.
+
+```sh
+mkdir -p target
+films/two-renders/render silent "my clip.mov" target/input
+(cd target/input && sha256sum -c --strict SHA256SUMS)
+movie=target/input/silent.mp4
+```
+
+With [both checkouts ready](checks/README.md#check-the-host), run the commands below. Set `movie` to a local silent file first, or leave it unset to use the included Transit example.
+
+```sh
+movie="${movie:-target/Transit.mp4}"
+pair=target/screen-trials/pair
+film=films/two-renders/render
+"$film" doctor
+./tests/paired-run "$movie" target/screen-trials all
+"$film" screen "$movie" "$pair" target/screen-stills --check
+"$film" screen "$movie" "$pair" target/screen-proof --proof
+"$film" delivery "$pair" target/screen-proof
+```
+
+`--check` renders the cover, stereo effects and eleven stills, then checks five seeks in reverse. `--proof` renders the full edit at 960 × 540. Both accept a labeled rehearsal. To finish a four-trial run, keep the same `movie`, `pair` and `film` variables and omit the flag.
+
+```sh
+"$film" screen "$movie" "$pair" target/screen-master
+"$film" delivery "$pair" target/screen-master
+(cd target/screen-master && sha256sum --check --strict SHA256SUMS)
+```
+
+Open `target/screen-master/Two-Renders.mp4`. The comparison canvas is 1920 × 1080 or 3840 × 2160 for an input at least 3840 pixels wide or 2160 pixels tall. The camera fits each complete picture at its original aspect ratio. The cut holds the most difficult frame for Rea for Bloodshot and moves closer on all three views. All foley comes from [Blood](source/sound.blood).
+
+The [edit clock](source/clock.blood) gives the input, both first exports and the split view the same number of 60 Hz exposures. Each pass rounds up once, by less than a display tick. The rest of the film lasts 22 seconds. For example, 75 frames at 29.97 fps give four 151-tick passes and 1,924 frames in all. The [delivery checker](checks/delivery.py) independently derives the expected picture at each tick. The [Seed production](#production) below keeps its own artwork, camera crop and mechanical sounds.
 
 ## Production
 

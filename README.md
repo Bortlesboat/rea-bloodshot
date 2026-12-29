@@ -60,7 +60,7 @@ Use `./rea help COMMAND` for command options. The [command guide](docs/commands.
 
 ## What the tests show
 
-**[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Try both on Transit](films/two-renders/checks/#try-both-on-transit), [rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Open the verified release](films/two-renders/#watch-a-verified-copy) or [scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
+**[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Try both on Transit](films/two-renders/checks/#try-both-on-transit), [rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Screen your own clip](films/two-renders/#screen-your-own-clip) with the same camera move, Rex sessions and side-by-side playback. [Open the verified release](films/two-renders/#watch-a-verified-copy) or [scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
 
 | Test | Result and scope |
 | --- | --- |

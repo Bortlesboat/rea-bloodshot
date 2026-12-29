@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# A 1 kHz movie clock can truncate a 60 Hz picture by part of a
+# millisecond. A 48 kHz movie clock holds 800 ticks per picture and
+# one tick per audio sample. Only the edit container may be rewritten.
+set -Eeuo pipefail
+umask 077
+[[ $# == 3 && $2 =~ ^[1-9][0-9]{0,5}$ && -f $1 && ! -e $3 && ! -L $3 ]] ||
+    { echo 'Expected a rendered MP4, a frame count and an unused output path.' >&2; exit 2; }
+input=$(realpath -e -- "$1")
+out=$(realpath -m -- "$3")
+dir=$(mktemp -d "$(dirname -- "$out")/.clock.XXXXXXXX")
+trap 'rm -rf -- "$dir"' EXIT
+ffmpeg -v error -xerror -nostdin -n -protocol_whitelist file -i "$input" \
+    -map 0:v:0 -map 0:a:0 -c copy -movie_timescale 48000 -movflags +faststart "$dir/checked.mp4"
+for item in original checked; do
+    movie=$input
+    if [[ $item == checked ]]; then movie="$dir/checked.mp4"; fi
+    ffmpeg -v error -xerror -nostdin -protocol_whitelist file -i "$movie" -map 0:v:0 -map 0:a:0 \
+        -c copy -f streamhash -hash sha256 - >"$dir/$item.sum"
+    [[ $(wc -l <"$dir/$item.sum") == 2 ]]
+done
+cmp -- "$dir/original.sum" "$dir/checked.sum"
+ffprobe -v error -protocol_whitelist file -show_entries stream=codec_type,nb_frames,start_pts,time_base,duration_ts,sample_rate \
+    -of json "$dir/checked.mp4" | jq -e --argjson n "$2" '
+        def exact: (.time_base | split("/") | map(tonumber)) as $scale |
+            .start_pts==0 and (.duration_ts * $scale[0] * 60 == $n * $scale[1]);
+        (.streams | length)==2 and all(.streams[];exact) and
+        (.streams[0].nb_frames|tonumber)==$n and .streams[0].codec_type=="video" and
+        .streams[1].codec_type=="audio" and .streams[1].sample_rate=="48000"
+    ' >/dev/null
+ln -- "$dir/checked.mp4" "$out"
+echo 'Verified exact 60 Hz video and 48 kHz sound with unchanged encoded streams'

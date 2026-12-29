@@ -61,7 +61,7 @@ priv fn input_prompt(mut g:Glass,c:Cinema,t:f64,side:u64) {
     let hint="INPUT    $proof"
     g.flat(px,y+310.0,w-84.0,1.0,ink,0.26)
     g.mono(c.mono,hint,px,y+369.0+(1.0-response)*14.0,27.0,SILT,response)
-    g.text(c.mono,"96 FRAMES",x+w-43.0,y+368.0,28.0,0.0,1.0,ink,response)
+    g.text(c.mono,"${c.record.frames} FRAMES",x+w-43.0,y+368.0,28.0,0.0,1.0,ink,response)
     let flare_time=phase(t,1.94+k*0.14,2.66+k*0.14)
     flare(mut g,px+(w-84.0)*flare_time,y+310.0,sin(TAU*0.5*flare_time),ink)
 }

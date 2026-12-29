@@ -63,10 +63,11 @@ pub fn air(mut g:Glass,t:f64,strength:f64) {
     }
 }
 
-pub fn tickbar(mut g:Glass,x:f64,y:f64,w:f64,u:f64,color:u32) {
+pub fn tickbar(mut g:Glass,x:f64,y:f64,w:f64,u:f64,color:u32,pictures:u64) {
     g.flat(x,y,w,1.0,PAPER,0.23)
-    for i in 0..97 {
-        let xx=x+w*i.to_f64()/96.0
+    let marks=std.num.min(pictures,144u64)
+    for i in 0..(marks+1) {
+        let xx=x+w*i.to_f64()/marks.to_f64()
         let h=if i%24==0 {20.0} else if i%6==0 {11.0} else {5.0}
         g.flat(xx-0.65,y-h*0.5,1.3,h,PAPER,if i%6==0 {0.53} else {0.25})
     }

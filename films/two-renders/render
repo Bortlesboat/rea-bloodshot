@@ -11,6 +11,7 @@ Usage:
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-4k NEW_DIRECTORY
   films/two-renders/render study NEW_DIRECTORY
   films/two-renders/render input MOVIE.mp4
+  films/two-renders/render silent LOCAL_MOVIE NEW_DIRECTORY
   films/two-renders/render pixels PAIR
   films/two-renders/render review PAIR NEW_FILE.html [--label NAME] [--add NAME OTHER_PAIR]
   films/two-renders/render delivery PAIR EXPORT_DIRECTORY
@@ -19,14 +20,19 @@ Usage:
   films/two-renders/render check PAIR NEW_DIRECTORY [--ending]
   films/two-renders/render rehearsal PAIR NEW_DIRECTORY
   films/two-renders/render film PAIR NEW_DIRECTORY
+  films/two-renders/render screen INPUT.mp4 PAIR NEW_DIRECTORY [--check|--proof]
 
 Use doctor before rendering to check both tools, CPUs, fonts and any selected sculpture.
+Use silent to copy the picture track from a local H.264 MP4 or MOV without re-encoding.
 Use input to recheck the full-size silent Seed or Sprout recording.
 Use check for the mix, cover, eleven frames and reverse seeks.
 Add --ending to check to render and audit the moving title at the delivery size.
 Use delivery to compare a finished film with the three recordings.
 Use control for separate native recovery, then pack for a verified private handoff.
 Use film for a checked run set, rehearsal only for a labeled rehearsal.
+Use screen with a local source and its measured pair. It fits the entire
+clip, checks the source hash and keeps the original frame rate. Add --check
+for stills only, or --proof for a small motion check.
 The quick 960x540 study uses a procedural sprout and no supplied artwork.
 Use seed-preview for a 960x540 rehearsal with the approved Bloop sculpture.
 HELP
@@ -37,6 +43,7 @@ root=$(cd -P -- "$base/../.." && pwd)
 . "$root/scripts/environment"
 rea="$root/rea"
 mode=${1:-}
+original=
 digest() { sha256sum <"$1" | cut -d' ' -f1; }
 check_artwork() {
     : "${REA_SEED_MODEL:?set REA_SEED_MODEL to the approved 16-part Bloop sculpture}"
@@ -77,6 +84,10 @@ inspect_source() {
         else . end'
 }
 case "$mode" in
+    silent)
+        shift
+        exec "$base/checks/silent" "$@"
+        ;;
     doctor)
         [[ $# == 1 ]] || { usage; exit 2; }
         if [[ -n ${REA_SEED_MODEL:-} ]]; then check_artwork; fi
@@ -145,6 +156,18 @@ case "$mode" in
         exec uv run --no-config --offline --no-project --python "$ref" \
             python -IB "${inspect[@]}"
         ;;
+    screen)
+        [[ $# == 4 || $# == 5 ]] || { usage >&2; exit 2; }
+        original=$(realpath -e -- "$2")
+        [[ -f $original && -s $original ]] || { echo 'Supply the original local movie.' >&2; exit 2; }
+        case ${5:-} in
+            --check) mode=check ;;
+            --proof) mode=proof ;;
+            '') mode=screen ;;
+            *) usage >&2; exit 2 ;;
+        esac
+        set -- "$mode" "$3" "$4"
+        ;;
     check|rehearsal|film)
         [[ $# == 3 || ( $mode == check && $# == 4 && $4 == --ending ) ]] || { usage; exit 2; }
         ;;
@@ -157,6 +180,20 @@ render_comparison() {
     pair=$(realpath -e -- "$2")
     (
         cd "$pair"
+        # Check the external input as well as the internal receipts. An
+        # internally consistent but unrelated pair must never pass here.
+        if [[ -n $original ]]; then
+            cmp --silent -- "$original" source.mp4 || {
+                echo 'The selected movie differs from the measured source. Supply the matching pair.' >&2
+                exit 2
+            }
+            if [[ $mode == screen ]] && ! jq -e '.runs==4 and .rehearsal==false' film.json >/dev/null; then
+                echo 'Use four timed trials for a full screening or --proof for rehearsal.' >&2
+                exit 2
+            fi
+            "$base/render" pixels "$pair"
+            exit 0
+        fi
         # Cross-check the recordings, receipt and measurements before compiling.
         uv run --no-config --no-project --offline --python /usr/bin/python3 \
             python -IB "$base/checks/check_pair.py" "$pair"
@@ -176,7 +213,9 @@ render_comparison() {
         3840) name=Seed-4K.mp4 ;;
         *) name= ;;
     esac
-    if [[ -n $name ]] && grep -Fxq -- "$id  $name" "$base/inputs.sha256"; then
+    if [[ -n $original ]]; then
+        label=clip.mp4
+    elif [[ -n $name ]] && grep -Fxq -- "$id  $name" "$base/inputs.sha256"; then
         label=$name
     elif [[ $mode == film ]]; then
         echo "This input is absent from the reviewed Seed recordings. See films/two-renders/README.md." >&2
@@ -188,6 +227,13 @@ render_comparison() {
     work=$(mktemp -d "$out/.program.XXXXXXXX")
     trap 'rm --recursive -- "$work"' EXIT
     cp -- "$pair"/{film.json,source.mp4,video.mp4,bloodshot.mp4} "$work/"
+    if [[ -n $original ]]; then
+        cmp -- "$original" "$work/source.mp4"
+        for file in source video bloodshot; do
+            sha=$(jq -er --arg f "$file" 'if $f=="source" then .input_sha256 else .[$f].sha256 end' "$work/film.json")
+            [[ $(digest "$work/$file.mp4") == "$sha" ]] || { echo 'Media changed while staging.' >&2; exit 2; }
+        done
+    fi
     printf '%s' "$label" >"$work/input-name"
     printf '%s  %s\n' "$id" "$label" >"$out/input.sha256"
     cp -- "$base/../llm/source/fonts/Body600.ttf" "$work/Body600.ttf"
@@ -199,21 +245,35 @@ render_comparison() {
     sha256sum Body600.ttf Mono.ttf Roman.ttf >"$out/fonts.sha256"
     width=$(jq -r .width film.json)
     height=$(jq -r .height film.json)
-    if [[ $mode == rehearsal ]] || { [[ ${4:-} == --ending ]] && jq -e '.rehearsal' film.json >/dev/null; }; then
+    if [[ $mode == proof ]]; then
+        width=960; height=540
+    elif [[ -n $original ]]; then
+        if (( width >= 3840 || height >= 2160 )); then width=3840; height=2160
+        else width=1920; height=1080; fi
+    elif [[ $mode == rehearsal ]] || { [[ ${4:-} == --ending ]] && jq -e '.rehearsal' film.json >/dev/null; }; then
         width=1280; height=720
     fi
     # Bloodshot integrates four rotated samples per vector edge. The eight
     # opening samples also cover the faster camera move through the letters.
     camera=(--size "${width}x${height}" --shutter-samples 4 --shutter-deg 135 --shutter-kernel box
         --shutter-range 0..156:8)
+    ./edit --plan >clock.json
+    frames=$(jq -er .stop clock.json)
+    mapfile -t beat < <(jq -er '.starts[]' clock.json)
+    sample=$(jq -er '(.play/5)|floor' clock.json)
+    at=(f0 f158 "f$((beat[1]+sample))" "f$((beat[2]+160))"
+        "f$((beat[3]+sample))" "f$((beat[4]+sample))" "f$((beat[5]+sample))"
+        "f$((beat[6]+80))" "f$((beat[7]+120))" "f$((beat[8]+140))" "f$((beat[9]+70))")
+    forward=$(IFS=,; echo "${at[*]}")
+    reverse="${at[7]},${at[6]},${at[5]},${at[4]},${at[2]}"
     ./edit --mix >"$out/mix.json"
     ./edit "${camera[@]}" --lint --json >"$out/scene.json"
-    jq -e '.passed and .sample_rate==48000 and .frames==1824000 and .clipped_samples==0 and .click_count==0' \
+    jq -e --argjson n "$frames" '.passed and .sample_rate==48000 and .frames==($n*800) and .clipped_samples==0 and .click_count==0' \
         "$out/mix.json" >/dev/null
-    jq -e '.clean and .frames==2280 and .audio_qa.passed and .findings.total==0' "$out/scene.json" >/dev/null
-    ./edit "${camera[@]}" --stills "$out/frames" --at f0,f158,f288,f640,f768,f1008,f1248,f1520,f1800,f2060,f2230
-    ./edit "${camera[@]}" --stills reverse --at f1520,f1248,f1008,f768,f288
-    for f in 1520 1248 1008 768 288; do cmp "$out/frames/f$f.png" "reverse/f$f.png"; done
+    jq -e --argjson n "$frames" '.clean and .frames==$n and .audio_qa.passed and .findings.total==0' "$out/scene.json" >/dev/null
+    ./edit "${camera[@]}" --stills "$out/frames" --at "$forward"
+    ./edit "${camera[@]}" --stills reverse --at "$reverse"
+    for i in 7 6 5 4 2; do cmp "$out/frames/${at[i]}.png" "reverse/${at[i]}.png"; done
     REA_TWO_RENDERS_COVER=1 ./edit "${camera[@]}" --no-audio --stills cover --at f8
     cp cover/f8.png "$out/cover.png"
     cp ./foley.wav "$out/"
@@ -229,22 +289,38 @@ render_comparison() {
               .frames==120 and .fps==60 and .width==$w and .height==$h and .warning_count==0)
         ' "$out/ending.json" >/dev/null
     elif [[ $mode != check ]]; then
-        ./edit "${camera[@]}" --backend ffmpeg --crf 13 --render "$out/Two-Renders.mp4"
+        target="$out/Two-Renders.mp4"
+        if (( frames % 3 != 0 )); then target="$work/encoded.mp4"; fi
+        ./edit "${camera[@]}" --backend ffmpeg --crf 13 --render "$target"
+        if (( frames % 3 != 0 )); then
+            "$base/checks/movie-clock" "$target" "$frames" "$out/Two-Renders.mp4"
+        fi
         ffmpeg -nostdin -v error -xerror -i "$out/Two-Renders.mp4" -map 0:v:0 -map 0:a:0 -f null -
         ffprobe -v error -show_streams -of json "$out/Two-Renders.mp4" >"$out/streams.json"
-        jq -e --argjson w "$width" --argjson h "$height" '
+        jq -e --argjson w "$width" --argjson h "$height" --argjson n "$frames" '
+            def full: (.time_base|split("/")|map(tonumber)) as $t |
+              .start_pts==0 and .duration_ts*$t[0]*60==$n*$t[1];
             (.streams|length)==2 and
             any(.streams[]; .codec_type=="video" and .width==$w and .height==$h and
-                .avg_frame_rate=="60/1" and .nb_frames=="2280" and .duration=="38.000000") and
+                .avg_frame_rate=="60/1" and (.nb_frames|tonumber)==$n and full) and
             any(.streams[]; .codec_type=="audio" and .sample_rate=="48000" and
-                .channels==2 and .duration=="38.000000")' "$out/streams.json" >/dev/null
+                .channels==2 and full)' "$out/streams.json" >/dev/null
         "$rea" audit "$out/Two-Renders.mp4" --sound --strict >"$out/audit.json"
-        jq -e --arg sha "$(digest "$out/Two-Renders.mp4")" '
-            .passed and .picture.frames==2280 and .source_sha256==$sha and .audio.passed' "$out/audit.json" >/dev/null
+        jq -e --arg sha "$(digest "$out/Two-Renders.mp4")" --argjson n "$frames" '
+            .passed and .picture.frames==$n and .source_sha256==$sha and .audio.passed' "$out/audit.json" >/dev/null
+    fi
+    if [[ -n $original ]]; then
+        cmp -- "$original" source.mp4
+        cmp -- "$original" "$pair/source.mp4"
+        uv run --no-config --offline --no-project --python /usr/bin/python3 \
+            python -IB "$base/checks/check_pair.py" "$pair"
+        cmp -- "$pair/film.json" film.json
+        jq -c --arg mode "$mode" --arg sha "$id" '. + {mode:$mode,input_sha256:$sha}' clock.json >"$out/clock.json"
     fi
     cd "$out"
     files=(film.json cover.png input.sha256 fonts.sha256 runs.json scene.json mix.json foley.wav frames/*.png)
     if [[ ${4:-} == --ending ]]; then files+=(ending.mp4 ending.json); fi
+    if [[ -n $original ]]; then files+=(clock.json); fi
     if [[ $mode != check ]]; then files+=(Two-Renders.mp4 streams.json audit.json); fi
     sha256sum "${files[@]}" >SHA256SUMS
     sha256sum -c SHA256SUMS

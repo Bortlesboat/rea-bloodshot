@@ -85,7 +85,7 @@ priv fn mechanism()->audio.Buffer {
     tr.brush(at(3.57),211.0,1629.0,0.17,0.015)
     tr.to_buffer()
 }
-priv fn intro(mut tr:audio.sfx.Track) {
+priv fn intro(mut tr:audio.sfx.Track,route:f64) {
     switch_down(mut tr,0.066,0.0,0.31,0.91)
     tr.friction(at(0.23),670.0,380.0,1328.0,-0.21,0.16,0.056)
     tr.sweep(at(0.18),1840.0,95.0,550.0,1.26,-0.38,0.23,0.25)
@@ -96,18 +96,18 @@ priv fn intro(mut tr:audio.sfx.Track) {
     switch_down(mut tr,2.05,0.39,0.23,0.97)
     tr.strike(at(2.31),.Felt,344.0,130.0,0.4,0.0,0.12)
     tr.sweep(at(3.57),462.0,234.0,1197.0,0.96,0.10,-0.04,0.067)
-    tr.tap(at(8.0),559.0,0.34,113.0,0.13,-0.21,0.226)
-    tr.strike(at(8.027),.Wood,572.2,136.0,0.48,0.19,0.132)
+    tr.tap(at(route),559.0,0.34,113.0,0.13,-0.21,0.226)
+    tr.strike(at(route+0.027),.Wood,572.2,136.0,0.48,0.19,0.132)
     for i in 0..13 {
         let x=i.to_f64()
-        let t=8.5+0.82*(x+1.0)/13.0
+        let t=route+0.5+0.82*(x+1.0)/13.0
         switch_down(mut tr,t,-0.46,0.092+0.073*hash(x),0.87+0.25*hash(13.1+x))
         switch_down(mut tr,t+0.103,0.46,0.077+0.061*hash(10.2+x),1.03+0.24*hash(12.4+x))
     }
-    tr.clack(at(9.61),3u32,139.0,-0.29,0.17)
-    tr.strike(at(9.699),.Metal,1163.8,203.0,0.37,0.34,0.066)
-    tr.sweep(at(9.832),580.0,480.0,177.0,0.90,0.28,-0.21,0.128)
-    tr.sweep(at(11.62),412.0,165.0,612.0,0.92,0.0,0.01,0.123)
+    tr.clack(at(route+1.61),3u32,139.0,-0.29,0.17)
+    tr.strike(at(route+1.699),.Metal,1163.8,203.0,0.37,0.34,0.066)
+    tr.sweep(at(route+1.832),580.0,480.0,177.0,0.90,0.28,-0.21,0.128)
+    tr.sweep(at(route+3.62),412.0,165.0,612.0,0.92,0.0,0.01,0.123)
 }
 priv fn numbers(mut tr:audio.sfx.Track,t:f64,k:f32) {
     tr.sweep(at(t),689.0,617.0,146.0,1.15,0.24*k,-0.21*k,0.201)
@@ -118,32 +118,47 @@ priv fn numbers(mut tr:audio.sfx.Track,t:f64,k:f32) {
     impact(mut tr,t+1.213,0.23)
     tr.strike(at(t+1.223),.Metal,802.2,372.0,0.50,-0.17*k,0.081)
 }
-pub fn soundtrack()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
-    let mix=bloodshot.MixGraph.new(stamp(END),48000u32)
+// Neutral motion through the projection gate. The same buffer runs four
+// times. No file audio enters the mix or affects the comparison.
+priv fn projector(grid:FilmClock)->audio.Buffer {
+    let tr=audio.sfx.Track.new(stamp(grid.play),48000u32)
+    let seconds=grid.play.to_f64()/60.0
+    let duration=std.num.min(400.0,seconds*250.0)
+    tr.sweep(at(0.0),duration,1190.0,224.0,1.18,-0.19,0.07,0.109)
+    tr.strike(at(0.0),.Felt,287.0,52.0,0.41,0.0,0.091)
+    if seconds>0.9 {
+        tr.friction(at(0.048),(seconds-0.15)*1000.0,98.0,846.0,-0.14,0.14,0.029)
+        tr.sweep(at(seconds-0.388),380.0,236.0,1038.0,1.21,0.16,-0.06,0.084)
+        tr.brush(at(seconds-0.099),74.0,1561.0,-0.18,0.044)
+    }
+    tr.to_buffer()
+}
+pub fn soundtrack(grid:FilmClock,supplied:bool)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+    let mix=bloodshot.MixGraph.new(stamp(grid.stop),48000u32)
     mix.target_lufs= -16.8
     mix.max_dbtp= -1.9
     mix.early_reflections_mix=0.089
     mix.foley.add_room_tone(-54.0)
-    intro(mut mix.foley)
-    let take=mechanism()
-    // One four-second master on every pass. Never double the impact
-    // or change its level while comparing the two pictures.
-    for start in [240u64,720,960,1200] {mix.foley.mix_buffer(take,stamp(start),0.0)}
-    mix.foley.strike(at(24.0),.Wood,487.4,62.0,0.61,0.0,0.212)
-    mix.foley.brush(at(24.01),56.0,1812.0,0.14,0.108)
-    mix.foley.strike(at(24.062),.Metal,875.0,87.0,0.31,-0.19,0.128)
-    mix.foley.sweep(at(24.05),3207.0,88.0,245.0,1.36,-0.08,0.08,0.058)
-    mix.foley.friction(at(24.11),2283.0,213.0,461.0,0.05,0.0,0.021)
-    mix.foley.sweep(at(27.56),465.0,140.0,758.0,1.13,-0.21,0.31,0.11)
-    numbers(mut mix.foley,28.0,1.0)
-    numbers(mut mix.foley,32.0,-1.0)
-    mix.foley.sweep(at(35.81),1035.0,207.0,1371.0,1.16,-0.39,0.36,0.098)
-    mix.foley.sweep(at(36.04),1328.0,481.0,127.0,1.24,0.42,-0.24,0.187)
-    impact(mut mix.foley,36.759,0.33)
-    mix.foley.strike(at(36.822),.Metal,643.1,614.0,0.34,0.02,0.129)
+    let times=grid.starts
+    intro(mut mix.foley,times[2].to_f64()/60.0)
+    let take=if supplied {projector(grid)} else {mechanism()}
+    for i in [1u64,3,4,5] {mix.foley.mix_buffer(take,stamp(times[i]),0.0)}
+    let end=times[6].to_f64()/60.0
+    mix.foley.strike(at(end),.Wood,487.4,62.0,0.61,0.0,0.212)
+    mix.foley.brush(at(end+0.010),56.0,1812.0,0.14,0.108)
+    mix.foley.strike(at(end+0.062),.Metal,875.0,87.0,0.31,-0.19,0.128)
+    mix.foley.sweep(at(end+0.050),3207.0,88.0,245.0,1.36,-0.08,0.08,0.058)
+    mix.foley.friction(at(end+0.110),2283.0,213.0,461.0,0.05,0.0,0.021)
+    mix.foley.sweep(at(end+3.560),465.0,140.0,758.0,1.13,-0.21,0.31,0.11)
+    numbers(mut mix.foley,end+4.0,1.0)
+    numbers(mut mix.foley,end+8.0,-1.0)
+    mix.foley.sweep(at(end+11.810),1035.0,207.0,1371.0,1.16,-0.39,0.36,0.098)
+    mix.foley.sweep(at(end+12.040),1328.0,481.0,127.0,1.24,0.42,-0.24,0.187)
+    impact(mut mix.foley,end+12.759,0.33)
+    mix.foley.strike(at(end+12.822),.Metal,643.1,614.0,0.34,0.02,0.129)
     let result=mix.bounce_report()
     let n=result.buffer.frames()
-    if n!=END*800 {fail bloodshot.err(.Audio,"incorrect 48 kHz sample count")}
+    if n!=grid.stop*800 {fail bloodshot.err(.Audio,"incorrect 48 kHz sample count")}
     for i in 0..7200 {
         let fade_in=lift(i.to_f64(),1008.0,2710.0).to_f32()
         let fade_out=lift(i.to_f64(),1540.0,6940.0).to_f32()

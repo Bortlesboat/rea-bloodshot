@@ -130,7 +130,7 @@ films/two-renders/render pixels "$pair"
 
 Run `films/two-renders/render review "$pair" target/review.html` to repeat the pixel checks and export a [self-contained viewer](../README.md#compare-every-frame). Pick a new filename. The viewer includes downsampled images and results for every exposure, including all trial times and the recording hashes. It has no external scripts or network dependencies. Expand **Trials, file details and revisions** to inspect memory use, output bytes, the count of frames with lower error and all four color tags. The page flags a difference in primaries, transfer, matrix or range. The original `color_matches` value only tests primaries and transfer. The stream tags come from `clocks.json`.
 
-The viewer accepts a verified constant-rate pair at its measured rate and aspect ratio. The authored comparison film uses the specific [Seed clock](../README.md#production). In an additional rehearsal with 119 exposures at 30000/1001 fps, Rea Video wrote 2997/100 fps. The checker rejected the timing mismatch before scoring. A separate test with 47 exposures at 2997/100 fps aligned exactly. Keep the original source and report a changed clock, even when rounded rates look identical.
+The viewer accepts a verified constant-rate pair at its measured rate and aspect ratio. [Screen a supplied clip](../README.md#screen-your-own-clip) to keep that timing through the comparison film. The `film` command still uses the [Seed clock](../README.md#production). In an additional rehearsal with 119 exposures at 30000/1001 fps, Rea Video wrote 2997/100 fps. The checker rejected the timing mismatch before scoring. A separate test with 47 exposures at 2997/100 fps aligned exactly. Keep the original source and report a changed clock, even when rounded rates look identical.
 
 The [negative tests](reject.py) change copies of the receipts and edit data in memory. Each altered record must fail. Hashes can detect an accidental change within a handoff. For distribution, keep the agreed SHA-256 of the exported package separately so a reviewer can also verify the handoff itself.
 
@@ -142,17 +142,31 @@ Run this on an export with its own manifest. Use the same `pair` used to build t
 films/two-renders/render delivery "$pair" target/finished
 ```
 
-The [checker](delivery.py) prints JSON to standard output and reports failures on standard error. Preserve only successful results. It checks the recording and export hashes, all 2,280 presentation timestamps, audio continuity and the 38-second end time. It decodes the 48 kHz stereo effects and AAC output at the same sample positions. In each four-second block and the two-second tail, each channel must correlate above 0.95 with its source, with a higher average correlation than a channel swap. Less than one AAC frame of decoded padding is allowed beyond the presentation end.
+The [checker](delivery.py) prints JSON to standard output and reports failures on standard error. Preserve only successful results. It checks the recording and export hashes, every video and audio timestamp, and the exact end time. For a supplied clip it recomputes all cuts from the input rate, checks `clock.json` and verifies the stereo effects in each of the ten sections. The [container check](movie-clock) uses a 48 kHz movie clock when the 60 Hz cut ends between milliseconds. It checks the encoded video and audio hashes before and after remuxing. Neither benchmark export is modified.
 
-The production export also gets a second audio check. Compare the four playbacks at 4, 12, 16 and 20 seconds. The spread in RMS level must stay below 0.2 dB and the stereo waveforms must correlate above 0.97 with the source pass. The housing seats at frame 74 of the 24 fps shot. The strongest one-millisecond interval in the landing must fall within one output frame of that contact. Earlier rehearsals used a longer entrance effect and a different motion, so they retain the section and channel checks alone.
+For the 38-second Seed edit the checker expects 2,280 presentation timestamps. It decodes the 48 kHz stereo effects and AAC output at the same sample positions. In each four-second block and the two-second tail, each channel must correlate above 0.95 with its source, with a higher average correlation than a channel swap. Less than one AAC frame of decoded padding is allowed beyond the presentation end.
 
-There are five playback views. The source and each drawing appear alone, then both drawings appear together. For all 240 frames of each view, the checker samples the projected picture at the expected 24 fps ordinal, excludes the outer border and compares a 78 × 43 luminance grid. Mean error must stay below 3 levels across the view and 6 in each frame, on a 0–255 scale. These checks catch large projection or timing mistakes. Similar adjacent pictures may be indistinguishable. Use the original recordings and full-resolution scores for fidelity claims.
+The Seed production export also gets a second audio check. Compare the four playbacks at 4, 12, 16 and 20 seconds. The spread in RMS level must stay below 0.2 dB and the stereo waveforms must correlate above 0.97 with the source pass. The housing seats at frame 74 of the 24 fps shot. The strongest one-millisecond interval in the landing must fall within one output frame of that contact. Earlier rehearsals used a longer entrance effect and a different motion, so they retain the section and channel checks alone.
+
+There are five playback views. The source and each drawing appear alone, then both drawings appear together. For every frame of each view, the checker samples the projected picture at its original frame index, excludes the outer border and compares a 78 × 43 luminance grid. Mean error must stay below 3 levels across the view and 6 in each frame, on a 0–255 scale. These checks catch large projection or timing mistakes. Similar adjacent pictures may be indistinguishable. Use the original recordings and full-resolution scores for fidelity claims.
 
 The checker also returns to 11 selected frames in reverse order. Each seek must match the forward decode at 640 × 360 in grayscale. Mean error against each corresponding authored PNG must be below 4 levels after compression. Review any flash advisories in `audit.json` alongside the actual footage.
 
+### Test the screening clock
+
+Run the [screening tests](screen_test.py) after preparing the reference environment. They check every playback tick on 32 combinations of rate, duration and aspect ratio. Three tiny MP4s also test both kinds of millisecond rounding and an exact end time. The checker rejects a deliberately incorrect frame count for each file. The tests extract a silent track from one of these files, verify the new manifest and check that a second run cannot overwrite the first.
+
+```sh
+ref="${REA_VIDEO_ROOT:-../rea-video}/.venv/bin/python"
+uv run --offline --no-config --no-project --python "$ref" python -IB \
+    films/two-renders/checks/screen_test.py
+```
+
+The two raw exports must preserve the same frame rate as the source. For example, `30000/1001` and `2997/100` differ. A rate change ends the comparison before scoring. Keep the original input and report the mismatch.
+
 ## Run a separate recovery control
 
-Run this extra pass on the same checkout, machine and CPU set. The runner reads the CPU list from the measured pair. It requires 96 frames and a native YUV source. Use new directories and budget space for the lossless take and editor.
+Run this extra pass on the same checkout, machine and CPU set. The runner reads the CPU list from the measured pair. It uses the frame count from the measured pair and requires a native YUV source. Use new directories and budget space for the lossless take and editor.
 
 ```sh
 pair=target/trials/pair

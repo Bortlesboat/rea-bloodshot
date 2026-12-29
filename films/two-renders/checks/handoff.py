@@ -69,7 +69,7 @@ def check_control(pair, control):
         native == verdict
         and native["exact"]
         and native["native_metadata_matches"]
-        and native["matched_frames"] == native["matched_native_frames"] == 96
+        and native["matched_frames"] == native["matched_native_frames"] == film["frames"]
         and native["timing_errors"] == 0,
         "failed native recovery",
     )
@@ -78,7 +78,7 @@ def check_control(pair, control):
         editor["matched_frames"]
         == editor["editor"]["matched_after_detail"]
         == preview["verified_base_frames"]
-        == 96
+        == film["frames"]
         and editor["uncorrected"]["matched_frames"]
         == preview["exact_before_encode"]
         == cost["exact_before_detail"]
@@ -97,7 +97,7 @@ def recover(pair, out):
     check["verify"](pair, False)
     film = load(pair / "film.json")
     cpus = film["cpus"]
-    need(film["frames"] == 96 and re.fullmatch(r"[0-9,-]+", cpus), "invalid recovery parameters")
+    need(film["frames"] > 0 and re.fullmatch(r"[0-9,-]+", cpus), "invalid recovery parameters")
     effective = subprocess.check_output(
         ["taskset", "-c", cpus, "awk", "/^Cpus_allowed_list:/{print $2}", "/proc/self/status"], text=True
     )
@@ -115,10 +115,11 @@ def recover(pair, out):
     record("draft.json", "code-remake", take, "-o", out / "draft", "--preview")
     (out / "SHA256SUMS").write_text("".join(f"{digest(out / k)}  {k}\n" for k in CONTROL))
     check_control(pair, out)
-    print("PASS  96 display and native frames, restored editor and byte-identical first export")
+    print(f"PASS  {film['frames']} display and native frames, restored editor and byte-identical first export")
 
 
 def audit(pair, temp):
+    count = load(pair / "film.json")["frames"]
     rows = []
     for key, title_ in zip(release["NAMES"], ("Source", "Rea Video", "Rea for Bloodshot")):
         movie = pair / (key + ".mp4")
@@ -129,7 +130,7 @@ def audit(pair, temp):
         picture = data["picture"]
         need(
             data["source_sha256"] == digest(movie)
-            and picture["frames"] == 96
+            and picture["frames"] == count
             and data["passed"] == (result.returncode == 0),
             "invalid recording audit",
         )
@@ -149,6 +150,8 @@ def title(side):
 def report(f, runs, proof, qa, kind, draft, audits):
     a, b = f["video"], f["bloodshot"]
     drawing = b["evidence"]
+    count = f["frames"]
+    seconds = format(proof["frames"]/60, ".6f").rstrip("0").rstrip(".")
     tracking = f"Rea for Bloodshot used {len(drawing['anchors'])} source pictures and {drawing['mesh']} local motion fits. "
     if "locked" in drawing:
         tracking += (
@@ -192,6 +195,8 @@ def report(f, runs, proof, qa, kind, draft, audits):
         if draft
         else "An original Bloop motion study for private review. Each tool ran four timed trials."
     )
+    if proof.get("screening") and not draft:
+        tag = "Private screening of the supplied clip. Each tool ran four timed trials."
     links = (
         f"[JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video/tree/{video_rev}) · "
         f"[blooplabs-ai/rea-bloodshot](https://github.com/blooplabs-ai/rea-bloodshot/tree/{blood_rev}) · "
@@ -200,7 +205,7 @@ def report(f, runs, proof, qa, kind, draft, audits):
     track = proof["audio"]
     correlation = min(min(r["left"], r["right"]) for r in track["correlations"])
     motion = []
-    if not draft:
+    if not draft and not proof.get("screening"):
         levels = [row["rms_dbfs"] for row in track["playbacks"]]
         peaks = [row["peak_ms"] for row in track["playbacks"]]
         position = f"at {peaks[0]} ms" if len(set(peaks)) == 1 else f"between {min(peaks)} and {max(peaks)} ms"
@@ -219,12 +224,12 @@ def report(f, runs, proof, qa, kind, draft, audits):
         links,
         "",
         "Play `master/Two-Renders.mp4`. The opening pullback and Rex command windows are a condensed replay. "
-        "Open `review.html` offline to scrub all 96 exposures. Use the two worst-frame buttons to inspect each drawing against its source. "
+        f"Open `review.html` offline to scrub all {count} exposures. Use the two worst-frame buttons to inspect each drawing against its source. "
         "The `pair` folder contains the three unscaled recordings.",
         "",
         "## What was measured",
         "",
-        f"One {f['width']} × {f['height']} silent H.264 movie at 24 fps. Both tools received the same bytes. "
+        f"One {f['width']} × {f['height']} silent H.264 movie at {f['rate']} fps. Both tools received the same bytes. "
         f"The test used logical CPUs {f['cpus']} on {f['cpu_model']}. This comparison covers these two local workflows on this input only.",
         "",
         route,
@@ -270,8 +275,8 @@ def report(f, runs, proof, qa, kind, draft, audits):
         "",
         "## Separate lossless recovery test",
         "",
-        "All 96 decoded pictures and all 96 native YUV frames matched, with no timing errors. "
-        "The editable timeline also returned 96 of 96 pictures after recovery. "
+        f"All {count} decoded pictures and all {count} native YUV frames matched, with no timing errors. "
+        f"The editable timeline also returned {count} of {count} pictures after recovery. "
         "The preview exported from that take is byte-identical to `pair/bloodshot.mp4`. "
         "The scores and performance measurements exclude this test.",
         "",
@@ -284,7 +289,7 @@ def report(f, runs, proof, qa, kind, draft, audits):
         f"The mix contains {track['samples']:,} stereo samples per channel at 48 kHz. The encoded track measured "
         f"{qa['audio']['integrated_lufs']:.2f} LUFS and {qa['audio']['true_peak_dbtp']:.2f} dBTP. "
         f"The lowest channel correlation against the original effects in any section was {correlation:.4f}. "
-        f"The decoded AAC stream had {track['decoded_padding']} trailing samples beyond the 38-second presentation clock.",
+        f"The decoded AAC stream had {track['decoded_padding']} trailing samples beyond the {seconds}-second presentation clock.",
         "",
         *motion,
         f"Bloodshot reported {qa['picture']['flash_violations']} flash violations and {qa['picture']['flash_warnings']} localized advisories. "
@@ -349,7 +354,7 @@ def package(pair, master, control, out):
         }
         film = load(pair / "film.json")
         draft = film["rehearsal"]
-        kind = "Rehearsal" if draft else {1920: "HD", 3840: "4K"}[film["width"]]
+        kind = "Rehearsal" if draft else {960: "Proof", 1920: "HD", 3840: "4K"}[proof["resolution"][0]]
         name = "Two-Renders-" + kind
         diagnostics = audit(pair, temp)
         summary = temp / "README.md"

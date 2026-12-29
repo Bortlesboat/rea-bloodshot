@@ -1,12 +1,8 @@
 namespace film
 
-// Each exposure is selected by its input ordinal at 24 Hz. The 60 Hz
-// presentation clock only animates the camera, labels and playheads.
+// Camera and title animation run at 60 Hz. FilmClock selects source pictures.
 pub const FPS:u32=60u32
-pub const END:u64=2280
-pub const LENGTH:u64=96
 pub fn stamp(frame:u64)->u64 {bloodshot.frame_to_ns(frame,bloodshot.Fps(FPS))}
-pub fn ordinal(frame:u64)->u64 {((frame%240)*2)/5}
 pub fn two(x:u64)->str {if x<10 {"0$x"} else {"$x"}}
 pub fn three(x:u64)->str {if x<100 {"0${two(x)}"} else {"$x"}}
 pub fn fixed(x:f64)->str {
@@ -63,6 +59,7 @@ pub struct Cinema {
     pub body:Type
     pub roman:Type
     pub mono:Type
+    pub grid:FilmClock
     pub record:Record
     pub films:Vec<Stock>
     pub ceiling:f64
@@ -71,33 +68,35 @@ pub fn accent(side:u64)->u32 {if side==0 {GOLD} else {CYAN}}
 pub fn brand(side:u64)->str {if side==0 {"Rea Video"} else {"Rea for Bloodshot"}}
 pub fn repo(side:u64)->str {if side==0 {"JuneYaooo/rea-video"} else {"blooplabs-ai/rea-bloodshot"}}
 
-priv fn stock(file:str,record:Record,mut handles:Vec<bloodshot.VideoSource>)->Stock
+priv fn stock(file:str,record:Record,grid:FilmClock,mut handles:Vec<bloodshot.VideoSource>)->Stock
     needs {bloodshot.Host} fails {bloodshot.Error} {
     let source=bloodshot.VideoSource.open(file)?
     let plate=source.plate()
     let meta=source.info
     handles.push_linear(move source)
-    if meta.frame_count!=LENGTH || meta.duration_ns!=4000000000 || meta.width.to_u64()!=record.width ||
+    let count=grid.pictures
+    let duration=grid.source_ns(count)
+    if meta.frame_count!=count || (meta.duration_ns.to_f64()-duration).abs()>1.1 || meta.width.to_u64()!=record.width ||
         meta.height.to_u64()!=record.height || meta.variable_rate {
         fail bloodshot.err(.Verify,"wrong size, rate or duration in $file")
     }
-    let dates=std.buf.filled<u64>(LENGTH+1,0)
-    let dest=std.buf.slice_mut<u64>(mut dates,0,LENGTH+1)
-    if bloodshot.Host.video_probe(file,mut dest)!=LENGTH || dates.get(0)!=4000000000 {
+    let dates=std.buf.filled<u64>(count+1,0)
+    let dest=std.buf.slice_mut<u64>(mut dates,0,count+1)
+    if bloodshot.Host.video_probe(file,mut dest)!=count || (dates.get(0).to_f64()-duration).abs()>1.1 {
         fail bloodshot.err(.Verify,"incomplete timestamps for $file")
     }
     let pts:Vec<u64>=[]
-    for i in 0..LENGTH {
+    for i in 0..count {
         let t=dates.get(i+1)
-        if t>4000000000 || ((t*24).to_f64()-(i*1000000000).to_f64()).abs()>24.0 {
+        if (t.to_f64()-grid.source_ns(i)).abs()>1.1 {
             fail bloodshot.err(.Verify,"off-grid picture $i in $file")
         }
         pts.push(t)
     }
     Stock {plate,dates:move pts}
 }
-priv fn check_reading(m:Run,n:u64)->f64 fails {bloodshot.Error} {
-    if m.revision.len!=40 || m.sha256.len!=64 || m.errors.len()!=LENGTH || m.worst_frame>=LENGTH ||
+priv fn check_reading(m:Run,n:u64,count:u64)->f64 fails {bloodshot.Error} {
+    if m.revision.len!=40 || m.sha256.len!=64 || m.errors.len()!=count || m.worst_frame>=count ||
         m.times.len()!=n || m.median_s<=0.0 || m.ssim< -1.0 || m.ssim>1.0 {
         fail bloodshot.err(.Verify,"missing run evidence")
     }
@@ -108,7 +107,7 @@ priv fn check_reading(m:Run,n:u64)->f64 fails {bloodshot.Error} {
         high=std.num.max(high,x)
         sum+=x
     }
-    if (sum/LENGTH.to_f64()-m.mae).abs()>0.000001 || high!=m.errors[m.worst_frame] {
+    if (sum/count.to_f64()-m.mae).abs()>0.000001 || high!=m.errors[m.worst_frame] {
         fail bloodshot.err(.Verify,"inconsistent picture statistics")
     }
     let times=m.times.clone()
@@ -148,18 +147,18 @@ impl bloodshot.Painter for Cinema {
         let style=v.style(ui.Style {bg:.Some(hue(DARK))})
         v.stack("picture",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
             stage.layered_tri_limit=.Some(32768)
-            if c.cover {
+            if c.cover && c.filename!="clip.mp4" {
                 let scale=stage.canvas.w/1920.0
                 let rect=ui.Rect.new(478.0*scale,0.0,1920.0*scale,1080.0*scale)
                 let plate=c.films[0]
                 stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
-                stage.video_clipped(plate.plate,plate.dates[8],rect,ui.Rect.zero(),1.0,false)
+                stage.video_clipped(plate.plate,plate.dates[std.num.min(8u64,c.record.frames-1)],rect,ui.Rect.zero(),1.0,false)
                 stage.layer_end(v)
             }
             stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
             let canvas=Glass {scale:stage.canvas.w.to_f64()/1920.0,data:std.mem.take(mut stage.tris)}
             canvas.data.reserve(32768)
-            let f=std.num.min(END-1,sample.frame)
+            let f=std.num.min(c.grid.stop-1,sample.frame)
             canvas.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
             let t=if f<240 {sample.t_ns.to_f64()*0.000000001} else {f.to_f64()/60.0}
             if c.cover {cover_card(mut canvas,c)} else {frame(mut canvas,c,f,t)}
@@ -179,43 +178,50 @@ impl bloodshot.Painter for Cinema {
     }
 }
 
-priv fn play() -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+priv fn play(mode:str) -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
     std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
     let raw=bloodshot.read_text_file("film.json")?
     let r=std.json.decode<Record>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
-    if r.schema!="two-renders.v1" || r.input_sha256.len!=64 || r.frames!=LENGTH ||
-        r.rate!="24" || r.width*9!=r.height*16 || r.bloodshot.evidence.verified!=LENGTH ||
+    let grid=schedule(r.rate,r.frames)?
+    if r.schema!="two-renders.v1" || r.input_sha256.len!=64 || r.width==0 || r.height==0 ||
+        r.bloodshot.evidence.verified!=r.frames ||
         !(r.runs==4 && !r.rehearsal || r.runs==1 && r.rehearsal) {
-        fail bloodshot.err(.Verify,"requires a verified four-second 16 by 9 comparison at 24 fps")
+        fail bloodshot.err(.Verify,"requires a checked pair on a common clock")
     }
-    let a=check_reading(r.video,r.runs)?
-    let b=check_reading(r.bloodshot,r.runs)?
+    let a=check_reading(r.video,r.runs,r.frames)?
+    let b=check_reading(r.bloodshot,r.runs,r.frames)?
+    let filename=bloodshot.read_text_file("input-name")?
+    let supplied=filename=="clip.mp4"
+    if !supplied && (r.frames!=96 || r.rate!="24" || r.width*9!=r.height*16) {
+        fail bloodshot.err(.Verify,"the original edit needs the Seed clock")
+    }
+    if mode=="--plan" {bloodshot.measure_stdout("${std.json.encode(grid)}\n")?;return 0}
+    if mode=="--mix" {return soundtrack(grid,supplied)?}
     let ceiling=5.0*std.num.max(1.0,(std.num.max(a,b)/5.0).ceil())
     let handles=Vec.new_linear<bloodshot.VideoSource>()
     defer {for s in move handles {s.close()}}
     let films:Vec<Stock>=[]
-    for path in ["source.mp4","video.mp4","bloodshot.mp4"] {films.push(stock(path,r,mut handles)?)}
-    let filename=bloodshot.read_text_file("input-name")?
+    for path in ["source.mp4","video.mp4","bloodshot.mp4"] {films.push(stock(path,r,grid,mut handles)?)}
     let body=Type.load("Body600.ttf",16u8)?
     let roman=Type.load("Roman.ttf",17u8)?
     let mono=Type.load("Mono.ttf",18u8)?
     let cover=(std.sys.Env.var("REA_TWO_RENDERS_COVER") ?? "")=="1"
-    let rig=Cinema {cover,filename:move filename,body:move body,roman:move roman,mono:move mono,record:move r,films:move films,ceiling}
+    let rig=Cinema {cover,grid:grid.clone(),filename:move filename,body:move body,roman:move roman,mono:move mono,record:move r,films:move films,ceiling}
     let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
         scale:.OneX,fps:bloodshot.Fps(FPS),shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(135u16)}
     let seq=bloodshot.Seq.new()
     let cuts:Vec<u64>=[]
     let names=["Two Rex sessions","Input","Routing","Rea Video","Rea for Bloodshot","One clock",
         "Inspect the worst frame","Elapsed time","Image error","Two renders"]
-    let starts=[0u64,240,480,720,960,1200,1440,1680,1920,2160]
+    let starts=grid.starts
     for i in 0..names.len() {
         let t=stamp(starts[i])
         seq.seek(t)
         let _=seq.beat(names[i])
         if i>0 {cuts.push(t)}
     }
-    seq.seek(stamp(END))
-    let scene=bloodshot.Scene<Cinema> {title:"Two renders",spec,duration_ns:stamp(END),
+    seq.seek(stamp(grid.stop))
+    let scene=bloodshot.Scene<Cinema> {title:"Two renders",spec,duration_ns:stamp(grid.stop),
         tl:seq.compile_timeline()?,rig:move rig,cuts:move cuts,audio:[bloodshot.AudioClip.single("foley.wav")],auto_glide:false}
     bloodshot.run_cli(scene)
 }
@@ -223,18 +229,12 @@ pub fn main()->u8 {
     provide {bloodshot.FilmHost} {
         try {
             let args=std.os.args()
-            if args.len()==1 && args[0]=="--mix" {return soundtrack()?}
-            play()?
+            let mode=if args.len()==1 {args[0].clone()} else {""}
+            play(mode)?
         } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
     }
 }
-test "one 24 Hz timebase across each pair of 60 Hz presentations" {
-    for i in 0..240 {
-        assert ordinal(i)==ordinal(i+720) && ordinal(i+720)==ordinal(i+960)
-        assert ordinal(i)==ordinal(i+1200)
-        if i>0 {assert ordinal(i)>=ordinal(i-1) && ordinal(i)<=ordinal(i-1)+1}
-    }
-    assert ordinal(239)==95 && ordinal(240)==0 && stamp(END)==38000000000
+test "median labels round at the hundredth" {
     assert fixed(0.0)=="0.00" && fixed(15.137)=="15.14"
     assert fixed(1.125)=="1.13" && fixed(1.005)=="1.01" && fixed(1.0049)=="1.00"
 }

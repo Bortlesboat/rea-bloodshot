@@ -4,6 +4,8 @@
 
 A short film comparing [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) with [blooplabs-ai/rea-bloodshot](https://github.com/blooplabs-ai/rea-bloodshot). The audience should see the original, both exported drawings and the cost of making them before drawing a conclusion. A single example can explain the workflows. It cannot establish a universal speed or fidelity ranking.
 
+This shot list and its sound cues belong to Seed. For another recording, use [Screen your own clip](README.md#screen-your-own-clip). That edit checks the input against both runs and derives playback lengths from the measured source.
+
 ## Source and treatment
 
 The working subject is **Seed**, a new Bloop motion study. It exercises curved edges, occlusion, changing highlights and independent foreground motion. Both operators receive one identical silent, flattened movie. Neither gets its Blood source, mesh, poses, artwork, render cache or the other result.

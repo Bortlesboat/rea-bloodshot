@@ -49,7 +49,7 @@ pub fn results(mut g:Glass,c:Cinema,t:f64,timing:bool) {
     let k=if timing {0.0} else {4.0}
     let rank=if c.record.rehearsal {"REHEARSAL    /    ONE TRIAL"} else if timing {
         "MEDIAN    /    ${c.record.runs} TRIALS EACH    /    CPU SET ${c.record.cpus}"
-    } else {"MEAN ABSOLUTE BGRA ERROR    /    96 FRAMES"}
+    } else {"MEAN ABSOLUTE BGRA ERROR    /    ${c.record.frames} FRAMES"}
     air(mut g,t+28.0+k,0.83)
     let retreat=phase(t,0.0,4.0)
     g.cam=Camera {zoom:1.048-0.136*retreat,y:536.0+10.0*retreat}
@@ -116,7 +116,8 @@ pub fn signoff(mut g:Glass,c:Cinema,t:f64) {
         flare(mut g,lx,ly,lift(t,0.63,1.02)*(1.0-lift(t,1.04,1.75)),ink)
     }
     g.center(c.roman,"Two renders",960.0,626.0+(1.0-visible)*32.0,152.0,PAPER,visible)
-    g.center(c.body,"One four-second film. Two offline code renderers.",960.0,808.0,45.0,PAPER,visible)
+    let title=if c.filename=="clip.mp4" {"One clip. Two offline code renderers."} else {"One four-second film. Two offline code renderers."}
+    g.center(c.body,title,960.0,808.0,45.0,PAPER,visible)
     g.text(c.mono,"BLOOP LABS     /     MADE WITH BLOODSHOT",960.0,965.0,25.0,3.1,0.5,SILT,visible)
     g.cam=Camera {}
     g.flat(0.0,0.0,1920.0,1080.0,DARK,lift(t,1.78,2.0))

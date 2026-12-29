@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Extract one local camera track for both tools. Stream copy keeps the
+# compressed pictures, including B frames. Verify in presentation order.
+set -Eeuo pipefail
+umask 077
+fail() { echo "$1" >&2; exit 2; }
+[[ $# == 2 && -f $1 && -s $1 && ! -e $2 && ! -L $2 ]] ||
+    fail 'Expected a local MP4 or MOV and an unused directory.'
+source_file=$(realpath -e -- "$1")
+out=$(realpath -m -- "$2")
+work=$(mktemp -d "$(dirname -- "$out")/.input.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+sha256sum <"$source_file" >original.sha256
+record() {
+    ffprobe -v error -protocol_whitelist file -f mov -select_streams v -show_packets \
+        -show_data_hash sha256 -show_entries \
+        'stream=codec_name,width,height,pix_fmt,sample_aspect_ratio,color_primaries,color_transfer,color_space,color_range,time_base,start_pts,duration_ts,extradata_hash:stream_side_data=rotation:packet=pts,dts,duration,data_hash' \
+        -of json "$1" | jq -Sc .
+}
+record "$source_file" >pictures.json
+scale=$(jq -er '
+    select((.streams|length)==1) | .streams[0] as $s |
+    select($s.codec_name=="h264" and $s.pix_fmt=="yuv420p" and $s.start_pts==0 and
+        $s.width%2==0 and $s.height%2==0 and ($s.sample_aspect_ratio // "1:1")=="1:1" and
+        all($s.side_data_list[]?; (.rotation//0)==0) and ($s.time_base|test("^1/[1-9][0-9]*$"))) |
+    ($s.time_base|split("/")[1]|tonumber) as $hz |
+    (.packets|sort_by(.pts)) as $p | ($p|length) as $n | $p[0].duration as $step |
+    select($n>=2 and $n<=3600 and $step>0 and 60*$step>=$hz and
+        $n*$step==$s.duration_ts and $s.duration_ts<=60*$hz and
+        all(range($n); . as $i | $p[$i].pts==$step*$i and $p[$i].duration==$step and
+            ($p[$i].data_hash|startswith("SHA256:")))) | $hz' pictures.json) ||
+    fail 'Use one unrotated, square-pixel H.264 YUV420P track starting at zero with uniform frames, up to 60 fps and 60 seconds.'
+ffmpeg -nostdin -v error -xerror -n -protocol_whitelist file -f mov -i "$source_file" \
+    -map 0:v:0 -map_metadata -1 -map_chapters -1 -c:v copy -an -sn -dn \
+    -video_track_timescale "$scale" -movflags +faststart silent.mp4
+cmp -- pictures.json <(record silent.mp4) || fail 'The encoded pictures or their timestamps changed.'
+ffprobe -v error -show_entries stream=codec_type -of json silent.mp4 |
+    jq -e '[.streams[].codec_type]==["video"]' >/dev/null
+cmp -- original.sha256 <(sha256sum <"$source_file")
+sha256sum original.sha256 pictures.json silent.mp4 >SHA256SUMS
+mv -Tn -- "$work" "$out"
+[[ ! -e $work ]] || fail 'Output directory already exists.'
+echo 'PASS  silent.mp4 retains every encoded picture and timestamp. The original file is unchanged.'

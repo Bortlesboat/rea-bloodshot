@@ -16,23 +16,35 @@ priv fn mount(mut g:Glass,x:f64,y:f64,w:f64,h:f64,color:u32) {
     }
 }
 
+// A camera move changes the entire aperture. A portrait or square frame
+// fits inside it without stretching or trimming the measured picture.
+pub fn aperture(mut g:Glass,c:Cinema,x:f64,y:f64,w:f64,h:f64,ink:u32)->ui.Rect {
+    let aspect=c.record.width.to_f64()/c.record.height.to_f64()
+    let dw=std.num.min(w,h*aspect)
+    let dh=std.num.min(h,w/aspect)
+    let left=x+(w-dw)*0.5
+    let top=y+(h-dh)*0.5
+    mount(mut g,left,top,dw,dh,ink)
+    box(left,top,dw,dh,g.scale)
+}
+
 pub fn projection(mut g:Glass,c:Cinema,f:u64,which:u64,t:f64) {
-    let i=ordinal(f)
+    let i=c.grid.ordinal(f)
     let ink=if which==0 {PAPER} else {accent(which-1)}
     air(mut g,t,0.58)
     // Apply a matching pull back on every solo pass. The comparison grid
     // that follows stays at a fixed scale for direct motion inspection.
-    let u=(f%240).to_f64()/239.0
+    let u=f.to_f64()/(c.grid.play-1).to_f64()
     let w=1584.0-158.0*u
     let h=w*0.5625
     let x=960.0-w*0.5
     let y=540.0-h*0.5
     g.glow(x-26.0,y+u*h,276.0,360.0,ink,0.37)
     g.glow(x+w+26.0,y+(1.0-u)*h,276.0,360.0,ink,0.37)
-    mount(mut g,x,y,w,h,ink)
+    let slot=aperture(mut g,c,x,y,w,h,ink)
     let id=if which==0 {"SOURCE"} else if which==1 {"01   /   REA VIDEO"} else {"02   /   REA FOR BLOODSHOT"}
-    let subject=if c.filename=="source.mp4" {"INPUT"} else {"SEED"}
-    let note=if which==0 {"$subject     /     ${c.record.width} x ${c.record.height}     /     24 FPS"}
+    let subject=if c.filename=="source.mp4" || c.filename=="clip.mp4" {"INPUT"} else {"SEED"}
+    let note=if which==0 {"$subject     /     ${c.record.width} x ${c.record.height}     /     ${c.record.rate} FPS"}
         else if which==1 && c.record.assisted {"MANUAL LABEL    /    FIRST DRAWING"}
         else {"AUTOMATIC    /    FIRST DRAWING"}
     let caption=if which==0 && subject=="INPUT" {"Watch the motion."}
@@ -43,10 +55,10 @@ pub fn projection(mut g:Glass,c:Cinema,f:u64,which:u64,t:f64) {
     g.text(c.mono,id,x,y*0.5,34.0,1.2,0.0,ink,1.0)
     g.text(c.mono,note,x+w,y*0.5,29.0,1.4,1.0,SILT,1.0)
     g.text(c.body,caption,x,1080.0-y*0.5,38.0,-0.6,0.0,PAPER,1.0)
-    tickbar(mut g,734.0,1080.0-y*0.5,680.0,i.to_f64()/95.0,ink)
-    g.text(c.mono,"${three(i)} / 095",x+w,1080.0-y*0.5,29.0,0.0,1.0,ink,1.0)
+    tickbar(mut g,734.0,1080.0-y*0.5,680.0,i.to_f64()/(c.record.frames-1).to_f64(),ink,c.record.frames)
+    g.text(c.mono,"${three(i)} / ${three(c.record.frames-1)}",x+w,1080.0-y*0.5,29.0,0.0,1.0,ink,1.0)
     let film=c.films[which]
-    g.present(film,i,box(x,y,w,h,g.scale),ui.Rect.zero())
+    g.present(film,i,slot,ui.Rect.zero())
 }
 
 // One horizontal unit per source picture. Both series start at zero and
@@ -56,9 +68,17 @@ pub fn error_trace(mut g:Glass,line:Run,x:f64,y:f64,w:f64,h:f64,ceiling:f64,play
     g.flat(x,y-1.0,w,1.0,SILT,0.45)
     g.flat(x,y-h,w,1.0,SILT,0.18)
     let last=xy(x,y)
-    let cursor=(u*95.0).round().to_u64()
-    for j in 0..LENGTH {
-        let p=xy(x+w*j.to_f64()/95.0,y-line.errors[j]*h/ceiling)
+    let span=line.errors.len()-1
+    let cursor=(u*span.to_f64()).round().to_u64()
+    // Bound chart triangles even at 60 fps. Preserve the highest measured
+    // error in each horizontal pixel. The live cursor stays at native rate.
+    let count=std.num.min(720u64,span)
+    for k in 0..(count+1) {
+        let j=k*span/count
+        let upper=if k==count {span+1} else {(k+1)*span/count}
+        let peak=line.errors[j]
+        for bin in (j+1)..upper {peak=std.num.max(peak,line.errors[bin])}
+        let p=xy(x+w*j.to_f64()/span.to_f64(),y-peak*h/ceiling)
         if j>0 {
             let active=j<=cursor
             let a=if active {0.14} else {0.049}
@@ -69,7 +89,7 @@ pub fn error_trace(mut g:Glass,line:Run,x:f64,y:f64,w:f64,h:f64,ceiling:f64,play
         }
         last=p
     }
-    let offset=x+w*cursor.to_f64()/95.0
+    let offset=x+w*cursor.to_f64()/span.to_f64()
     let cy=y-line.errors[cursor]*h/ceiling
     g.flat(offset-0.85,y-h-4.0,1.7,h+8.0,PAPER,0.86)
     g.glow(offset,cy,41.0,41.0,ink,0.58)
@@ -78,10 +98,10 @@ pub fn error_trace(mut g:Glass,line:Run,x:f64,y:f64,w:f64,h:f64,ceiling:f64,play
 
 pub fn paired(mut g:Glass,c:Cinema,f:u64,t:f64) {
     air(mut g,t,0.75)
-    let i=ordinal(f)
-    let u=i.to_f64()/95.0
+    let i=c.grid.ordinal(f)
+    let u=i.to_f64()/(c.record.frames-1).to_f64()
     g.text(c.mono,"PLAYBACK    /    1x",69.0,67.0,25.0,2.0,0.0,SILT,1.0)
-    g.text(c.mono,"FRAME    ${three(i)}  /  095",1851.0,67.0,25.0,2.0,1.0,PAPER,1.0)
+    g.text(c.mono,"FRAME    ${three(i)}  /  ${three(c.record.frames-1)}",1851.0,67.0,25.0,2.0,1.0,PAPER,1.0)
     g.flat(69.0,120.0,1782.0,1.0,SILT,0.27)
     g.flat(959.5,156.0,1.0,778.0,SILT,0.24)
     for j in 0..2 {
@@ -90,9 +110,9 @@ pub fn paired(mut g:Glass,c:Cinema,f:u64,t:f64) {
         let ink=accent(j)
         let line=if j==0 {c.record.video} else {c.record.bloodshot}
         g.center(c.roman,brand(j),x+432.0,187.0,72.0,ink,1.0)
-        mount(mut g,x,y,864.0,486.0,ink)
+        let slot=aperture(mut g,c,x,y,864.0,486.0,ink)
         let stock=c.films[j+1]
-        g.present(stock,i,box(x,y,864.0,486.0,g.scale),ui.Rect.zero())
+        g.present(stock,i,slot,ui.Rect.zero())
         error_trace(mut g,line,x,930.0,864.0,121.0,c.ceiling,u,ink)
     }
     g.text(c.mono,"0",67.0,960.0,20.0,0.0,0.0,SILT,0.9)
@@ -110,7 +130,8 @@ pub fn inspect(mut g:Glass,c:Cinema,t:f64) {
     let z=1.78*std.f64.exp(0.55*advance)
     let focus=0.245+0.02*advance
     air(mut g,t+24.0,0.86)
-    g.text(c.mono,"SAME CROP   /   FRAME ${three(i)}   /   HELD FOR INSPECTION",960.0,68.0,24.0,2.0,0.5,SILT,1.0)
+    let scope_label=if c.filename=="clip.mp4" {"FULL FRAME"} else {"SAME CROP"}
+    g.text(c.mono,"$scope_label   /   FRAME ${three(i)}   /   HELD FOR INSPECTION",960.0,68.0,24.0,2.0,0.5,SILT,1.0)
     g.center(c.roman,"Bloodshot's hardest frame",960.0,187.0,103.0,PAPER,1.0)
     for j in 0..3 {
         let x=73.0+j.to_f64()*600.0
@@ -122,9 +143,19 @@ pub fn inspect(mut g:Glass,c:Cinema,t:f64) {
         let height=486.0
         let center=x+width*0.5
         g.center(c.body,who,center,302.0,44.0,ink,1.0)
-        mount(mut g,x,y,width,height,ink)
-        let rect=box(center-width*z*0.5,y+height*0.5-width*z*focus,width*z,width*z*0.5625,g.scale)
-        g.present(stock,i,rect,box(x,y,width,height,g.scale))
+        if c.filename=="clip.mp4" {
+            // Hold the measured ordinal while all three mounts push in at
+            // the same speed. Keep every edge in view throughout the move.
+            let scale=std.f64.exp(0.24*(advance-1.0))
+            let dw=width*scale
+            let dh=height*scale
+            let slot=aperture(mut g,c,center-dw*0.5,y+(height-dh)*0.5,dw,dh,ink)
+            g.present(stock,i,slot,ui.Rect.zero())
+        } else {
+            mount(mut g,x,y,width,height,ink)
+            let rect=box(center-width*z*0.5,y+height*0.5-width*z*focus,width*z,width*z*0.5625,g.scale)
+            g.present(stock,i,rect,box(x,y,width,height,g.scale))
+        }
         let readout=if j==0 {"REFERENCE"} else if j==1 {"ERROR   ${fixed(c.record.video.errors[i])}"}
             else {"ERROR   ${fixed(c.record.bloodshot.errors[i])}"}
         g.text(c.mono,readout,center,910.0,30.0,1.0,0.5,ink,1.0)

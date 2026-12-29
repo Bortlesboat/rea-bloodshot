@@ -14,6 +14,15 @@ We tested [Bloodshot `f537a73`](https://github.com/anomalyco/bloodshot/commit/f5
 | [Local release](../tests/release) | Both build profiles passed all 201 tests. Both speech paths, wide color checks and 46 `VIDEO.md` packages passed. Independent decodes verified 896 frames across 46 masters. |
 | [Drawing preview](production.md#review-an-uncorrected-mp4) | The 66 encoded previews and 7,488 frame measurements agreed with the film renderer. |
 
+## Screening a supplied clip
+
+The [screening edit](../films/two-renders/README.md#screen-your-own-clip) was checked against two separate inputs. The measurements below describe these inputs only.
+
+* **Transit** used the same silent 640 × 360 recording in two Rex sessions. Each tool ran four timed trials on logical CPUs 2–5 after a warmup. The median elapsed time was 6.16 seconds for [Rea Video](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362) and 4.29 seconds for [Rea for Bloodshot](https://github.com/blooplabs-ai/rea-bloodshot/tree/89215a9ccc71e43ef63cfeb8004e13f90e31ad20). The uncorrected movies scored 0.87071 and 0.99036 YUV SSIM respectively. Every input frame was measured.
+* **A square test recording** supplied 75 pictures at exactly 29.97 fps. The 60 Hz edit passed 1,924 timestamp checks, 755 picture comparisons across five views and 11 reverse seeks. The decoded stereo effects correlated above 0.99 in all ten sections. The original and the recovered native samples matched for all 75 frames. The review archive was unpacked and checked against the source and the edited movie.
+
+A different trial exposed an export changing `30000/1001` fps to `2997/100`. The benchmark rejected that trial before scoring. The [clock tests](../films/two-renders/checks/README.md#test-the-screening-clock) cover both rates as separate inputs. A source mismatch also stopped compilation before the output folder was created.
+
 ## Production check, 29 December 2026
 
 This run used [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), [Bloodshot `d6b6e12`](https://github.com/anomalyco/bloodshot/tree/d6b6e12f60047de4d49b16e6f19fad0795b903d5), the [compiler compatibility patch](../scripts/blood-0.0.26.patch) and [Baku `cb5f5b7`](https://github.com/anomalyco/baku/tree/cb5f5b730f49598cbdf38acc45c0702b3e728755). The host was Ubuntu 24.04 x86-64 with software Vulkan. These are engineering checks on known material. See the [two-command test plan](../films/two-renders/production.md) for the separate comparison with Rea Video.
