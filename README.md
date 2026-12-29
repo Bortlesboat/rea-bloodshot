@@ -110,7 +110,7 @@ Use a local file with strictly increasing presentation timestamps. Allow space f
 ./rea test --release
 ```
 
-For the full local suite use `./tests/release`. Run `./tests/engine` separately for upstream Bloodshot. The [test guide](docs/commands.md#reproduce-the-checks) lists dependencies, optional speech checks and individual stages. The [verification record](docs/verification.md) lists measured outcomes and caveats.
+For the full local suite use `./tests/release`. It checks [local links](tests/guide.py) and [help for all 31 reference commands](tests/help). Run `./tests/engine` separately for upstream Bloodshot. The [test guide](docs/commands.md#reproduce-the-checks) lists dependencies, optional speech checks and individual stages. The [verification record](docs/verification.md) lists measured outcomes and caveats.
 
 ## Production handoff
 

@@ -8,6 +8,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
 ./rea setup
 ./rea stack
 ./tests/quickstart
+uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB tests/guide.py
 ./tests/compiler
 ./rea check
 ./rea lint

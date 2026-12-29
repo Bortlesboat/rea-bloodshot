@@ -268,6 +268,8 @@ See the [measured results and limits](verification.md) for the tested inputs and
 ./rea lint
 ./rea test
 ./rea test --release
+uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB tests/guide.py
+./tests/help
 ./tests/direct-private
 ./tests/timed-patch --film
 ./tests/inspect
@@ -293,6 +295,8 @@ REA_TEST_OCR=1 ./tests/studio
 ./rea benchmark signals/cases.json -o scores --strict
 REA_TEST_LARGE=1 REA_TEST_CODECS=1 REA_TEST_OCR=1 REA_VALIDATE_VIDEOMD=1 ./rea e2e --keep --film
 ```
+
+The [guide check](../tests/guide.py) tests local links and section targets. The [help check](../tests/help) verifies individual help output for every name in the [command comparison](coverage.md). Both run offline in the full release test.
 
 For the complete upstream checks on Ubuntu 24.04, run `./tests/engine` after `./rea setup`. It stages the optional MagickWand development files in the local installation, runs the Bloodshot tests, checks for the movie integration result and fails if that suite was skipped. With a custom `REA_NATIVE` installation, make the FFmpeg and MagickWand headers and pkg-config records available yourself. The ordinary Rea survey and film paths do not need MagickWand.
 
