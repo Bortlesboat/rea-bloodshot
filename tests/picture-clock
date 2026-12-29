@@ -38,7 +38,16 @@ SH
 chmod 700 bin/ffprobe
 export PATH="$tmp/bin:$PATH"
 for src in film.mp4 step.mkv;do
-    "$rea" probe "$src" | jq -cS . >expected
+    # Probe annotates the on-disk clock. Validate those conversions and
+    # compare every persisted field, including every stamp, below.
+    "$rea" probe "$src" | jq -ecS '
+        select(.schema_version=="rea.probe.v1" and .pts_unit=="ticks" and
+          .duration_unit=="ticks" and .time_base=="\(.num)/\(.den)" and
+          .duration_ticks==.duration and .frames==(.pts|length) and
+          ((.duration_ns - (.duration * .num * 1e9 / .den)) | fabs) < 1 and
+          ((.duration_s - .duration_ns/1e9) | fabs) < 1e-9)
+        | del(.schema_version,.time_base,.pts_unit,.duration_unit,.frames,
+              .duration_ticks,.duration_ns,.duration_s)' >expected
     for kind in clean tick lost extra broken skip;do
         dst="$src-$kind"
         : >"$CALL_LOG"
