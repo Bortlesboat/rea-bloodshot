@@ -22,6 +22,9 @@ if [[ -z "${REA_NATIVE:-}" ]]; then tools+=(xz unzip apt-get dpkg-deb); fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || problem "Missing $tool"
 done
+if ! command -v jq >/dev/null; then
+    echo 'NOTE  Install jq before running tests/quickstart or the two-tool comparison.'
+fi
 for key in REA_NATIVE BLOOD_BIN BLOOD_STD_STORE REA_BAKU_SOURCE BLOODSHOT_ROOT; do
     if [[ -n "${!key:-}" ]]; then
         printf 'NOTE  %s is set. Unset it to use the bundled setup.\n' "$key"

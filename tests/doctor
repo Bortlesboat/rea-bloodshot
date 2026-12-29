@@ -35,6 +35,15 @@ ln -s "$PWD" loop
 if REA_NATIVE=dummy BLOOD_CACHE_DIR="$PWD/loop/cache" ./rea doctor >result 2>&1; then exit 1; fi
 grep -q 'outside this checkout' result
 test ! -e cache
+# Missing test tools must be reported before a render, model lookup or build.
+for tool in bash dirname; do ln -s "$(command -v "$tool")" "bin/$tool"; done
+PATH="$PWD/bin" "$root/tests/quickstart" --help >result
+for program in quickstart paired; do
+    args=()
+    if [[ $program == paired ]]; then args=(--check); fi
+    if PATH="$PWD/bin" "$root/tests/$program" "${args[@]}" >result 2>&1; then exit 1; fi
+    grep -q '^Missing jq' result
+done
 printf '#!/bin/sh\nexit 1\n' >bin/cc
 chmod 700 bin/cc
 if PATH="$PWD/bin:$PATH" REA_NATIVE=dummy ./rea doctor >result 2>&1; then exit 1; fi

@@ -28,6 +28,7 @@ root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
 cpus=${REA_PAIR_CPUS:-0-3}
 [[ $cpus =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] ||
     { echo 'Use a list of CPU numbers or ranges such as 2-5.' >&2; exit 2; }
+command -v jq >/dev/null || { echo "Missing jq. Install jq before running this check." >&2; exit 2; }
 tool=$root
 if [[ $side == video ]]; then
     tool=$(realpath -e -- "${REA_VIDEO_ROOT:-$root/../rea-video}")
@@ -67,7 +68,7 @@ guard=(taskset -c "$cpus" unshare --user --map-current-user --net)
 actual=$("${guard[@]}" awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
 [[ -n $actual ]]
 if $check; then
-    for exe in ffprobe flock jq /usr/bin/time; do
+    for exe in ffprobe flock /usr/bin/time; do
         command -v "$exe" >/dev/null || { echo "Missing $exe" >&2; exit 2; }
     done
     "${guard[@]}" uv run --offline --no-config --no-project --python "$tool/.venv/bin/python" \
