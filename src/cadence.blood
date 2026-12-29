@@ -21,6 +21,7 @@ pub struct Cadence {
     pub quiet_pairs: u64 = 0
     pub change_threshold: f64
     pub candidate: Option<QuietPhase> = .None
+    pub transitions: Vec<GradualEdit>=[]
 }
 
 /// Work from survey's existing 48 x 32 RGB samples. Ignore the first frame

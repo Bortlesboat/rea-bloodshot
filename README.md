@@ -50,6 +50,7 @@ This is a clean-room reimplementation of the local reconstruction workflow descr
 | Question | Measured result |
 | --- | --- |
 | Can it find the edits? | Across [nine production films](docs/verification.md#nine-production-films), Rea found 94 of 97 cuts on the labeled frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |
+| How does it treat gradual edits? | On [66 short development clips](docs/verification.md#gradual-edits-and-shot-boundaries-29-december-2026), it found all 22 labeled gradual edits within one frame of their midpoint. Review the proposed spans in `cadence.json`. |
 | What can I edit? | The first drawing matched 779 of 1,248 frames on [nine controlled inputs](docs/verification.md#controlled-inputs). All 1,248 matched after detail recovery. On [The Last Light](docs/verification.md#restoration-and-intentional-edits), 11 of 3,660 matched before recovery. Inspect the base before choosing the edit. |
 | Which step is fast? | Across [two sets of six trials](docs/verification.md#timing) per method, survey finished sooner on nine of nine completed comparisons and reconstruction on eight of nine in each set. On the [release checkout](docs/verification.md#repeat-on-the-release-checkout-29-december-2026), Rea reconstructed the long proxy in 28.280 s. Rea Video took 25.860 s and added one cut. |
 

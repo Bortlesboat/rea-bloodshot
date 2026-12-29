@@ -113,7 +113,8 @@ priv fn beat(p: Project,b: Breakdown,j: u64, cue_start: u64, onset_start: u64) -
     let pixels = b.width.to_f64()*b.height.to_f64()*count.to_f64()
     let result = Beat { id:"s${shot.start}",start:shot.start,end:shot.end,key:shot.key,
         start_ns:shot.start_ns,end_ns:shot.end_ns,role_hint:story_hint(j,b.shots.len(),question,high,held),
-        boundary_hint:visual_boundary(b,shot.start),medium_hint:medium,route,
+        boundary_hint:if shot.gradual is .Some(span) {transition_note(span)} else {visual_boundary(b,shot.start)},
+        medium_hint:medium,route,
         peak,peak_change:high,holds,captions:move cues,base_exact:exact,detail_bytes:shot.detail_bytes,
         changed_fraction:shot.changed_pixels.to_f64()/pixels,tracks:performances(p.poses,shot.start,shot.end) }
     result.camera=camera_path(p,b.frames,shot.start,shot.end)

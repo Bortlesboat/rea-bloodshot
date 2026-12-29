@@ -26,6 +26,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
 ./tests/print-roll
 ./tests/native-stream
 ./tests/scrub
+./tests/soft-cuts
 ./tests/report
 ./tests/shot-map
 ./tests/aac

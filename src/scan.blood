@@ -4,6 +4,7 @@ pub struct Scan {
     pub project: Project
     pub samples: Vec<Observation>
     pub hashes: Vec<str>
+    pub transitions: Vec<GradualEdit>
 }
 
 /// Key pictures bound the time span over which the tracker must stay locked.
@@ -27,10 +28,10 @@ priv fn select_keys(mut p: Project, hashes: Vec<str>) {
     }
 }
 
-pub fn choose_starts(samples:Vec<Observation>,options:Import,manual:Vec<u64>) -> Vec<u64> fails {bloodshot.Error} {
+pub fn choose_starts(samples:Vec<Observation>,options:Import,manual:Vec<u64>,mut transitions:Vec<GradualEdit>) -> Vec<u64> fails {bloodshot.Error} {
     let n=samples.len()
     let starts = if manual.is_empty() {
-        shot_starts(samples, options.threshold, options.adaptive)
+        detected_starts(samples,options.threshold,options.adaptive,mut transitions)
     } else { manual.clone() }
     if starts.is_empty() || starts[0] != 0 { fail bloodshot.err(.Timeline, "manual cuts must begin at zero") }
     for k in 0..starts.len() {
@@ -86,11 +87,12 @@ pub fn scan(mut video: ImportReader, move clock: Clock, options: Import, manual:
         prior = move pixels
         pixels = move swap
     }
-    let starts=choose_starts(samples,options,manual)?
+    let transitions:Vec<GradualEdit>=[]
+    let starts=choose_starts(samples,options,manual,mut transitions)?
     let project = Project { clock: move clock, cuts: move starts, poses: move poses }
     plan_artwork(mut project,layouts)
     select_keys(mut project, hashes)
-    Scan { project: move project, samples: move samples, hashes: move hashes }
+    Scan { project: move project, samples: move samples, hashes: move hashes, transitions:move transitions }
 }
 
 /// Track at a bounded analysis resolution. The pixel center of each sampling

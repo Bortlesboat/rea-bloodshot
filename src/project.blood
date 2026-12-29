@@ -122,7 +122,7 @@ priv fn analyze(dir: str, src: str, move clock: Clock, direct:bool, confirm:bool
         checked_clock(actual)?
         reviewed_scan(mut video,move actual,options,hash)?
     }
-    let Scan { project, samples, hashes } = move result
+    let Scan { project, samples, hashes, transitions } = move result
     if direct && !same_index(video.info,project.clock) {fail retry_conform("source index changed on reopen")}
     let base = Fingerprints { width: project.clock.width, height: project.clock.height, hashes: move hashes }
     let check = compare(project.clock, base, project.clock, independent)?
@@ -163,8 +163,17 @@ priv fn analyze(dir: str, src: str, move clock: Clock, direct:bool, confirm:bool
     defer close_sources(move sources)
     let film=open_scene(dir,move project,mut sources)?
     measure_scene(dir, mut film, mut video, samples, mut report, mut previews)?
+    let edit=0u64
+    for j in 0..report.shots.len() {
+        if edit>=transitions.len() {break}
+        if report.shots[j].start==transitions[edit].boundary {
+            report.shots[j].gradual=.Some(transitions[edit].clone())
+            edit+=1
+        }
+    }
     let summary=summarize(film.rig.project,report)
     let timing = cadence(samples, film.rig.project.cuts, hash)
+    timing.transitions=move transitions
     bloodshot.write_text_file("$dir/cadence.json", std.json.encode_pretty(timing))?
     if file_digest(src)? != hash { fail bloodshot.err(.Verify, "source changed during import") }
     bloodshot.write_text_file("$dir/breakdown.json", std.json.encode(report))?

@@ -1,0 +1,217 @@
+namespace rea
+
+/// A proposed boundary inside a soft transition. All indices refer to the
+/// original clock. [first,stop) includes both endpoint pictures used in the fit.
+@derive(std.Json)
+pub struct GradualEdit {
+    pub first:u64
+    pub stop:u64
+    pub boundary:u64
+    pub kind:str
+}
+
+priv struct Proposal {edit:GradualEdit,rank:f64}
+
+priv fn transition_note(span:GradualEdit) -> str {
+    let kind=if span.kind=="wipe-or-push" {"wipe or push"} else {span.kind.clone()}
+    "Possible $kind across frames ${span.first}–${span.stop-1}"
+}
+
+priv fn thumb_step(a:[u8],b:[u8]) -> f64 {
+    let sum=0u64
+    if a.len()!=48 || b.len()!=48 {return 0.0}
+    for i in 0..16u64 {sum+=cut_distance(a,i*3,b,i*3)}
+    sum.to_f64()/(1530.0*16.0)
+}
+
+// A textured pan or a handheld jolt can change most pixels and still retain
+// the same coarse layout. Require continuing movement on both sides of an
+// otherwise local jump. This also protects real edits from a locked camera.
+priv fn texture_jolt(f:Vec<Observation>,i:u64) -> bool {
+    if i<2 || i+1>=f.len() {return false}
+    let a=f[i-1]
+    let b=f[i]
+    if a.thumbnail.len()!=48 || b.thumbnail.len()!=48 {return false}
+    b.change<0.25 && b.strong_fraction>=0.20 && a.edge>0.025 && b.edge>0.025 &&
+        a.change>0.015 && f[i+1].change>0.015 && (a.luma-b.luma).abs()<0.012 &&
+        (a.edge-b.edge).abs()<0.01 && thumb_step(a.thumbnail,b.thumbnail)<0.22*b.change
+}
+
+// Compare identical central supports at each of the eight neighbouring
+// offsets. A single-cell translation should not become a dissolve.
+priv fn sliding_picture(a:[u8],b:[u8]) -> bool {
+    let original=0u64
+    let best=6120u64
+    for y in 0..3u64 {
+        for x in 0..3u64 {
+            let cost=0u64
+            for j in 0..2u64 {
+                for i in 0..2u64 {
+                    cost+=cut_distance(a,3*(5+4*j+i),b,3*(4*(y+j)+x+i))
+                }
+            }
+            if x==1 && y==1 {original=cost}
+            else {best=std.num.min(cost,best)}
+        }
+    }
+    best*5<original*2
+}
+
+// Project a frame step onto the change between the two candidate endpoints.
+// This separates progress through a blend from motion within either image.
+priv fn progress_axis(a:[u8],b:[u8],from:[u8],to:[u8]) -> f64 {
+    let dot=0i64
+    for i in 0..48u64 {
+        dot+=(b[i].to_i64()-a[i].to_i64())*(to[i].to_i64()-from[i].to_i64())
+    }
+    dot.to_f64()
+}
+
+priv fn blend_error(a:[u8],b:[u8],picture:[u8],t:f64) -> f64 {
+    let sum=0.0
+    for cell in 0..16u64 {
+        let peak=0.0
+        for k in (3*cell)..(3*cell+3) {
+            let value=a[k].to_f64()*(1.0-t)+b[k].to_f64()*t
+            let err=(picture[k].to_f64()-value).abs()
+            sum+=err
+            peak=std.num.max(peak,err)
+        }
+        sum+=3.0*peak
+    }
+    sum/(1530.0*16.0)
+}
+
+// A wipe advances in one direction. Compare opposite rows and columns,
+// discounting progress that varies substantially within the same row.
+priv fn wipe_edge(a:[u8],b:[u8],picture:[u8]) -> f64 {
+    let mask:[f64;16]=[0.0;16]
+    for k in 0..16u64 {
+        let u=cut_distance(a,3*k,picture,3*k).to_f64()
+        let v=cut_distance(b,3*k,picture,3*k).to_f64()
+        mask[k]=u/(u+v+1.53)
+    }
+    let top=0.0
+    for stride in [1u64,4] {
+        let start=0.0
+        let stop=0.0
+        let err=0.0
+        for i in 0..4u64 {
+            let base=i*(5-stride)
+            let total=0.0
+            for j in 0..4u64 {total+=mask[base+j*stride]}
+            let mean=total/4.0
+            for j in 0..4u64 {err+=(mask[base+j*stride]-mean).abs()}
+            if i==0 {start=mean}
+            if i==3 {stop=mean}
+        }
+        top=std.num.max(top,(start-stop).abs()-err/16.0)
+    }
+    top
+}
+
+priv fn transition_fit(f:Vec<Observation>,lo:u64,hi:u64,a:u64,b:u64,travel:f64,peak:f64) -> Option<Proposal> {
+    let n=b-a
+    let length=n.to_f64()
+    if travel<=0.12 || peak*length>3.0*travel {return .None}
+    let mid=a+n/2
+    let stable=f[a-1].change<0.004 && f[a].change<0.004 && f[b+1].change<0.004 && f[b+2].change<0.004
+    let texture=f[a].edge+f[b].edge
+    let softened=texture>0.045 && 2.0*f[mid].edge<0.98*texture
+    if !stable && !softened {return .None}
+    let start=f[a].thumbnail
+    let stop=f[b].thumbnail
+    let gap=thumb_step(start,stop)
+    let efficiency=gap/travel
+    if gap<=0.12 || efficiency<=0.30 {return .None}
+    let broad=0u64
+    for j in 0..16u64 {if cut_distance(start,3*j,stop,3*j)>=92 {broad+=1}}
+    if broad<10 || (stable && sliding_picture(start,stop)) {return .None}
+    let outside_left=f[a-std.num.min(n,a-lo)].thumbnail
+    let outside_right=f[std.num.min(hi-1,b+n)].thumbnail
+    if thumb_step(outside_left,outside_right)<gap*0.60 {return .None}
+    let l=f[a-std.num.min(n/3,a-lo)].thumbnail
+    let r=f[std.num.min(hi-1,b+n/3)].thumbnail
+    let norm=progress_axis(start,stop,start,stop)
+    let outer=std.num.max(progress_axis(start,stop,l,start).abs(),progress_axis(start,stop,stop,r).abs())/norm
+    let retained=thumb_step(l,r)/gap
+    if retained<=0.77 || (!stable && outer>=0.135) {return .None}
+    let error=0.0
+    let offset=0.0
+    for j in 1..4u64 {
+        let index=a+j*n/4
+        let t=(index-a).to_f64()/length
+        let picture=f[index].thumbnail
+        error+=blend_error(start,stop,picture,t)
+        offset=std.num.max(offset,(progress_axis(start,stop,start,picture)/norm-t).abs())
+    }
+    error/=3.0*gap
+    let kind="dissolve"
+    if stable && gap>0.18 && retained>0.8 && error>=0.06 {
+        if f[mid].luma<=0.035 || f[mid].luma>=0.965 {kind="dip"}
+        else {
+            let direction=0.0
+            for j in 1..4u64 {direction+=wipe_edge(start,stop,f[a+j*n/4].thumbnail)}
+            if direction<0.54 {return .None}
+            kind="wipe-or-push"
+        }
+    } else {
+        if error>=0.17 || offset>=0.15 || outer>=0.135 || efficiency<=0.48 {return .None}
+        if !softened && !(stable && error<0.06 && offset<0.08 && efficiency>0.70) {return .None}
+        for j in a..b {
+            let step=progress_axis(start,stop,f[j].thumbnail,f[j+1].thumbnail)*length/norm
+            if step< -0.35 || step>2.55 {return .None}
+        }
+    }
+    let edit=GradualEdit {first:a,stop:b+1,boundary:mid,kind:move kind}
+    let rank=gap/(1.0+3.0*error+offset+2.0*outer)+0.045*efficiency+if stable {0.25} else {0.0}
+    .Some(Proposal {edit:move edit,rank})
+}
+
+// Search only inside the accepted hard cuts. Limit the lookahead and retain
+// at most one candidate per start. A wide dissolve cannot insert several cuts.
+priv fn soft_boundaries(f:Vec<Observation>,hard:Vec<u64>,mut selected:Vec<GradualEdit>) -> Vec<u64> {
+    if f.len()<10 {return hard.clone()}
+    for s in f {if s.thumbnail.len()!=48 {return hard.clone()}}
+    let speed=Vec.filled(f.len(),0.0f64)
+    for i in 1..f.len() {speed[i]=thumb_step(f[i-1].thumbnail,f[i].thumbnail)}
+    let choices:Vec<Proposal>=[]
+    for j in 0..hard.len() {
+        let lo=hard[j]
+        let hi=if j+1<hard.len() {hard[j+1]} else {f.len()}
+        if hi-lo<10 {continue}
+        for a in (lo+2)..(hi-7) {
+            if speed[a+1]<=0.002 {continue}
+            let total=0.0
+            let peak=0.0
+            let best:Option<Proposal>=.None
+            let rank=0.0
+            for b in (a+1)..std.num.min(a+73,hi-2) {
+                total+=speed[b]
+                peak=std.num.max(peak,speed[b])
+                if b-a<5 || speed[b]<=0.002 {continue}
+                if transition_fit(f,lo,hi,a,b,total,peak) is .Some(candidate) {
+                    if candidate.rank>rank {rank=candidate.rank;best=.Some(move candidate)}
+                }
+            }
+            if best is .Some(item) {choices.push(move item)}
+        }
+    }
+    let starts=hard.clone()
+    if choices.is_empty() {return move starts}
+    choices.sort_by_key() {p=>((2.0-p.rank)*1e8).to_u64()}
+    let busy=Vec.filled(f.len(),false)
+    for item in choices {
+        let first=item.edit.first
+        let stop=item.edit.stop+2
+        let overlap=false
+        for i in first..stop {if busy[i] {overlap=true;break}}
+        if overlap {continue}
+        for i in first..stop {busy[i]=true}
+        starts.push(item.edit.boundary)
+        selected.push(item.edit.clone())
+    }
+    selected.sort_by_key() {e=>e.boundary}
+    starts.sort_by_key() {k=>k}
+    move starts
+}

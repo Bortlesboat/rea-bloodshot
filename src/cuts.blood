@@ -178,6 +178,10 @@ priv fn local_jump(frame: Observation, threshold: f64) -> bool {
     // of the picture clears the per-point threshold. Require broad lower
     // contrast evidence as well as a concentrated change in the center.
     if strong < 1.0/12.0 {
+        // A small central insert can replace almost every active pixel
+        // while occupying less than one tenth of a fixed layout.
+        if active<0.10 && strong>=0.04 && strong>=0.60*active &&
+            frame.central_fraction>=3.0*strong && frame.change>=threshold/4.0 {return true}
         return strong>=1.0/20.0 && active>=1.0/6.0 && frame.change>=threshold/4.0 &&
             frame.central_fraction>=1.5*strong
     }
@@ -190,6 +194,12 @@ priv fn local_jump(frame: Observation, threshold: f64) -> bool {
 
 /// An explicit threshold disables adaptive, local changes.
 pub fn shot_starts(observations: Vec<Observation>, threshold: f64, adaptive: bool) -> Vec<u64> {
+    let found:Vec<GradualEdit>=[]
+    detected_starts(observations,threshold,adaptive,mut found)
+}
+
+priv fn detected_starts(observations:Vec<Observation>,threshold:f64,adaptive:bool,
+    mut found:Vec<GradualEdit>) -> Vec<u64> {
     let starts: Vec<u64> = []
     if observations.is_empty() { return starts }
     starts.push(0)
@@ -213,9 +223,10 @@ pub fn shot_starts(observations: Vec<Observation>, threshold: f64, adaptive: boo
             let area = observations[i].strong_fraction
             let factor = if !partial { 1.8 } else if area < 1.0/12.0 { 4.0 }
                 else { 2.5 + 12.0 * std.num.max(0.0,1.0/8.0-area) }
-            if d >= factor * cut_motion(observations, i) { starts.push(i) }
+            if d >= factor * cut_motion(observations, i) && !(adaptive && texture_jolt(observations,i)) { starts.push(i) }
         }
         i += 1
     }
-    starts
+    if adaptive {return soft_boundaries(observations,starts,mut found)}
+    move starts
 }

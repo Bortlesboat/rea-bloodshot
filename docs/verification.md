@@ -1,5 +1,19 @@
 # Verification
 
+## Gradual edits and shot boundaries, 29 December 2026
+
+The [per-clip ledger](benchmarks/transitions.jsonl) binds each test to a SHA-256 and records expected cuts, allowed intervals, each set of proposed boundaries, misses by subtraction and extras. The old detector used Rea `3b9c907`. The [reference CLI](https://github.com/JuneYaooo/rea-video/tree/fc2879f92e7392311aa312bbba2fe5c1a7c30362) and old detector columns reuse the earlier runs on hash-matched inputs. The new run used `survey --marks-only`. These are development measurements. All 75 cases were available while tuning the heuristics.
+
+| Inputs | Labeled boundaries | Rea before / extra | Rea now / extra | Rea Video / extra |
+| --- | ---: | ---: | ---: | ---: |
+| 30 controlled graphics clips | 25 | 14 / 0 | 25 / 0 | 22 / 5 |
+| 36 edits of 12 silent [Xiph test sequences](https://media.xiph.org/video/derf/y4m/) | 24 | 12 / 3 | 24 / 0 | 19 / 3 |
+| 9 authored Bloop films | 97 | 94 / 9 | 94 / 9 | 83 / 15 |
+
+Count a hard cut only on the labeled frame. Count a gradual edit once inside its inclusive labeled interval, consuming the nearest available boundary. The proposed span in `cadence.json` instead has an exclusive stop. All 22 gradual edits registered. Seventeen hit the labeled midpoint exactly. Three were one frame early and two were one frame late. All 66 short clips had identical shot starts and cadence records in survey and full picture measurement. Run `./tests/soft-cuts` for a self-contained test of both paths including manual decisions, an explicit threshold, a returning pulse and a pan.
+
+All nine extra detections and three missing boundaries on the longer films were on the 4,693-frame LLM lesson. Providing its own Bloodshot shot map recovered all 18 intended cuts. That assisted pass is excluded from the automatic scores. Neighboring clips share imagery, particularly the three edits of each moving sequence. These counts cannot predict performance on unrelated live action.
+
 ## Production workflow, 28–29 December 2026
 
 The [command comparison](coverage.md) covers the 31 operations in the [reference CLI](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/rea_video/cli.py). Each has a Blood entry point. The [production guide](production.md) explains how to inspect pictures, fit an editable scene, check a change and verify a recovered master. The checks below distinguish the editable base from the finished pixels.

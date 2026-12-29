@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Controlled changes with fixed endpoints. Each transition spans 24 steps.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+tmp="$(mktemp -d "$root/target/soft-cuts.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+rea="$root/rea"
+t='clip((N-12)/24,0,1)'
+while read -r name expected formula; do
+    ffmpeg -nostdin -n -v error -xerror -f lavfi -i "nullsrc=s=240x144:r=24:d=2,format=gray,geq=lum='$formula'" \
+        -threads:v 1 -c:v ffv1 "$name.mkv"
+    "$rea" survey "$name.mkv" --marks-only -o "$name" >/dev/null
+    "$rea" decompose "$name.mkv" --measure-only -o "$name-full" >/dev/null
+    cmp "$name/cadence.json" "$name-full/cadence.json"
+    if [[ "$expected" == single ]]; then
+        jq -e '.shots|length==1' "$name/review.json" >/dev/null
+        jq -e '.transitions==[]' "$name/cadence.json" >/dev/null
+    else
+        jq -e '[.shots[].start]==[0,24]' "$name/review.json" >/dev/null
+        jq -e '.shots[1].boundary_hint|startswith("Possible ")' "$name-full/production.json" >/dev/null
+        jq -e --arg kind "$expected" '.shots[1].gradual.kind==$kind' "$name-full/breakdown.json" >/dev/null
+        jq -e --arg kind "$expected" '(.transitions|length)==1 and .transitions[0]==
+            {first:12,stop:37,boundary:24,kind:$kind}' "$name/cadence.json" >/dev/null
+    fi
+done <<CASES
+blend dissolve 40+144*$t
+wipe wipe-or-push if(lt(X,W*$t),200,40)
+dip dip if(lt($t,0.5),80*(1-2*$t),210*(2*$t-1))
+pulse single 40+144*(1-abs(2*$t-1))
+pan single 20+floor(136*Y/H+34*$t)
+CASES
+"$rea" survey blend.mkv --marks-only --threshold 0.12 -o hard >/dev/null
+jq -e '[.shots[].start]==[0]' hard/review.json >/dev/null
+"$rea" survey blend.mkv --marks-only --cuts 0,9 -o manual >/dev/null
+jq -e '[.shots[].start]==[0,9]' manual/review.json >/dev/null
+jq -e '.transitions==[]' manual/cadence.json >/dev/null
+echo 'PASS  Dissolve, wipe, dip, returning pulse, pan, explicit threshold, manual override and survey parity'

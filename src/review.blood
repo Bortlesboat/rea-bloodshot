@@ -299,7 +299,8 @@ pub fn survey(path:str,output:str,options:Import) -> Review
     errdefer {std.sys.Fs.remove_tree(dir) ?? ()}
     let (clock,samples)=survey_observations(dir,src)?
     let (review,manual)=review_inputs(options,hash,clock)?
-    let starts=choose_starts(samples,options,manual)?
+    let transitions:Vec<GradualEdit>=[]
+    let starts=choose_starts(samples,options,manual,mut transitions)?
     choose_keys(mut review,clock,starts,samples)
     if options.marks_only || options.scrub {
         bloodshot.write_text_file("$dir/review.json", std.json.encode_pretty(review))?
@@ -307,9 +308,10 @@ pub fn survey(path:str,output:str,options:Import) -> Review
     } else {
         let looks=survey_stills(dir,src,review,clock)?
         let images=boards(dir,review,clock,true)?
-        notebook(dir,src,clock,review,samples,looks,images,options)?
+        notebook(dir,src,clock,review,samples,looks,images,options,transitions)?
     }
     let timing=cadence(samples,starts,hash)
+    timing.transitions=move transitions
     bloodshot.write_text_file("$dir/cadence.json",std.json.encode_pretty(timing))?
     if file_digest(src)?!=hash {fail bloodshot.err(.Verify,"source changed during survey")}
     move review

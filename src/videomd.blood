@@ -22,6 +22,7 @@ pub struct Shot {
     pub still_graphics: u64 = 0
     pub motion_graphics: u64 = 0
     pub frames_with_shapes: u64 = 0
+    pub gradual: Option<GradualEdit> = .None
     pub changed_pixels: u64,
     pub detail_bytes: u64,
 }

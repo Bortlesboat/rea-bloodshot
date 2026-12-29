@@ -211,3 +211,40 @@ test "one grid point of rounding near an eighth of the frame does not lose a cut
         assert shot_starts([hold.clone(),motion.clone(),change,motion.clone(),hold.clone()],0.12,true) == [0,2]
     }
 }
+
+priv fn fade_strip(mode:u64) -> Vec<Observation> {
+    let rows:Vec<Observation>=[]
+    for i in 0..13u64 {
+        let t=std.num.min(8,std.num.max(2,i)-2)
+        let thumb:Vec<u8>=[]
+        for j in 0..16u64 {
+            let level=if mode==2 {(j/4*8+4+t)*6}
+                else if mode==1 && j%4>=2 {192-t*24} else {t*24}
+            for c in 0..3u64 {thumb.push(level.to_u8())}
+        }
+        let d=if i==0 {0.0} else {thumb_step(rows[i-1].thumbnail,thumb)}
+        rows.push(Observation {change:d,static_fraction:if d==0.0 {1.0} else {0.0},
+            color:"#808080",edge:0.0,luma:0.5,thumbnail:move thumb})
+    }
+    move rows
+}
+
+test "gradual edits have one midpoint and leave explicit decisions alone" {
+    for mode in 0..2u64 {
+        let frames=fade_strip(mode)
+        let edits:Vec<GradualEdit>=[]
+        assert detected_starts(frames,0.12,true,mut edits)==[0u64,6]
+        assert edits.len()==1 && edits[0].kind=="dissolve"
+        assert edits[0].first==2 && edits[0].stop==11 && edits[0].boundary==6
+        assert shot_starts(frames,0.12,false)==[0u64]
+        let manual:Vec<GradualEdit>=[]
+        assert choose_starts(frames,Import {},[0u64,4],mut manual)?==[0u64,4] && manual.is_empty()
+    }
+}
+
+test "an aligned pan and a returning pulse stay inside their shot" {
+    assert shot_starts(fade_strip(2),0.12,true)==[0u64]
+    let frames=fade_strip(0)
+    for i in 0..10u64 {frames.push(frames[9-i].clone())}
+    assert shot_starts(frames,0.12,true)==[0u64]
+}

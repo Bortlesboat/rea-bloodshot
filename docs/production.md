@@ -130,6 +130,10 @@ The importer checks the frame count and every presentation boundary, including t
 
 ## Edit the cuts
 
+The default survey proposes hard cuts and gradual edits. It first finds abrupt changes, then looks for a dissolve, a directional wipe or push, or a dip inside each interval. The search uses the existing 4 × 4 color thumbnails and two pictures of context at each end. It tests spans of 5 to 72 frame steps. A soft boundary falls at the midpoint of the proposed span, rounded down. Check the actual transition in motion.
+
+`cadence.json` records each candidate in `transitions`. `first` is inclusive, `stop` is exclusive and `boundary` opens the next shot. These are frame numbers. The survey and production book also name the candidate and its span. A fast pan, moving foreground, exposure change or complex composite can fool detection. Low-contrast edits can disappear. For the original global-threshold behavior use `--threshold 0.12`. A supplied `--cuts` list, `--review` or authored `--shot-map` takes precedence over detection.
+
 The survey treats packet times as provisional. On large images Rea checks a separate timestamp stream before it reduces the picture to a small grid. When that clock disagrees with the packet index, Rea retries with the decoded timeline. This matters for variable frame rates and videos whose container rounds nearby timestamps to the same millisecond.
 
 Run `./rea survey input.mp4 --scrub -o trim`. Open `trim/cuts.html` in a local browser. It contains a silent preview of every presentation, including held frames. The color strip follows the source clock. The bars below it show picture change. A tall bar can also be motion, a flash or a subtitle.

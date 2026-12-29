@@ -115,7 +115,8 @@ priv fn survey_description(n:SurveyNote) -> Shot {
         evidence:n.look.evidence.clone(),frames_traced:0,changed_pixels:0,detail_bytes:0}
 }
 
-pub fn notebook(dir:str,src:str,c:Clock,r:Review,obs:Vec<Observation>,looks:Vec<Appearance>,images:Vec<str>,options:Import)
+pub fn notebook(dir:str,src:str,c:Clock,r:Review,obs:Vec<Observation>,looks:Vec<Appearance>,images:Vec<str>,
+    options:Import,transitions:Vec<GradualEdit>)
     needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     if looks.len()!=r.shots.len() {fail bloodshot.err(.Verify,"incomplete key picture evidence")}
     let source=std.path.file_name(src) ?? "input"
@@ -135,7 +136,15 @@ pub fn notebook(dir:str,src:str,c:Clock,r:Review,obs:Vec<Observation>,looks:Vec<
     let book=Notebook {source,title:options.book_title.clone(),source_sha256:r.source_sha256.clone(),clock_sha256:clock_hash,
         decoder:decoder_version()?,width:c.width,height:c.height,aspect_x:c.aspect_x,aspect_y:c.aspect_y,
         frames:n,duration_ns:c.ns(n),variable:c.variable,audio,cues:sound.cues.clone()}
-    for j in 0..r.shots.len() {book.shots.push(survey_note(c,r,obs,j,looks[j]))}
+    let edit=0u64
+    for j in 0..r.shots.len() {
+        let note=survey_note(c,r,obs,j,looks[j])
+        if edit<transitions.len() && note.start==transitions[edit].boundary {
+            note.boundary_hint=transition_note(transitions[edit])
+            edit+=1
+        }
+        book.shots.push(move note)
+    }
     annotate(mut book,sound)
     let shots:Vec<Shot>=[]
     for note in book.shots {shots.push(survey_description(note))}
