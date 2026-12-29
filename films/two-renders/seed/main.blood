@@ -41,10 +41,13 @@ priv struct Gear {
 priv fn mechanism(t:f32) -> Gear {
     let lock=shift(t,2.18,3.16)
     let z=vec(0.0,0.0,1.0)
-    let spin=shift(t,0.12,2.48)
+    // Take the short arcs to opposite half turns. Each rim passes the
+    // face once and eases to rest before the rings finish descending.
+    let u=phase(t,0.07,2.50)
+    let spin=u*u*(3.0-2.0*u)
     let lift=1.50-1.271*lock
-    let shell=at(0.0,lift,0.0).yaw(0.48-0.9*spin).pitch(-1.00+4.1415927*spin)
-    let rotor=at(0.0,lift,0.0).yaw(-0.45+0.94*spin).rotated_about(z,1.34-4.4815927*spin)
+    let shell=at(0.0,lift,0.0).yaw(0.48-0.9*spin).pitch(-1.00-2.1415927*spin)
+    let rotor=at(0.0,lift,0.0).yaw(-0.45+0.94*spin).rotated_about(z,1.34+1.8015927*spin)
     Gear {shell,rotor,spin}
 }
 priv fn rivet(a:Gear,i:u64) -> bloodshot.Transform3D {
@@ -58,15 +61,18 @@ priv fn detail(r:Seed,mut s:bloodshot.Scene3D,start:f32,stop:f32) {
     let a=mechanism(start)
     let b=mechanism(stop)
     let brass=metal(vec(0.96,0.51,0.14),0.24)
-    let ice=metal(vec(0.90,0.94,0.99),0.212)
-    s.moving_instance(r.bezel,a.shell,b.shell,soft(vec(0.70,0.79,0.92)))
+    let ice=metal(vec(0.57,0.74,0.95),0.266)
+    s.moving_instance(r.bezel,a.shell,b.shell,soft(vec(0.24,0.49,0.76)))
     s.moving_instance(r.trim,a.shell,b.shell,brass)
     s.moving_instance(r.rotor,a.rotor,b.rotor,ice)
     s.moving_instance(r.track,a.rotor,b.rotor,metal(vec(0.08,0.46,0.97),0.25))
-    s.instance(r.base,at(0.0,0.077,0.0),metal(vec(0.12,0.16,0.25),0.29))
-    s.instance(r.podium,at(0.0,0.069,0.0),metal(vec(0.14,0.26,0.51),0.268))
+    s.instance(r.base,at(0.0,0.077,0.0),metal(vec(0.095,0.135,0.22),0.36))
+    s.instance(r.podium,at(0.0,0.069,0.0),metal(vec(0.11,0.21,0.42),0.35))
+    // Bring up the guide light after the fast pullback. Lighting it at
+    // the lower edge of the frame produces a succession of bright bands.
+    let halo=shift((start+stop)*0.5,1.38,2.13)
     s.instance(r.trim,at(0.0,0.161,0.0).scaled(0.58,1.0,0.58),
-        bloodshot.Material3D {emission:vec(0.11,1.67,4.99),albedo:vec(0.012,0.44,0.99)})
+        bloodshot.Material3D {emission:vec(0.11*halo,1.67*halo,4.99*halo),albedo:vec(0.012,0.12,0.32)})
     for i in 0..16u64 {
         s.moving_instance(r.pupil,rivet(a,i),rivet(b,i),brass)
     }
