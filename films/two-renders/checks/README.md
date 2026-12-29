@@ -24,6 +24,26 @@ if not (faces._ensure_model() and face_mesh._ensure_model()):
 
 The last step can download the two public face models from locations pinned in the reference checkout. The launcher and scorekeeper both enforce the [recorded Rea Video revision](../../../tests/REA_VIDEO_REV). The comparison verifies the installed package against the selected source and both weights against their upstream hashes. Set `REA_VIDEO_ROOT` and `REA_VIDEO_MODELS` for other locations. Use an existing prepared checkout by skipping the clone and installation.
 
+## Check the host
+
+Use a CPU list available to the current process. For example, on this host CPUs 2 through 5 were available. If you have the approved sculpture, export `REA_SEED_MODEL` before this check.
+
+```sh
+taskset -pc $
+export REA_PAIR_CPUS=2-5
+films/two-renders/render doctor
+```
+
+Expect `PASS  comparison setup`. The check opens no run directory and starts no timer. Without a sculpture, it checks the procedural route. For just the two CLI environments use `./tests/paired --check`. Its JSON includes the checkout IDs, engine, installed package fingerprint, effective CPUs and Git status.
+
+| If the check stops | What to do |
+| --- | --- |
+| Mismatched package, code or model | Rebuild the reference environment above in a fresh checkout. Keep the two verified model files available locally. |
+| Local edits | Commit your work or choose clean checkouts. Keep private footage under an ignored output folder or outside Git. |
+| CPU selection or namespace error | Select available CPUs. Use a host that permits user and network namespaces for the isolated commands. |
+| Missing film font | Install `fonts-dejavu-core` and `fonts-noto-mono`. Keep the bundled body face with its license. |
+| Wrong sculpture | Use the approved GLB or unset `REA_SEED_MODEL` for the procedural study. |
+
 ## Run
 
 Use a flattened, authorized, silent, square-pixel H.264 YUV420P clip with even dimensions and a uniform frame duration. Use the same free CPU set for both tools. This command needs a new output directory.

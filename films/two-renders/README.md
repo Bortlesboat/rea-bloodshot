@@ -10,12 +10,15 @@ The input to each program is the same silent, flattened MP4. Side A is [Rea Vide
 
 Use the [root setup](../../README.md#first-render) and [reference setup](checks/README.md#prepare-the-reference) first. On Ubuntu, the comparison film also uses the `fonts-dejavu-core` and `fonts-noto-mono` packages and the licensed [body face](../llm/source/fonts/Body600.ttf). Run the commands below from the repository root. Use a clean checkout, a new directory per run and an available set of CPUs. Keep the checkouts fixed until scoring finishes.
 
+Run `films/two-renders/render doctor` before a long render. It checks both clean checkouts, the reference installation and models, the selected CPUs, offline isolation, film fonts and the Bloodshot and Baku handoff. It also checks the sculpture if `REA_SEED_MODEL` is set. [Resolve setup failures](checks/README.md#check-the-host) before choosing a source.
+
 ### Try the whole workflow without private artwork
 
 The procedural rehearsal makes a small, silent test input at 960 × 540 with six samples per pixel. It runs one pass per tool, checks both movies and renders a labeled 720p edit. Expect a noticeable CPU render time even for the rehearsal. All generated files live under `target/`.
 
 ```sh
 export REA_PAIR_CPUS=2-5
+films/two-renders/render doctor
 films/two-renders/render study target/sprout
 ./tests/paired-run target/sprout/Sprout.mp4 target/practice rehearsal
 pair=target/practice/pair
@@ -35,6 +38,8 @@ The branded scene requires the approved 16-part Bloop GLB from the private artwo
 
 ```sh
 export REA_SEED_MODEL=/absolute/path/to/Bloop-Baku-Blue.glb
+export REA_PAIR_CPUS=2-5
+films/two-renders/render doctor
 films/two-renders/render seed target/seed
 (cd target/seed && sha256sum -c SHA256SUMS)
 films/two-renders/render input target/seed/Seed-HD.mp4

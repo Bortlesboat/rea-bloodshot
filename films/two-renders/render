@@ -5,6 +5,7 @@ umask 077
 usage() {
     cat <<'HELP'
 Usage:
+  films/two-renders/render doctor
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-preview NEW_DIRECTORY
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed NEW_DIRECTORY
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-4k NEW_DIRECTORY
@@ -17,6 +18,7 @@ Usage:
   films/two-renders/render rehearsal PAIR NEW_DIRECTORY
   films/two-renders/render film PAIR NEW_DIRECTORY
 
+Use doctor before rendering to check both tools, CPUs, fonts and any selected sculpture.
 Use input to recheck the full-size silent Seed or Sprout recording.
 Use check for the mix, cover, eleven frames and reverse seeks.
 Use delivery to compare a finished film with the three recordings.
@@ -32,6 +34,13 @@ root=$(cd -P -- "$base/../.." && pwd)
 rea="$root/rea"
 mode=${1:-}
 digest() { sha256sum <"$1" | cut -d' ' -f1; }
+check_artwork() {
+    : "${REA_SEED_MODEL:?set REA_SEED_MODEL to the approved 16-part Bloop sculpture}"
+    export REA_SEED_MODEL
+    [[ -r $REA_SEED_MODEL && -f $REA_SEED_MODEL ]] || { echo 'Missing sculpture file.' >&2; exit 2; }
+    [[ $(digest "$REA_SEED_MODEL") == 96d0e735cafbe8545b740bb161372a27e75706a0fdde52fc606f17dbe668f518 ]] ||
+        { echo 'The sculpture differs from the approved source.' >&2; exit 2; }
+}
 # The portrait can pass inside a smaller panel even when a moving reflection
 # fails at full scale. Check every exposure of the actual asset before timing.
 inspect_source() {
@@ -64,6 +73,21 @@ inspect_source() {
         else . end'
 }
 case "$mode" in
+    doctor)
+        [[ $# == 1 ]] || { usage; exit 2; }
+        if [[ -n ${REA_SEED_MODEL:-} ]]; then check_artwork; fi
+        for path in "$base/../llm/source/fonts/Body600.ttf" \
+            /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf \
+            /usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf; do
+            [[ -r $path && -s $path ]] || { echo "Missing film font ${path##*/}" >&2; exit 2; }
+        done
+        "$root/tests/paired" --check
+        "$rea" stack
+        if [[ -n ${REA_SEED_MODEL:-} ]]; then echo 'PASS  approved sculpture'
+        else echo 'No sculpture selected. Use study for the procedural version.'; fi
+        echo 'PASS  comparison setup'
+        exit 0
+        ;;
     input)
         [[ $# == 2 ]] || { usage; exit 2; }
         inspect_source "$2" ""
@@ -82,10 +106,7 @@ case "$mode" in
             size=960x540
             samples=6
         else
-            : "${REA_SEED_MODEL:?set REA_SEED_MODEL to the approved 16-part Bloop sculpture}"
-            export REA_SEED_MODEL
-            [[ $(digest "$REA_SEED_MODEL") == 96d0e735cafbe8545b740bb161372a27e75706a0fdde52fc606f17dbe668f518 ]] ||
-                { echo 'The sculpture differs from the approved source.' >&2; exit 2; }
+            check_artwork
         fi
         mkdir -- "$2"
         out=$(realpath -e -- "$2")

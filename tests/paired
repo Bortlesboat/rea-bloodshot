@@ -4,19 +4,30 @@ set -Eeuo pipefail
 umask 077
 usage() {
     echo 'Usage: ./tests/paired video|bloodshot INPUT.mp4 NEW_DIRECTORY [--code-label]'
+    echo '       ./tests/paired --check'
     echo 'Set REA_VIDEO_ROOT to the reference checkout. Set REA_PAIR_CPUS to the same CPU set for both tools.'
 }
 if [[ $# == 1 && $1 == --help ]]; then usage; exit 0; fi
-if [[ $# != 3 && $# != 4 ]] || [[ $1 != video && $1 != bloodshot ]] ||
-    [[ $# == 4 && ( $4 != --code-label || $1 != video ) ]]; then usage >&2; exit 2; fi
+side=${1:-}
+check=false
+route=false
+if [[ $# == 1 && $side == --check ]]; then
+    check=true
+    side=video
+elif [[ $# != 3 && $# != 4 ]] || [[ $side != video && $side != bloodshot ]] ||
+     [[ $# == 4 && ( $4 != --code-label || $side != video ) ]]; then
+    usage >&2
+    exit 2
+else
+    source_file=$(realpath -e -- "$2")
+    [[ -f $source_file && -r $source_file ]]
+    if [[ $# == 4 ]]; then route=true; fi
+fi
 
 root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
-side=$1
-source_file=$(realpath -e -- "$2")
 cpus=${REA_PAIR_CPUS:-0-3}
-[[ -f $source_file && -r $source_file && $cpus =~ ^[0-9,-]+$ ]]
-route=false
-if [[ $# == 4 ]]; then route=true; fi
+[[ $cpus =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] ||
+    { echo 'Use a list of CPU numbers or ranges such as 2-5.' >&2; exit 2; }
 tool=$root
 if [[ $side == video ]]; then
     tool=$(realpath -e -- "${REA_VIDEO_ROOT:-$root/../rea-video}")
@@ -26,7 +37,7 @@ fi
 . "$root/scripts/environment"
 if rea_needs_build; then echo 'Build Rea with ./rea setup before timing.' >&2; exit 2; fi
 sha() { sha256sum <"$1" | cut -d' ' -f1; }
-before=$(sha "$source_file")
+if ! $check; then before=$(sha "$source_file"); fi
 ref=$(git -C "$tool" rev-parse HEAD)
 if [[ $side == video && $ref != "$(cat "$root/tests/REA_VIDEO_REV")" ]]; then
     echo 'Rea Video differs from tests/REA_VIDEO_REV. Use the documented reference checkout.' >&2
@@ -52,7 +63,47 @@ clean=true
 if [[ -n $(git -C "$tool" status --porcelain) || -n $(git -C "$root" status --porcelain) ]]; then clean=false; fi
 guard=(taskset -c "$cpus" unshare --user --map-current-user --net)
 # Abort rather than dropping offline isolation on a restricted machine.
-"${guard[@]}" true
+actual=$("${guard[@]}" awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
+[[ -n $actual ]]
+if $check; then
+    for exe in ffprobe flock jq /usr/bin/time; do
+        command -v "$exe" >/dev/null || { echo "Missing $exe" >&2; exit 2; }
+    done
+    "${guard[@]}" uv run --offline --no-config --no-project --python "$tool/.venv/bin/python" \
+        python -IB - "$cpus" "$root/films/two-renders/checks/reference-requirements.txt" <<'PY'
+import os
+import sys
+from importlib import metadata
+from pathlib import Path
+
+available = os.sched_getaffinity(0)
+for group in sys.argv[1].split(","):
+    lo, _, hi = group.partition("-")
+    a, b = int(lo), int(hi or lo)
+    if b > max(available) or a > b or not available.issuperset(range(a, b + 1)):
+        raise SystemExit(f"Part of CPU selection {group} is unavailable")
+for req in Path(sys.argv[2]).read_text().splitlines():
+    name, wanted = req.split("==")
+    try:
+        have = metadata.version(name)
+    except metadata.PackageNotFoundError:
+        have = "missing"
+    if have != wanted:
+        raise SystemExit(f"Reference requires {req}, found {have}")
+# Exercise the native imports used for video analysis and the independent checks.
+import cv2
+import numpy
+import onnxruntime
+from PIL import Image
+PY
+    jq -n --arg video "$ref" --arg bloodshot "$harness" --arg engine "$revision" \
+        --arg packages "$environment" --arg cpus "$actual" --argjson clean "$clean" \
+        '{video:$video,bloodshot:$bloodshot,engine:$engine,packages:$packages,cpus:$cpus,clean:$clean}'
+    $clean || { echo 'Commit or isolate local changes in both checkouts before timing.' >&2; exit 2; }
+    exit 0
+fi
+# Record the CPUs the kernel actually granted, including restricted hosts.
+cpus=$actual
 mkdir -- "$3"
 out=$(realpath -e -- "$3")
 mkdir "$out"/{home,state,logs}
