@@ -27,7 +27,7 @@ priv const HELP: str = """
       rea baku run SCENE.blood [Baku options]
 
       rea remake VIDEO -o PROJECT [--threshold 0.12 | --cuts 0,23,84 | --review FILE | --shot-map FILE] [--srt FILE] [--sound | --copy-aac] [--native | --bgra]
-      rea decompose VIDEO -o PROJECT [same options, skips master.mov] [--measure-only]
+      rea decompose VIDEO -o PROJECT [same options, skips master.mov] [--measure-only] [--preview]
       rea report PROJECT -o REPORT.html [--review FILE] [--frame INDEX]
       rea reframe PROJECT VIDEO (--ordinal | --crop PATH.json) -o ROLL.mov
       rea section PROJECT FIRST STOP -o PART.mov [--edit [--patch VIDEO] [--burn-captions] | --base]
@@ -91,6 +91,7 @@ priv const HELP: str = """
     survey --scrub writes cuts.html with a silent preview for every exposure.
     study --compact exports only the editorial package. Keep the original media.
     decompose --measure-only measures display changes without storing recovery data.
+    decompose --preview also encodes the first drawing as a silent drawing.mp4.
     A section is a silent display roll. Its stop frame is exclusive.
     Stitch validates every part before restoring native planes and included sound.
     The default master preserves the decoded BGRA8 frames and presentation intervals.
@@ -145,6 +146,7 @@ priv fn import_video(args: Vec<str>)
             i+=1
         }
         else if flag == "--measure-only" { options.measure_only = true }
+        else if flag == "--preview" && args[0]=="decompose" && !options.preview { options.preview=true }
         else if flag == "--native" || flag == "--bgra" {
             if options.native.is_some() { fail usage("choose either --native or --bgra") }
             options.native = .Some(flag == "--native")
@@ -261,7 +263,7 @@ priv fn export_video(args: Vec<str>)
 priv fn command_help(cmd:str) -> Option<str> {
     let note=match cmd {
         "remake"=>"Import, render and verify a lossless master. Include authorized audio with --sound, or retain aligned AAC packets with --copy-aac. Output must be a new directory."
-        "decompose"=>"Recover a project without rendering the master. --measure-only measures display corrections and discards recovery data. Reimport the original to build an exact master."
+        "decompose"=>"Import a project without rendering the master. --preview writes a silent drawing.mp4 during import for even, square-pixel, constant-rate sources. Use code-remake --preview to check a fresh replay. --measure-only measures display corrections and discards recovery data. Reimport the original to build an exact master."
         "survey"=>"Read cut and motion evidence. Use --marks-only for timing alone or --scrub to review every frame in cuts.html. Supply one of --cuts, --threshold, --review or --shot-map."
         "probe"=>"Presentation clock and display geometry. pts and duration are ticks in time_base. Use duration_s for seconds and duration_ns for nanoseconds."
         "summary"=>"Report editability, uncorrected exact frames and recovery storage for a take."
@@ -290,7 +292,7 @@ priv fn command_help(cmd:str) -> Option<str> {
         let row=line.trim()
         if row.starts_with("rea $name ") {
             if !text.is_empty() {text.push("\n")}
-            if cmd=="decompose" {text.push(row.replace("rea remake ","rea decompose "));text.push(" [--measure-only]")}
+            if cmd=="decompose" {text.push(row.replace("rea remake ","rea decompose "));text.push(" [--measure-only] [--preview]")}
             else {text.push(row)}
         }
     }
@@ -392,11 +394,14 @@ pub fn run(args: Vec<str>) -> u8
                 bloodshot.measure_stdout("rea code-remake PROJECT -o OUT [--preview]\nBuild the editable timeline and the uncorrected Bloodshot base.\nUse --preview for a silent drawing.mp4 only. Requires even dimensions, square pixels and constant frame duration.\n")?
                 return 0
             }
-            let preview=args.len()==5 && args[4]=="--preview"
-            if (!preview && args.len()!=4) || (args[2]!="-o" && args[2]!="--output") {
+            let leading=args.len()==5 && args[2]=="--preview"
+            let preview=leading || (args.len()==5 && args[4]=="--preview")
+            let flag=if leading {3u64} else {2u64}
+            if (!preview && args.len()!=4) || (args[flag]!="-o" && args[flag]!="--output") ||
+                args[flag+1].is_empty() || args[flag+1]=="--preview" {
                 fail usage("code-remake needs PROJECT -o OUT [--preview]")
             }
-            let out=args[3]
+            let out=args[flag+1]
             let _=output_parent(out)?
             std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new output '$out'")}
             errdefer {std.sys.Fs.remove_tree(out) ?? ()}

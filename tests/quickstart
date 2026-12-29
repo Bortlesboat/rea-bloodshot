@@ -46,14 +46,18 @@ ffmpeg -nostdin -v error -xerror -i target/transit.rgb.mov -map 0:v:0 -an \
     -vf scale=out_color_matrix=bt709:out_range=tv -c:v libx264 -pix_fmt yuv420p \
     -crf 12 -threads:v 1 -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
     -color_range tv -movflags +faststart Transit.mp4
-./rea decompose Transit.mp4 --measure-only --bgra -o motion >motion.json
+./rea decompose Transit.mp4 --measure-only --preview -o motion >motion.json
 jq -e '.frames==96 and .shots==4 and .plates<=6' motion.json >/dev/null
 jq -e '
     [.shots[].start]==[0,24,48,72] and
     ([.shots[].drawing.held_on_change]|add)<=2 and
     .shots[2].drawing.plate_frames==0 and .shots[2].drawing.mean_bgra_error<2
 ' motion/breakdown.json >/dev/null
-echo 'PASS  compressed Transit, four shots and a drawn foreground behind a grille'
+./rea code-remake motion -o replay --preview >drawing.json
+cmp motion/drawing.mp4 replay/drawing.mp4
+jq -se '.[0].exact_before_detail==.[1].exact_before_encode and .[1].verified_base_frames==96' \
+    motion.json drawing.json >/dev/null
+echo 'PASS  four compressed shots, foreground motion and identical import and replay previews'
 if [[ -n $destination ]]; then
     chmod 400 Transit.mp4
     ln -T -- Transit.mp4 "$destination"

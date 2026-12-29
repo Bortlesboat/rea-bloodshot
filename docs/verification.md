@@ -75,6 +75,14 @@ These [first-export results](benchmarks/foreground.json) include H.264 encoding.
 
 On the same 66 inputs used in the [camera test](#keeping-the-camera-inside-the-frame), `cover` and `cue-only` improved and 64 records stayed unchanged. The [foreground ledger](benchmarks/foreground.json) gives the two replacement records. Across all 7,488 frames this brought mean error to 4.4884 and sampled SSIM to 0.9000. With 629 keys the pass achieved 1,238 identical first drawings and held through 1,005 changes. Keys plus estimated detail totaled 689,117,292 bytes. The 960 × 540 Seed rehearsal kept the same 14 keys and 2.8387 mean error before encoding.
 
+### Preview from the import
+
+The [import preview](production.md#review-an-uncorrected-mp4) sends the final drawing in each measurement batch directly to the encoder. A [separate replay](../src/drawing_preview.blood) reconstructs the drawing from the project and checks every expected hash.
+
+We ran both paths on the same 66 clips. For all 7,488 frames, the import retained the previous cut lists, key choices and recorded measurements. Each of the 66 encoded movies matched its replay byte for byte. The previews totaled 18,733,404 bytes. On the 1920 × 1080 Seed input and the 640 × 360 Transit example, the import preview also matched the earlier two-command benchmark output for that input. These comparisons use the same encoder build and CPU settings. Repeated output from another encoder build may have different bytes.
+
+[Preview checks](../tests/preview) cover odd geometry, non-square pixels, silence with an authorized audio import, a broken encoder pipe, a failed close and an incomplete but playable output. [Motion checks](../tests/anchors) exercise local deformations, stationary holds, a fractional clock, native recovery and variable-duration rejection. The [README test](../tests/quickstart) compares the four-shot import with a replay and verifies the pre-encode match count. The benchmark still times a separate import and checked replay.
+
 ### Pixel arithmetic
 
 The [pixel pass](../src/detail.blood) works on groups of four BGRA pixels. [Motion scoring](../src/proof.blood) reduces bounded blocks into a 64-bit sum. Tests exercise unaligned slices, incomplete groups, long spans and sums above the 32-bit limit. The existing difference format still works in both directions.

@@ -224,13 +224,22 @@ Use `.shots[].drawing` in `breakdown.json` or `production.json` for the counts o
 
 ### Review an uncorrected MP4
 
+For the first viewing, encode the drawing while importing the clip. Open `first/drawing.mp4`. Each picture comes from the same Bloodshot buffer used to measure that exposure. The writer checks the finished MP4 clock and format. A failed preview rolls back this import.
+
 ```sh
-./rea decompose input.mp4 --measure-only --bgra -o measure
-./rea code-remake measure -o draft --preview
-./rea compare input.mp4 draft/drawing.mp4 -o scores
+./rea decompose input.mp4 --measure-only --preview -o first
+./rea compare input.mp4 first/drawing.mp4 -o scores
 ```
 
-The fast path accepts even-sized, square-pixel footage with constant frame duration. Use `render --base` for a different picture clock. Rea checks each native drawing against `base_sha256` as it streams to the H.264 encoder. It checks output dimensions, codec and every presentation time. `draft/quality.json` records the number equal to the original **before** compression. `scores/frames.json` measures the decoded delivery. This path skips overlays, recovery files, sound and the portable timeline. Use a fresh output directory. A modified drawing fails the hash check. For deliberate changes use `render --edit`.
+For a recoverable take with the same silent preview, omit `--measure-only`. A project may include audio with `--sound`. The preview is always silent.
+
+To verify an independent replay of the saved drawing, run the following command. It renders each pose from the project. The [two-tool benchmark](../films/two-renders/checks/) runs this replay after a normal measurement-only import. It never gives the replay an MP4 from the import.
+
+```sh
+./rea code-remake first -o draft --preview
+```
+
+Both previews require even dimensions, square pixels and constant frame duration. Use `render --base` for a different picture clock. On replay Rea checks each native drawing against `base_sha256` as it streams to the H.264 encoder. It checks output dimensions, codec and every presentation time. `draft/quality.json` records the number equal to the original **before** compression. `scores/frames.json` measures the decoded import preview. Both commands use the same H.264 conversion as the reference comparison. The resulting previews can lose color tags. Use the verified master for delivery. This path skips overlays, recovery files, sound and the portable timeline. Use a fresh output directory. A modified drawing fails the hash check. For deliberate changes use `render --edit`.
 
 ## Direct the shot
 

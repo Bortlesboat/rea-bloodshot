@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+tmp="$(mktemp -d "$root/target/preview.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+rea="$root/rea"
+out="first draw"
+test -x "$root/target/rea"
+reject() {
+    local message=$1
+    shift
+    if "$@" >out 2>err; then echo "Unexpected preview" >&2;exit 1;fi
+    if ! grep -Fq -- "$message" err;then cat err; exit 1;fi
+    test ! -e "$out"
+}
+ffmpeg -nostdin -v error -xerror -f lavfi -i 'testsrc=size=127x85:rate=24' \
+    -frames:v 3 -vf format=rgb24 -c:v png -threads:v 1 odd.mov
+ffmpeg -nostdin -v error -xerror -f lavfi -i 'testsrc2=size=160x96:rate=24' \
+    -frames:v 4 -vf setsar=4/3 -c:v libx264 -threads:v 1 wide.mp4
+reject "even, square-pixel constant-rate" "$rea" decompose odd.mov -o "$out" --preview --measure-only
+reject "even, square-pixel constant-rate" "$rea" decompose wide.mp4 -o "$out" --preview
+echo 'PASS  unsupported preview geometry rejected before writing a project'
+ffmpeg -nostdin -v error -xerror -f lavfi -i 'testsrc2=size=160x96:rate=24000/1001' \
+    -f lavfi -i 'anullsrc=sample_rate=48000' -t 0.5 -c:v libx264 -pix_fmt yuv420p -threads:v 1 -c:a aac audio.mp4
+"$rea" decompose audio.mp4 --sound --preview --native -o "authorized take" >captured.json
+jq -e '.audio_included and .native_format=="yuv420p" and .frames==12' captured.json >/dev/null
+ffprobe -v error -show_streams -of json "authorized take/drawing.mp4" |
+    jq -e '(.streams|length)==1 and .streams[0].codec_type=="video" and .streams[0].nb_frames=="12" and
+        .streams[0].r_frame_rate=="24000/1001"' >/dev/null
+"$rea" code-remake "authorized take" -o "new replay" --preview >proof.json
+cmp "authorized take/drawing.mp4" "new replay/drawing.mp4"
+echo 'PASS  a sound-enabled project keeps the import preview silent'
+# Exercise the real writer through a child process which exits early,
+# rejects a completed stream, or returns a valid but short movie.
+mkdir shim
+export REAL_ENCODER
+REAL_ENCODER=$(command -v ffmpeg)
+cat >shim/ffmpeg <<'INJECT'
+#!/usr/bin/env bash
+set -eu
+if [[ ${!#} == file:*/drawing.mp4 ]];then
+    printf '%s\n' "$TEST_ENCODER" >hit
+    case "$TEST_ENCODER" in
+        broken) exit 7 ;;
+        late) cat >/dev/null;exit 8 ;;
+        short)
+            cat >frames.raw
+            exec "$REAL_ENCODER" "${@:1:$#-1}" -frames:v 1 "${!#}" <frames.raw ;;
+    esac
+fi
+exec "$REAL_ENCODER" "$@"
+INJECT
+chmod 700 shim/ffmpeg
+for case_name in broken late short;do
+    case $case_name in
+        broken) message='preview write failed' ;;
+        late) message='preview failed' ;;
+        short) message='encoded preview has the wrong' ;;
+    esac
+    reject "$message" env TEST_ENCODER="$case_name" PATH="$tmp/shim:$PATH" \
+        "$root/target/rea" decompose audio.mp4 --preview --measure-only -o "$out"
+    test "$(cat hit)" = "$case_name"
+done
+echo 'PASS  writer failure, close failure and incomplete output rolled back'

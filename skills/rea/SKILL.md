@@ -46,7 +46,8 @@ Decide whether the output is an exact copy of supplied picture data, an editable
 
 ### Compare first drawings
 
-- For a silent H.264 preview, use `./rea decompose VIDEO --measure-only --bgra -o TAKE` then `./rea code-remake TAKE -o DRAFT --preview`. Read `quality.json` before judging `drawing.mp4`. A hash match here proves the pre-encode drawing. Use a fresh recoverable take to produce a master.
+- To watch the first drawing, use `./rea decompose VIDEO --measure-only --preview -o TAKE`. Open `TAKE/drawing.mp4`. Omit `--measure-only` if you also want recovery data.
+- To verify a fresh drawing, use `./rea code-remake TAKE -o DRAFT --preview`. Read `DRAFT/quality.json` for pre-encode hash checks. Both previews are silent and require even dimensions, square pixels and constant frame duration.
 - For a paired test, use the [comparison procedure](../../films/two-renders/checks/README.md). Record the automatic route even if it declines. Time any manual routing command. Compare the uncorrected exports at matching presentation times. Keep the trial receipts and independently check the [numbers in the film](../../films/two-renders/README.md). Report the resolution, repetitions, timing spread and limits.
 
 ### Replace a moving subject

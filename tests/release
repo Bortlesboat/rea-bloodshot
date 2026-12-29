@@ -29,6 +29,7 @@ uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB t
 ./tests/scrub
 ./tests/soft-cuts
 ./tests/anchors
+./tests/preview
 ./tests/report
 ./tests/shot-map
 ./tests/seed

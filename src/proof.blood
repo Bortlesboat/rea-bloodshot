@@ -422,9 +422,20 @@ priv fn fill_pairs(mut film:bloodshot.Scene<Rig>,mut src:ImportReader,
     }
 }
 
+priv fn write_preview_batch(mut pipe:std.sys.PipeChild,pairs:Vec<Pair>,first:u64,count:u64)
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    for k in 0..count {
+        pipe.write_all(pairs[k].base.view_of()) catch {
+            e=>fail bloodshot.err(.Encode,"preview write failed at frame ${first+k}")
+        }
+    }
+}
+
 /// Record a base render and only the data required to recover the remaining pixels.
 pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: ImportReader, samples: Vec<Observation>,
-    mut report: Breakdown, mut previews: Vec<Preview>) needs { std.tasks.Tasks, std.sys.Fs, bloodshot.Host, ui.WindowHost, bloodshot.TextHost } fails { bloodshot.Error } {
+    mut report: Breakdown, mut previews: Vec<Preview>, mut writer:Option<std.sys.PipeChild>)
+    needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, bloodshot.Host, ui.WindowHost, bloodshot.TextHost }
+    fails { bloodshot.Error } {
     let spec = viewport(film)?
     let reader = bloodshot.SceneReader.open(film, spec)?
     defer reader.close()
@@ -456,6 +467,16 @@ pub fn measure_scene(dir: str, mut film: bloodshot.Scene<Rig>, mut src: ImportRe
         fill_pairs(mut film,mut src,mut reader,mut work,mut cache,mut held,mut following,mut report,
             mut pairs,range,first,count)?
         while first<end {
+            // Send only the final Bloodshot drawing. The next batch can
+            // reuse these buffers once the encoder has consumed the bytes.
+            match move writer {
+                .Some(pipe)=>{
+                    let pending=try write_preview_batch(mut pipe,pairs,first,count)
+                    writer=.Some(move pipe)
+                    if pending is .Err(e) {fail e}
+                }
+                .None=>writer=.None
+            }
             let next=first+count
             let size=std.num.min(end-next,slots)
             // Only immutable images enter workers. Read the next batch on

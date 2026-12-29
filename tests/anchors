@@ -45,7 +45,7 @@ done
 # seeking backward from a last frame with another texture bound.
 ffmpeg -nostdin -v error -xerror -filter_threads 1 -f lavfi \
     -i 'testsrc2=size=288x192:rate=24:duration=1' -threads 1 -c:v png -pix_fmt rgb24 local.mov
-"$rea" decompose local.mov --bgra --cuts 0 -o warp >local-receipt
+"$rea" decompose local.mov --preview --bgra --cuts 0 -o warp >local-receipt
 jq -e '(.cuts==[0]) and any(.poses[]; (.pins16|length)>0) and
     all(.poses[]; (.pins16|length)==0 or (.motion.inliers==0 and .plate!=null))' warp/scene.json >/dev/null
 jq -e -s '.[0].shots[0].drawing as $d | .[0].frames as $f |
@@ -73,6 +73,7 @@ done < <(jq -r '[.poses|to_entries[]|select((.value.pins16|length)>0)|.key]|[las
 # A timed preview must use the same drawing, without the editor or lossless
 # movie. Confirm an independent BGR24 re-encode decodes identically.
 "$rea" code-remake warp -o draft --preview >preview
+cmp warp/drawing.mp4 draft/drawing.mp4
 jq -se '.[0].mode=="preview" and .[0].verified_base_frames==24 and
     .[0].exact_before_encode==.[1].uncorrected.matched_frames' preview quality >/dev/null
 test ! -e draft/editor && test ! -e draft/base.mov
@@ -95,10 +96,13 @@ test ! -e refused.png
 # Each held exposure still has its own mandatory expected digest.
 ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=160x96:r=24,loop=loop=5:size=1:start=0' \
     -frames:v 6 -threads 1 -pix_fmt yuv420p -c:v libx264 -crf 0 repeats.mp4
-"$rea" decompose repeats.mp4 --bgra --measure-only -o repeats >repeats.json
+"$rea" decompose repeats.mp4 --bgra --measure-only -o repeats --preview >repeats.json
 jq -e '.frames==6 and .plates==1 and .traced==0' repeats.json >/dev/null
 jq -e '[.frames[].base_sha256]|unique|length==1' repeats/breakdown.json >/dev/null
-"$rea" code-remake repeats -o held --preview >held.json
+"$rea" code-remake repeats --preview --output held >held.json
+cmp repeats/drawing.mp4 held/drawing.mp4
+if "$rea" code-remake repeats --preview -o duplicate --preview 2>err; then exit 1; fi
+test ! -e duplicate
 jq -e '.verified_base_frames==6 and .exact_before_encode==6' held.json >/dev/null
 jq '.frames[1].base_sha256=("9"*64)' repeats/breakdown.json >changed
 mv changed repeats/breakdown.json
@@ -119,6 +123,19 @@ done
 ffprobe -v error -show_entries stream=r_frame_rate,nb_frames,duration -of json quick/drawing.mp4 |
     jq -e '.streams|length==1 and .[0].r_frame_rate=="30000/1001" and .[0].nb_frames=="12" and
         .[0].duration=="0.400400"' >/dev/null
+"$rea" decompose fractional.mp4 --preview --native -o also-native >native.json
+cmp quick/drawing.mp4 also-native/drawing.mp4
+jq -e '.native_format=="yuv420p" and (.measure_only|not)' native.json >/dev/null
+"$rea" render also-native -o native.mov >/dev/null
+"$rea" verify fractional.mp4 native.mov --native | jq -e '
+    .exact and .matched_native_frames==12 and .matched_frames==12 and .timing_errors==0' >/dev/null
+for cmd in survey remake; do
+    if "$rea" "$cmd" fractional.mp4 --preview -o invalid 2>err; then exit 1; fi
+    test ! -e invalid
+done
+if "$rea" decompose variable.mp4 --preview -o invalid 2>err; then exit 1; fi
+grep -Fq 'constant-rate' err
+test ! -e invalid
 if "$rea" code-remake variable -o reject --preview 2>err; then exit 1; fi
 grep -Fq "constant-rate" err
 test ! -e reject

@@ -12,14 +12,19 @@ pub struct PreviewProof {
     pub exact_before_encode:u64
 }
 
-priv fn preview_writer(file:str,c:Clock) -> std.sys.PipeChild
-    needs {std.sys.Process} fails {bloodshot.Error} {
+priv fn preview_interval(c:Clock) -> u64 fails {bloodshot.Error} {
     checked_clock(c)?
     let step=exposure(c,0)?
     if c.width%2!=0 || c.height%2!=0 || c.aspect_x!=c.aspect_y || c.variable ||
         exposure(c,c.pts.len()-1)?!=step {
         fail bloodshot.err(.Cli,"preview needs an even, square-pixel constant-rate source. Use render --base for this clock")
     }
+    step
+}
+
+priv fn preview_writer(file:str,c:Clock) -> std.sys.PipeChild
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    let step=preview_interval(c)?
     let cmd=std.sys.command("ffmpeg")
     // Match the BGR24-to-H.264 conversion of the paired renderer. Use the
     // exact exposure as a fraction even on 30000/1001 and 24000/1001 rolls.
@@ -37,6 +42,16 @@ priv fn same_delivery_clock(a:Clock,b:Clock) -> bool {
         if !same_instant(a,a.pts[i]-a.pts[0],b,b.pts[i]-b.pts[0]) {return false}
     }
     true
+}
+
+priv fn finish_preview(move writer:std.sys.PipeChild,file:str,c:Clock)
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    let result=writer.close() catch {e=>fail bloodshot.err(.Encode,"preview close failed")}
+    if !(result.status is .Code {code:0u8}) {fail bloodshot.err(.Encode,"preview failed: ${result.stderr}")}
+    let output=probe(file)?
+    if output.codec!="h264" || output.format!="yuv420p" || !same_delivery_clock(c,output) {
+        fail bloodshot.err(.Verify,"encoded preview has the wrong picture format, size or timing")
+    }
 }
 
 pub fn drawing_preview(dir:str,file:str) -> PreviewProof
@@ -72,12 +87,7 @@ pub fn drawing_preview(dir:str,file:str) -> PreviewProof
             writer.write_all(pixels.view_of()) catch {e=>fail bloodshot.err(.Encode,"preview write failed at frame $i")}
         }
     } catch {e=>{writer.abort();fail e}}
-    let result=writer.close() catch {e=>fail bloodshot.err(.Encode,"preview close failed")}
-    if !(result.status is .Code {code:0u8}) {fail bloodshot.err(.Encode,"preview failed: ${result.stderr}")}
-    let output=probe(file)?
-    if output.codec!="h264" || output.format!="yuv420p" || !same_delivery_clock(film.rig.project.clock,output) {
-        fail bloodshot.err(.Verify,"encoded preview has the wrong picture format, size or timing")
-    }
+    finish_preview(move writer,file,film.rig.project.clock)?
     PreviewProof {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
-        frames:b.frames.len(),verified_base_frames:output.pts.len(),exact_before_encode:exact}
+        frames:b.frames.len(),verified_base_frames:b.frames.len(),exact_before_encode:exact}
 }

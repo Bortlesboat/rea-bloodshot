@@ -7,6 +7,7 @@ pub struct Import {
     pub book_title: str = ""
     pub scrub: bool = false
     pub measure_only: bool = false
+    pub preview: bool = false
     pub cuts: Vec<u64> = []
     pub sound: bool = false
     pub copy_aac: bool = false
@@ -163,7 +164,22 @@ priv fn analyze(dir: str, src: str, move clock: Clock, direct:bool, confirm:bool
     let sources=Vec.new_linear<bloodshot.VideoSource>()
     defer close_sources(move sources)
     let film=open_scene(dir,move project,mut sources)?
-    measure_scene(dir, mut film, mut video, samples, mut report, mut previews)?
+    let writer:Option<std.sys.PipeChild>=if options.preview {
+        .Some(preview_writer("$dir/drawing.mp4",film.rig.project.clock)?)
+    } else {.None}
+    measure_scene(dir, mut film, mut video, samples, mut report, mut previews, mut writer) catch {
+        e=>{
+            match move writer {
+                .Some(child)=>child.abort()
+                .None=>()
+            }
+            fail e
+        }
+    }
+    match move writer {
+        .Some(child)=>finish_preview(move child,"$dir/drawing.mp4",film.rig.project.clock)?
+        .None=>()
+    }
     let edit=0u64
     for j in 0..report.shots.len() {
         if edit>=transitions.len() {break}
@@ -193,6 +209,7 @@ pub fn decompose(path: str, output: str, options: Import)
     let (proposal,hash)=all {import_clock(src)?,file_digest(src)?}
     let (clock,confirm)=move proposal
     checked_clock(clock)?
+    if options.preview {let _=preview_interval(clock)?}
     if direct_candidate(src,clock,confirm) {
         let result=try import_attempt(src,output,clock.clone(),true,confirm,options,hash)
         match move result {

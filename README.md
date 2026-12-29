@@ -48,7 +48,8 @@ To try your own movie, substitute its path in `remake` and `verify`. Choose new 
 | --- | --- | --- |
 | Find cuts and motion | `./rea survey input.mp4 -o survey` | [Shot book](docs/production.md#read-the-shot-book) and `VIDEO.md` |
 | Measure an initial drawing | `./rea decompose input.mp4 --measure-only -o measure` | `report.html` and estimated correction sizes |
-| Preview that drawing | `./rea code-remake measure -o draft --preview` | Silent `drawing.mp4` for square-pixel, even-sized, constant-rate clips |
+| Get a preview with the import | `./rea decompose input.mp4 --measure-only --preview -o first` | Silent `first/drawing.mp4` for [square-pixel, even-sized, constant-rate clips](docs/production.md#review-an-uncorrected-mp4) |
+| Verify a fresh drawing | `./rea code-remake first -o draft --preview` | `draft/quality.json` and a new MP4 after checking every drawing against the project |
 | Preserve a take for editing | `./rea decompose input.mp4 -o take` | `scene.json`, key pictures and differences |
 | Compare before recovery | `./rea code-remake take -o comparison` | `base.mov` and `quality.json` |
 | Rebuild with authorized sound | `./rea remake input.mp4 --sound -o full` | `./rea verify input.mp4 full/master.mov --sound` |
