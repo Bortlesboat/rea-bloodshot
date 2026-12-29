@@ -1,0 +1,76 @@
+namespace rea
+
+// A judgeable first drawing. Never open the original movie, recovery
+// differences, the corrected editor or the sound track on this path.
+@derive(std.Json)
+pub struct PreviewProof {
+    pub mode:str="preview"
+    pub source_sha256:str
+    pub clock_sha256:str
+    pub frames:u64
+    pub verified_base_frames:u64
+    pub exact_before_encode:u64
+}
+
+priv fn preview_writer(file:str,c:Clock) -> std.sys.PipeChild
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    checked_clock(c)?
+    let step=exposure(c,0)?
+    if c.width%2!=0 || c.height%2!=0 || c.aspect_x!=c.aspect_y || c.variable ||
+        exposure(c,c.pts.len()-1)?!=step {
+        fail bloodshot.err(.Cli,"preview needs an even, square-pixel constant-rate source. Use render --base for this clock")
+    }
+    let cmd=std.sys.command("ffmpeg")
+    // Match the BGR24-to-H.264 conversion of the paired renderer. Use the
+    // exact exposure as a fraction even on 30000/1001 and 24000/1001 rolls.
+    cmd.args=["-nostdin","-n","-v","error","-xerror","-f","rawvideo","-pixel_format","bgra",
+        "-video_size","${c.width}x${c.height}","-framerate","${c.den}/$step","-i","-",
+        "-vf","format=bgr24","-an","-c:v","libx264","-pix_fmt","yuv420p","-crf","18",
+        "-movflags","+faststart","-f","mp4","file:$file"]
+    std.sys.spawn_stdin(cmd) catch {e=>fail bloodshot.err(.Encode,"cannot launch preview encoder")}
+}
+
+priv fn same_delivery_clock(a:Clock,b:Clock) -> bool {
+    if a.width!=b.width || a.height!=b.height || a.pts.len()!=b.pts.len() || b.aspect_x!=b.aspect_y ||
+        !same_instant(a,a.duration,b,b.duration) {return false}
+    for i in 0..a.pts.len() {
+        if !same_instant(a,a.pts[i]-a.pts[0],b,b.pts[i]-b.pts[0]) {return false}
+    }
+    true
+}
+
+pub fn drawing_preview(dir:str,file:str) -> PreviewProof
+    needs {std.sys.Fs,std.sys.Process,bloodshot.Host,ui.WindowHost} fails {bloodshot.Error} {
+    let p=load_project(dir)?
+    let b=load_breakdown(dir)?
+    check_pair(p,b)?
+    if !p.overlays.is_empty() {fail bloodshot.err(.Verify,"preview expects the original drawing. Use render --edit for overlays")}
+    let sources=Vec.new_linear<bloodshot.VideoSource>()
+    defer close_sources(move sources)
+    let film=open_scene(dir,move p,mut sources)?
+    let spec=viewport(film)?
+    let reader=bloodshot.SceneReader.open(film,spec)?
+    defer reader.close()
+    let cache=PlateCache {}
+    let work=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let pixels=Vec.filled(b.width*b.height*4,0u8)
+    let writer=preview_writer(file,film.rig.project.clock)?
+    let exact=0u64
+    try {
+        for i in 0..b.frames.len() {
+            cache.read(mut reader,mut film,i,mut work,mut pixels)?
+            let hash=digest(pixels.view_of())
+            if hash!=b.frames[i].base_sha256 {fail bloodshot.err(.Verify,"drawing changed at frame $i")}
+            if hash==b.frames[i].source_sha256 {exact+=1}
+            writer.write_all(pixels.view_of()) catch {e=>fail bloodshot.err(.Encode,"preview write failed at frame $i")}
+        }
+    } catch {e=>{writer.abort();fail e}}
+    let result=writer.close() catch {e=>fail bloodshot.err(.Encode,"preview close failed")}
+    if !(result.status is .Code {code:0u8}) {fail bloodshot.err(.Encode,"preview failed: ${result.stderr}")}
+    let output=probe(file)?
+    if output.codec!="h264" || output.format!="yuv420p" || !same_delivery_clock(film.rig.project.clock,output) {
+        fail bloodshot.err(.Verify,"encoded preview has the wrong picture format, size or timing")
+    }
+    PreviewProof {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
+        frames:b.frames.len(),verified_base_frames:output.pts.len(),exact_before_encode:exact}
+}

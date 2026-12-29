@@ -26,7 +26,7 @@ The [per-clip ledger](benchmarks/transitions.jsonl) binds each test to a SHA-256
 
 Count a hard cut only on the labeled frame. Count a gradual edit once inside its inclusive labeled interval, consuming the nearest available boundary. The proposed span in `cadence.json` instead has an exclusive stop. All 22 gradual edits registered. Seventeen hit the labeled midpoint exactly. Three were one frame early and two were one frame late. All 66 short clips had identical shot starts and cadence records in survey and full picture measurement. Run `./tests/soft-cuts` for a self-contained test of both paths including manual decisions, an explicit threshold, a returning pulse and a pan.
 
-All nine extra detections and three missing boundaries on the longer films were on the 4,693-frame LLM lesson. Providing its own Bloodshot shot map recovered all 18 intended cuts. That assisted pass is excluded from the automatic scores. Neighboring clips share imagery, particularly the three edits of each moving sequence. These counts cannot predict performance on unrelated live action.
+On all nine longer films, the full picture pass also reproduced the survey's shot starts and cadence records. All nine extra detections and three missing boundaries were on the 4,693-frame LLM lesson. Providing its own Bloodshot shot map recovered all 18 intended cuts. That assisted pass is excluded from the automatic scores. Neighboring clips share imagery, particularly the three edits of each moving sequence. These counts cannot predict performance on unrelated live action.
 
 ## Production workflow, 28–29 December 2026
 

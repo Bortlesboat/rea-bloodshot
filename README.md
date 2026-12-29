@@ -64,6 +64,7 @@ This is a clean-room reimplementation of the local reconstruction workflow descr
 | Import a Bloodshot timeline | `./rea direct films/llm/source --shot-map > lesson.json` | [Keep authored cuts and beat names](docs/production.md#reuse-the-authored-timeline) with `survey --shot-map lesson.json`. |
 | Edit exact cut positions | `./rea survey input.mp4 --scrub -o trim` | Open `cuts.html` offline to inspect every exposure. [Download the edit list and reimport it](docs/production.md#edit-the-cuts). |
 | Measure a reconstruction | `./rea decompose input.mp4 --measure-only -o measure` | A native scene, measured correction costs and visual report. Reimport to recover the source pixels. |
+| Watch the drawing quickly | `./rea code-remake measure -o draft --preview` | Silent `drawing.mp4` with verified pre-encode hashes. Use a constant-rate, even-sized source with square pixels. For [variable-rate input](docs/production.md#review-an-uncorrected-mp4) use `./rea render measure --base -o drawing.mov`. |
 | Compare a first drawing | `./rea code-remake take -o comparison` | Watch `base.mov`. Use `uncorrected` in `quality.json` for that drawing. Inspect `editor` for the [separate correction costs](docs/production.md#what-happens-when-tracking-fails). |
 | Make a recoverable take | `./rea decompose input.mp4 -o take` | Everything required to regenerate the master. |
 | Make a lossless master | `./rea remake input.mp4 --sound -o take` | The take plus a verified master with authorized audio. |

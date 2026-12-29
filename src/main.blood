@@ -55,7 +55,7 @@ priv const HELP: str = """
       rea diagnose REFERENCE CANDIDATE -o OUT [--project TAKE] [--track ID | --ink RRGGBB[:tolerance]] [--sound] [--reference-srt FILE --candidate-srt FILE] [--limit 1..30] [--spacing FRAMES] [--standalone]
       rea summary PROJECT
       rea timeline PROJECT -o OUT
-      rea code-remake PROJECT -o OUT
+      rea code-remake PROJECT -o OUT [--preview]
       rea frames PROJECT -o OUT [--at FRAMES | --times SECONDS | --every STEP | --all]
       rea tiles PROJECT -o OUT [frame selection] [--grid] [--columns N] [--size EDGE]
       rea lettering PROJECT -o OUT
@@ -389,14 +389,24 @@ pub fn run(args: Vec<str>) -> u8
         "frames" | "tiles" => sample_pictures(args)?
         "code-remake" => {
             if args[1]=="--help" || args[1]=="-h" {
-                bloodshot.measure_stdout("rea code-remake PROJECT -o OUT\nBuild the editable timeline and the uncorrected Bloodshot base.\n")?
+                bloodshot.measure_stdout("rea code-remake PROJECT -o OUT [--preview]\nBuild the editable timeline and the uncorrected Bloodshot base.\nUse --preview for a silent drawing.mp4 only. Requires even dimensions, square pixels and constant frame duration.\n")?
                 return 0
             }
-            if args.len()!=4 || (args[2]!="-o" && args[2]!="--output") {fail usage("code-remake needs PROJECT -o OUT")}
+            let preview=args.len()==5 && args[4]=="--preview"
+            if (!preview && args.len()!=4) || (args[2]!="-o" && args[2]!="--output") {
+                fail usage("code-remake needs PROJECT -o OUT [--preview]")
+            }
             let out=args[3]
             let _=output_parent(out)?
             std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new output '$out'")}
             errdefer {std.sys.Fs.remove_tree(out) ?? ()}
+            if preview {
+                let quality=drawing_preview(args[1],"$out/drawing.mp4")?
+                let receipt=std.json.encode(quality)
+                bloodshot.write_text_file("$out/quality.json",receipt)?
+                bloodshot.measure_stdout("$receipt\n")?
+                return 0
+            }
             let proof=timeline(args[1],"$out/editor")?
             let base=render(Render {dir:args[1].clone(),out:"$out/base.mov",mode:.Base})?
             let editor=EditorQuality {exact_before_detail:proof.matched_before_detail,

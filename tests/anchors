@@ -70,9 +70,41 @@ while read -r n; do
     ffmpeg -nostdin -v error -i "warp-$n.png" -pix_fmt bgra -f hash -hash sha256 - |
         grep -Fix "sha256=$(sed -n "$((n+1))p" local-expected)" >/dev/null
 done < <(jq -r '[.poses|to_entries[]|select((.value.pins16|length)>0)|.key]|[last,first]|unique|reverse[]' warp/scene.json)
+# A timed preview must use the same drawing, without the editor or lossless
+# movie. Confirm an independent BGR24 re-encode decodes identically.
+"$rea" code-remake warp -o draft --preview >preview
+jq -se '.[0].mode=="preview" and .[0].verified_base_frames==24 and
+    .[0].exact_before_encode==.[1].uncorrected.matched_frames' preview quality >/dev/null
+test ! -e draft/editor && test ! -e draft/base.mov
+ffmpeg -nostdin -v error -xerror -i remake/base.mov -pix_fmt bgr24 -f rawvideo - |
+    ffmpeg -nostdin -v error -xerror -f rawvideo -pix_fmt bgr24 -s 288x192 -r 24 -i - \
+        -c:v libx264 -pix_fmt yuv420p -crf 18 expected.mp4
+"$rea" verify expected.mp4 draft/drawing.mp4 --bgra |
+    jq -e '.exact and .matched_frames==24 and .timing_errors==0' >/dev/null
+jq '.frames[4].base_sha256=.frames[0].base_sha256' warp/breakdown.json >changed
+mv changed warp/breakdown.json
+if "$rea" code-remake warp -o changed-draft --preview 2>err; then exit 1; fi
+grep -q 'drawing changed at frame 4' err
+test ! -e changed-draft
 jq '.poses[1].pins16=[0,0]' take/scene.json >invalid
 mv invalid take/scene.json
 if "$rea" frame take 1 --base -o refused.png 2>err; then exit 1; fi
 grep -q 'invalid plate mesh' err
 test ! -e refused.png
+# Preserve rational rates in the lightweight delivery and fail cleanly
+# when an MP4 preview would silently retime a variable picture clock.
+ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=160x96:r=30000/1001' \
+    -frames:v 12 -threads 1 -c:v libx264 -pix_fmt yuv420p fractional.mp4
+ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=160x96:r=24' -frames:v 10 \
+    -vf 'setpts=PTS+gte(N\,5)*2' -fps_mode passthrough -threads 1 -c:v libx264 variable.mp4
+for m in fractional variable; do
+    "$rea" decompose "$m.mp4" --bgra --measure-only -o "$m" >"$m.json"
+done
+"$rea" code-remake fractional -o quick --preview | jq -e '.verified_base_frames==12' >/dev/null
+ffprobe -v error -show_entries stream=r_frame_rate,nb_frames,duration -of json quick/drawing.mp4 |
+    jq -e '.streams|length==1 and .[0].r_frame_rate=="30000/1001" and .[0].nb_frames=="12" and
+        .[0].duration=="0.400400"' >/dev/null
+if "$rea" code-remake variable -o reject --preview 2>err; then exit 1; fi
+grep -Fq "constant-rate" err
+test ! -e reject
 echo 'PASS  moving texture reacquires bounded keys, keeps cuts, reuses stills, warps local motion and recovers every frame'

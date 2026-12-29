@@ -50,7 +50,7 @@ The reference can ask a [video model](https://github.com/JuneYaooo/rea-video/blo
 
 | Upstream operation | Rea for Bloodshot | Boundary |
 | --- | --- | --- |
-| `code-remake` | Produce a Bloodshot editor, uncorrected movie and quality evidence. [Sampled discs and translucent silhouettes](production.md#edit-a-subject-behind-a-post) retain editable fills in Blood. | An exact replay may still need corrections. A fitted outline can only predict the part hidden behind a post. |
+| `code-remake` | Produce a Bloodshot editor, uncorrected movie and quality evidence. Use `--preview` for a silent MP4 of the uncorrected drawing. [Sampled discs and translucent silhouettes](production.md#edit-a-subject-behind-a-post) retain editable fills in Blood. | An exact replay may still need corrections. A fitted outline can only predict the part hidden behind a post. |
 | `compare` | Compare every available exposure, display hashes, native planes when requested by the source format, image error, sampled SSIM and optional ink bounds. `diagnose` links crops to shot, track, caption and sound evidence. | A shift or overlap can suggest a cause. Confirm it with an edit and another render. |
 | `drive` | Select a fitted track, a reviewed actor or a Bloodshot motion path. Place timed artwork, transfer hue, relight a fill or pin a prop. Require a verified mask for textured replacements. | No automatic depth recovery or generative inpainting. Supply hidden surfaces explicitly. A patch proof cannot establish artistic intent. |
 | `models` | Inspect local pins, adapters and cached speech models. Fetching speech weights is explicit. | No paid generation catalog. |

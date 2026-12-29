@@ -216,6 +216,16 @@ The mesh uses even canvases from 128 × 96 through 4,096 pixels per edge with at
 
 Use `.shots[].drawing` in `breakdown.json` or `production.json` for the counts of key pictures, frames using a later key, global fits, local fits and exact drawings. `held_on_change` counts identical successive drawings when the original changed within a shot. `worst_frame` is the first frame with the highest mean absolute BGRA error in that shot. Older takes can lack this field.
 
+### Review an uncorrected MP4
+
+```sh
+./rea decompose input.mp4 --measure-only --bgra -o measure
+./rea code-remake measure -o draft --preview
+./rea compare input.mp4 draft/drawing.mp4 -o scores
+```
+
+The fast path accepts even-sized, square-pixel footage with constant frame duration. Use `render --base` for a different picture clock. Rea checks each native drawing against `base_sha256` as it streams to the H.264 encoder. It checks output dimensions, codec and every presentation time. `draft/quality.json` records the number equal to the original **before** compression. `scores/frames.json` measures the decoded delivery. This path skips overlays, recovery files, sound and the portable timeline. Use a fresh output directory. A modified drawing fails the hash check. For deliberate changes use `render --edit`.
+
 ## Direct the shot
 
 For a single file you can open on another device, start with a recoverable take. Blood packages the original first, key and last pictures. The browser uses local JavaScript to navigate and export your decisions.
