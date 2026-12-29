@@ -206,7 +206,7 @@ priv fn capsule_export(root:str,book:Production,b:Breakdown,r:Revisions,o:BookAr
     errdefer {std.sys.Fs.remove_tree(tmp) ?? ()}
     bloodshot.write_text_file("$tmp/video_breakdown.json",std.json.encode_pretty(doc))?
     bloodshot.write_text_file("$tmp/capsule_draft.json",std.json.encode_pretty(meta))?
-    if include {export_index(root,"$tmp/evidence",book,b,r)?}
+    if include {export_index(root,"$tmp/evidence",book,b,r,"")?}
     commit_folder(tmp,o.out)?
     bloodshot.measure_stdout("{\"segments\":$count,\"preview\":true,\"source_evidence\":$include}\n")?
 }

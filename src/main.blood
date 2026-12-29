@@ -37,7 +37,7 @@ priv const HELP: str = """
       rea remake-run PROJECT PLAN [-o BUILD] [--workers 1..8] [--cache DIR] [--resume DIR] [--dry-run]
       rea assemble PROJECT BUILD -o MASTER.mov [--silent]
       rea cues CAPTIONS.srt
-      rea index PROJECT -o PACKAGE [--review FILE]
+      rea index PROJECT -o PACKAGE [--review FILE] [--source ORIGINAL]
       rea track PROJECT (--ink RRGGBB | --roi X,Y,W,H) -o OUT [--help]
       rea drive PROJECT (--track ID | --path FILE) (--art FILE | --paint RRGGBB) -o OUT [--help]
       rea bind PROJECT BINDING.json -o PATCH.mov
@@ -271,7 +271,7 @@ priv fn command_help(cmd:str) -> Option<str> {
         "compare"=>"Compare decoded frames and timing. --ink adds color bounds. Use verify to check the final master."
         "report"=>"Recheck representative pictures against the stored evidence and write a self-contained comparison. --frame adds an exact frame index. Use verify to check every frame."
         "audit"=>"Check flashes, holds, cadence and optional sound. --strict treats black edges, low light and frozen frames as errors."
-        "index"=>"Export VIDEO.md and full-size stills. A review may change keys and labels within the existing cuts."
+        "index"=>"Export VIDEO.md and full-size stills. Use --review FILE to change keys and labels within the existing cuts. Add --source ORIGINAL for new pictures from a measurement-only take."
         "render"=>"Render the verified master. --base shows the uncorrected scene. --edit allows deliberate changes. Use a new destination."
         "verify"=>"Check every presentation interval and decoded frame. Use --sound for sample timing and PCM, --aac for retained AAC packets or --patch to verify a source-over edit."
         "frame"=>"Export a single zero-based frame as PNG at the project resolution."
@@ -376,11 +376,20 @@ pub fn run(args: Vec<str>) -> u8
             bloodshot.measure_stdout("${std.json.encode(cues)}\n")?
         }
         "index" => {
-            if (args.len()!=4 && (args.len()!=6 || args[4]!="--review")) || args[2]!="-o" {
-                fail usage("index PROJECT -o PACKAGE [--review FILE]")
+            if args.len()<4 || args[2]!="-o" {
+                fail usage("index PROJECT -o PACKAGE [--review FILE] [--source ORIGINAL]")
             }
-            let marks=if args.len()==6 {args[5].clone()} else {""}
-            index_take(args[1],args[3],marks)?
+            let marks=""
+            let source=""
+            let i=4u64
+            while i<args.len() {
+                let v=flag_value(args,i)?
+                if args[i]=="--review" && marks.is_empty() {marks=move v}
+                else if args[i]=="--source" && source.is_empty() {source=move v}
+                else {fail usage("unknown or repeated index option '${args[i]}'")}
+                i+=2
+            }
+            index_with_roles(args[1],args[3],marks,Map.new(),source)?
         }
         "stage" => return workbench(args)?
         "lettering" => {

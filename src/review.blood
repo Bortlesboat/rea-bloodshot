@@ -253,7 +253,7 @@ priv fn survey_reader(src:str,want:Vec<u64>,subset:bool) -> std.sys.IoChild
     }
 }
 
-priv fn survey_stills(dir:str,src:str,review:Review,c:Clock) -> Vec<Appearance>
+priv fn survey_stills(dir:str,src:str,review:Review,c:Clock,expected:Vec<Frame>) -> Vec<Appearance>
     needs {std.sys.Process,std.sys.Fs} fails {bloodshot.Error} {
     let looks=Vec.with_capacity<Appearance>(review.shots.len())
     let want=selections(review,c.pts.len())
@@ -275,6 +275,9 @@ priv fn survey_stills(dir:str,src:str,review:Review,c:Clock) -> Vec<Appearance>
             // One exposure can supply several roles in a short shot.
             if next<want.len() && want[next]==i {
                 let pixels=pending.view_of()[0..n]
+                if !expected.is_empty() && digest(pixels)!=expected[i].source_sha256 {
+                    fail bloodshot.err(.Verify,"storyboard source differs at frame $i")
+                }
                 let picture=png(pixels,c.width,c.height)
                 while next<want.len() && want[next]==i {
                     if next%3==1 {looks.push(appearance(pixels,c.width,c.height))}
@@ -306,7 +309,7 @@ pub fn survey(path:str,output:str,options:Import) -> Review
         bloodshot.write_text_file("$dir/review.json", std.json.encode_pretty(review))?
         if options.scrub {write_cut_editor(dir,src,review,clock,samples)?}
     } else {
-        let looks=survey_stills(dir,src,review,clock)?
+        let looks=survey_stills(dir,src,review,clock,[])?
         let images=boards(dir,review,clock,true)?
         notebook(dir,src,clock,review,samples,looks,images,options,transitions)?
     }

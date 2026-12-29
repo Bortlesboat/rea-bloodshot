@@ -9,7 +9,7 @@ Run these commands from the checkout root. Use fresh output names when trying a 
 | Goal | Command | Keep |
 | --- | --- | --- |
 | Read the film | `./rea survey input.mp4 -o survey` | Open [`notebook.html`](production.md#read-the-shot-book). It includes key pictures, shot timing and motion peaks. Use `--marks-only` for timing and cuts alone. |
-| Update a shot book | `./rea index take -o book --review notes.json` | A portable `VIDEO.md` package with the selected full-size stills. The cut list stays fixed. |
+| Update a shot book | `./rea index take -o book --review notes.json` | A portable `VIDEO.md` package with the selected full-size stills. The cut list stays fixed. [Use `--source` for new stills](production.md#change-a-key-without-storing-a-recovery-stream) on a measurement-only take. |
 | Import a Bloodshot timeline | `./rea direct films/llm/source --shot-map > lesson.json` | [Keep authored cuts and beat names](production.md#reuse-the-authored-timeline) with `survey --shot-map lesson.json`. |
 | Edit exact cut positions | `./rea survey input.mp4 --scrub -o trim` | Open `cuts.html` offline to inspect every exposure. [Download the edit list and reimport it](production.md#edit-the-cuts). |
 | Measure a reconstruction | `./rea decompose input.mp4 --measure-only -o measure` | A native scene, measured correction costs and visual report. Reimport to recover the source pixels. |

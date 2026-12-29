@@ -83,7 +83,7 @@ priv fn print_book(root:str,book:Production,b:Breakdown,c:Clock,r:Revisions,o:Bo
     defer {std.sys.Fs.remove_tree(tmp) ?? ()}
     print_fonts(o.font)?
     let images="$tmp/study"
-    export_index(root,images,book,b,r)?
+    export_index(root,images,book,b,r,o.source)?
     let file="$tmp/print.pdf"
     let pages=print_pages(book,b,c,r,o,images,file,speech)?
     let sha256=file_digest(file)?

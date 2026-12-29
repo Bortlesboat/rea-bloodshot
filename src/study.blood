@@ -72,7 +72,7 @@ priv fn study_book(root:str,out:str,p:Project,b:Breakdown,o:StudyOptions,mut rec
     fails {bloodshot.Error} {
     let book=plan_hints(root,p,b)?
     let r=revisions(root,b,book,o.reviewed)?
-    export_index(root,out,book,b,r)?
+    export_index(root,out,book,b,r,"")?
     study_times(root,out,book,b)?
     let transcript=study_words(root,out,b,o,mut record)?
     let spoken=dialogue(transcript,b,p.clock,book)?
@@ -85,7 +85,7 @@ priv fn study_book(root:str,out:str,p:Project,b:Breakdown,o:StudyOptions,mut rec
     if !o.ocr.is_empty() {record.insert("ocr",study_ocr(root,out,p,b,book,r,o,mut extras)?)}
     let prefs=BookArgs {command:"study",title:o.title.clone(),dpi:o.dpi,font:o.font.clone()}
     review_page(out,book,b,p.clock,r,"pictures",prefs,spoken,extras)?
-    let (events,_)=moment_package(root,"$out/story",b,p.clock,book,r,false,spoken)?
+    let (events,_)=moment_package(root,"$out/story",b,p.clock,book,r,false,spoken,"")?
     record.insert("review",as_field(StudyReview {shots:book.shots.len(),reviews:r.ledger.history.len()})?)
     record.insert("events",as_field(events)?)
     if o.pdf {

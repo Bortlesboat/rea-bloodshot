@@ -120,7 +120,50 @@ for shots in 256 257; do
     cmp expected.sha actual.sha
 done
 echo 'PASS  all 768 sparse and 771 sequential storyboard pictures match their source frames'
-rm "$src" take/master.mov
+# Regenerate the three picture roles in one verified pass, even when an
+# interior frame has no correction stream and the original has moved.
+mv "$src" original.mov
+sha256sum compact/{breakdown,review,production,scene}.json compact/frames/* >compact.sha
+jq '.shots[1].key=5' notes.json >select.json
+rea index compact -o from-file --review select.json --source original.mov
+rea correct compact s1 --set key=5 --source original.mov -o manual
+rea review compact --reader text -o questions
+jq '.answers[1].changes={"key":5}' questions/review_answers.json >picks.json
+rea apply-review compact picks.json --source original.mov -o decisions
+rea videomd compact --reviewed decisions --source original.mov -o portable
+rea review compact --reviewed decisions --source original.mov --reader pictures -o album
+rea moments compact --reviewed decisions --source original.mov --pictures -o story
+rea pdf compact --reviewed decisions --source original.mov -o shots.pdf
+test -s shots.pdf
+for out in from-file manual decisions portable album; do
+    cmp take/frames/2-last.png "$out/frames/2-key.png"
+    cmp take/frames/1-key.png "$out/frames/1-key.png"
+done
+cmp take/frames/2-last.png story/frames/f5.png
+reject correct compact s1 --set key=5
+grep -q -- '--source' err
+reject correct compact s1 --set key=5 --source original.mov --source original.mov
+reject review compact --source original.mov --reader text
+reject review compact --source original.mov --reader video
+reject moments compact --source original.mov
+reject memory compact --source original.mov
+reject index compact --source original.mov --source original.mov
+# A container with exactly the same decoded pixels must still fail.
+cp original.mov changed.mov
+printf 'unapproved' >>changed.mov
+reject pdf compact --reviewed decisions --source changed.mov
+grep -q -- 'original file' err
+reject index compact --source changed.mov
+grep -q -- 'original file' err
+cp -R compact forged
+jq '.frames[5].source_sha256=.frames[0].source_sha256' compact/breakdown.json >forged/breakdown.json
+reject apply-review forged picks.json --source original.mov
+grep -q -- 'differs at frame 5' err
+reject moments forged --reviewed decisions --source original.mov --pictures
+grep -q -- 'differs at frame 5' err
+sha256sum --check --quiet compact.sha
+echo 'PASS  explicit original, variable clock, all picture roles, alternate keys and altered input refusal'
+rm original.mov take/master.mov
 sha256sum take/{breakdown,review,production,scene}.json take/frames/* >original.sha
 jq '.shots[0].key=null | .shots[1].key=5 | .shots[2].key=11' notes.json >edit.json
 rea index take -o export --review edit.json

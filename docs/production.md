@@ -90,7 +90,7 @@ The book is a static page written in Blood. It displays escaped reviewer notes a
 ./rea videomd revised --check
 ```
 
-The first step runs entirely in the native workflow. It copies existing stills into the new folder. If you change a key to a new interior frame, Rea renders that picture from the take, with no original movie or exported master required. A measurement-only take can use its stored opening, closing and key pictures. A different cut list requires a new import. The second step uses the optional Studio validator installed by `setup-tools`. It checks both types of package, including shot ranges, keys and local files.
+The first step runs entirely in the native workflow. It copies existing stills into the new folder. If you change a key to a new interior frame, Rea renders that picture from the take, with no original movie or exported master required. A measurement-only take can use its stored opening, closing and key pictures. For a new frame, [supply the original](#change-a-key-without-storing-a-recovery-stream). A different cut list requires a new import. The second step uses the optional Studio validator installed by `setup-tools`. It checks both types of package, including shot ranges, keys and local files.
 
 ## Rebuild a comparison
 
@@ -273,6 +273,19 @@ Both `./rea clean-paths take -o measures` and `./rea provenance input.mp4` run i
 Use `--reader text` to omit pictures, `pictures` for local stills or `video` for a local proxy with available sound. Answer only what you can support. Cite a contact, gaze change, hold, occlusion or payoff at its visible frame. Title, key, story role, camera, method, origin and certainty are editable. No editor name is inferred. The browser keeps edits in memory until you export. A change carries the revision of the affected shot. Reusing an out-of-date answer, merging contradictory answers or editing the saved history by hand fails.
 
 Change shot boundaries by editing the import review and reimporting. Start at zero, increase each subsequent start, and place keys inside their shot. Removing a key asks Rea to choose a representative. After a recut, verify previous judgments again. To keep preferences local use `./rea prefs --workspace production reader pictures` and pass the same workspace to review or planning. Use `./rea memory take --reviewed reviewed` to inspect the history for that take.
+
+### Change a key without storing a recovery stream
+
+A `--measure-only` take keeps each shot's first, chosen and last frame. Choosing another interior frame needs the original file. Pass it explicitly to the command that writes pictures. This example picks frame 5 from a clip with at least seven frames, using one shot.
+
+```sh
+./rea decompose input.mp4 --measure-only --cuts 0 -o compact
+./rea correct compact s0 --set key=5 --source input.mp4 -o revised
+./rea pdf compact --reviewed revised --source input.mp4 -o revised.pdf
+./rea moments compact --reviewed revised --pictures --source input.mp4 -o moments
+```
+
+Use `--source` with `index`, `apply-review`, `correct`, `review --reader pictures`, `moments --pictures`, `videomd -o DIR` or `pdf`. Rea never follows a filename recorded by another editor. It verifies the file's SHA-256 and clock, compares each selected frame's decoded pixels with its import hash and checks the file again before publishing. Moving the original is fine. A re-encode, changed timing or even a metadata edit fails. The source is read locally. The project and its saved pictures stay unchanged. The new package can include full-resolution stills, so share it only with people authorized to see them.
 
 ## Separate measurements from editorial judgment
 

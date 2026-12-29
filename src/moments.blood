@@ -119,7 +119,7 @@ priv fn story_text(mut text:str,line:StoryRow,events:Vec<Moment>,pictures:bool) 
     }
 }
 
-priv fn moment_package(root:str,out:str,b:Breakdown,c:Clock,book:Production,r:Revisions,pictures:bool,spoken:Vec<Vec<Moment>>)
+priv fn moment_package(root:str,out:str,b:Breakdown,c:Clock,book:Production,r:Revisions,pictures:bool,spoken:Vec<Vec<Moment>>,source:str)
     -> (u64,u64) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
     let _=prepare(out)?
     let data=StoryBook {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone()}
@@ -148,13 +148,16 @@ priv fn moment_package(root:str,out:str,b:Breakdown,c:Clock,book:Production,r:Re
     let picks:Vec<u64>=[]
     if pictures {
         for i in 0..keep.len() {if keep[i] {picks.push(i)}}
-        let src=member(root,"master.mov")?
-        require_alignment(c,probe(src)?,"master")?
+        let original=!source.is_empty()
+        let src=if original {editor_source(source,b)?} else {member(root,"master.mov")?}
+        if !original {require_alignment(c,probe(src)?,"master")?}
         let opt=Picks {output:"$out/frames"}
         let area=window_of("",c)?
         let index=ContactIndex {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
             time_base:[c.num,c.den],raster:[b.width,b.height],crop:[0,0,b.width,b.height],grid_tenths:false}
-        let _=collect_pictures(c,b,opt,picks,src,area,false,mut index)?
+        let subset=original && !picks.is_empty() && picks.len()<=768 && picks.len()<b.frames.len()
+        let _=collect_pictures(c,b,opt,picks,src,area,subset,mut index)?
+        if original {confirm_source(src,b)?}
     }
     bloodshot.write_text_file("$out/moments.json",std.json.encode_pretty(data))?
     bloodshot.write_text_file("$out/moments.md",text)?
