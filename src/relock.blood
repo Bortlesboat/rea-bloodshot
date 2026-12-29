@@ -71,6 +71,30 @@ priv fn renew(c:Clock,samples:Vec<Vec<u8>>,start:u64,stop:u64,mut keys:Vec<u64>)
     }
 }
 
+// A stationary background can earn a high tracking score even when a
+// foreground object moves. Require a quiet majority and a localized change.
+// A full-frame fade, a pan or an isolated noisy pixel is not enough.
+priv fn stationary_foreground(c:Clock,m:Motion,base:[u8],sample:[u8]) -> bool {
+    if base.len()!=PROBE_POINTS*2 || sample.len()!=base.len() {return false}
+    // Bound the displacement of every point by the center translation
+    // plus the maximum scale and angular movement at a corner.
+    let w=c.width.to_f64()
+    let h=c.height.to_f64()
+    let radius=0.5*std.f64.sqrt(w*w+h*h)
+    let turn=m.angle.abs()*(std.f64.PI/180.0)
+    if m.x.abs()+m.y.abs()+radius*((m.zoom-1.0).abs()+turn)>1.0 {return false}
+    let quiet=0u64
+    let changed=0u64
+    for i in 0..PROBE_POINTS {
+        let j=i*2
+        let dy=(base[j].to_i64()-sample[j].to_i64()).unsigned_abs()
+        let dc=(base[j+1].to_i64()-sample[j+1].to_i64()).unsigned_abs()
+        if dy+dc<=6 {quiet+=1}
+        if dy*3+dc>=80 {changed+=1}
+    }
+    quiet*2>=PROBE_POINTS && changed*50>=PROBE_POINTS
+}
+
 priv fn requested_keys(p:Project,samples:Vec<Vec<u8>>) -> Vec<u64> {
     let keys:Vec<u64>=[]
     for j in 0..p.plates.len() {
@@ -82,7 +106,8 @@ priv fn requested_keys(p:Project,samples:Vec<Vec<u8>>) -> Vec<u64> {
         while stop<p.poses.len() && p.poses[stop].plate==.Some(j) {
             let pose=p.poses[stop]
             if pose.separated || pose.drawing.is_some() {free=false;break}
-            if stop!=start && (pose.motion.inliers<8 || pose.motion.confidence<0.55) {weak+=1}
+            if stop!=start && (pose.motion.inliers<8 || pose.motion.confidence<0.55 ||
+                stationary_foreground(p.clock,pose.motion,samples[start].view_of(),samples[stop].view_of())) {weak+=1}
             stop+=1
         }
         if free && weak*4>=stop-start {renew(p.clock,samples,start,stop,mut keys)}
@@ -175,4 +200,27 @@ test "a confident camera or separated art keeps its existing key" {
     for i in 1..keys.len() {assert keys[i]>=keys[i-1]+5}
     p.poses[4].separated=true
     assert requested_keys(p,photos)==p.plates
+}
+
+test "a stationary background does not hide a sustained foreground change" {
+    let c=Clock {width:384,height:216,codec:"h264",format:"yuv420p",num:1,den:24,pts:[],duration:24,variable:false}
+    let samples:Vec<Vec<u8>>=[]
+    let poses:Vec<Pose>=[]
+    for i in 0..24u64 {
+        c.pts.push(i.to_i64())
+        let sample=Vec.filled(PROBE_POINTS*2,100u8)
+        if i>=12 {
+            for j in 100..165 {sample[j*2]=210u8}
+        }
+        samples.push(move sample)
+        poses.push(Pose {plate:.Some(0),motion:Motion {x:0.08,confidence:0.95,inliers:75}})
+    }
+    let p=Project {clock:move c,cuts:[0],plates:[0],poses:move poses}
+    assert requested_keys(p,samples)==[0u64,12]
+    for i in 0..24u64 {p.poses[i].motion.x=3.0}
+    assert requested_keys(p,samples)==[0u64]
+    assert !stationary_foreground(p.clock, Motion {}, [], samples[0].view_of())
+    let noise=samples[0].clone()
+    noise[6]=0u8
+    assert !stationary_foreground(p.clock,Motion {},samples[0].view_of(),noise.view_of())
 }

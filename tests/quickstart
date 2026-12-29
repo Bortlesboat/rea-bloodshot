@@ -3,7 +3,18 @@
 set -Eeuo pipefail
 umask 077
 root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
-scratch="$(mktemp -d "$root/target/start.XXXXXXXX")"
+destination=
+parent="$root/target"
+if [[ $# == 2 && $1 == --keep-transit && $2 == *.mp4 ]]; then
+    parent=$(cd -P -- "$(dirname -- "$2")" && pwd)
+    destination="$parent/${2##*/}"
+    [[ ! -e $destination && ! -L $destination ]] || { echo "Use a new MP4 path." >&2; exit 2; }
+elif (( $# )); then
+    echo "Usage: ./tests/quickstart [--keep-transit NEW.mp4]"
+    if [[ $# == 1 && $1 == --help ]]; then exit 0; fi
+    exit 2
+fi
+scratch="$(mktemp -d "$parent/start.XXXXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 awk '/^### Run the included example$/{in_section=1;next}
@@ -27,3 +38,24 @@ jq -e '.exact and .matched_frames==96 and .timing_errors==0' target/first-take/v
 test -s target/first-take/report.html
 test -s target/first.png
 echo 'PASS  README example, 4 shots, 96 verified frames and one still'
+
+# Lossy edges can turn a moving foreground into a stationary key. Check
+# the initial drawing independently of the lossless result above.
+. "$root/scripts/environment"
+ffmpeg -nostdin -v error -xerror -i target/transit.rgb.mov -map 0:v:0 -an \
+    -vf scale=out_color_matrix=bt709:out_range=tv -c:v libx264 -pix_fmt yuv420p \
+    -crf 12 -threads:v 1 -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+    -color_range tv -movflags +faststart Transit.mp4
+./rea decompose Transit.mp4 --measure-only --bgra -o motion >motion.json
+jq -e '.frames==96 and .shots==4 and .plates<=6' motion.json >/dev/null
+jq -e '
+    [.shots[].start]==[0,24,48,72] and
+    ([.shots[].drawing.held_on_change]|add)<=2 and
+    .shots[2].drawing.plate_frames==0 and .shots[2].drawing.mean_bgra_error<2
+' motion/breakdown.json >/dev/null
+echo 'PASS  compressed Transit, four shots and a drawn foreground behind a grille'
+if [[ -n $destination ]]; then
+    chmod 400 Transit.mp4
+    ln -T -- Transit.mp4 "$destination"
+    sha256sum -- "$destination"
+fi

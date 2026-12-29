@@ -300,3 +300,29 @@ test "palette approximation cannot turn a blended circle into binary stripes" {
     assert d.fitted && d.shapes.len()==1 && d.shapes[0].kind=="circle"
     assert d.shapes[0].diameter==0
 }
+
+test "supported edge colors remove false flecks without losing a sharp mark" {
+    let w=32u64
+    let h=16u64
+    let ink=0xa000a0u32
+    let left=0xff0000u32
+    let right=0x0000ffu32
+    let raw=traceFrame(w,h,{x,y=>
+        if x==15 && y==2 {ink}
+        else if (x==15 || x==6) && y==9 {0x790079}
+        else if x<16 {left} else {right}
+    })
+    let mask=traceFrame(w,h,{x,y=>
+        if (x==15 && y==2) || ((x==15 || x==6) && y==9) {ink}
+        else if x<16 {left} else {right}
+    })
+    let original=mask.clone()
+    let bytes=mask.items.slice_mut(0,4*w*h)
+    assert clean_joins(raw,mut bytes,w,h)
+    for j in 0..(w*h) {
+        let c=traceRgb(bytes,j*4)
+        if j==9*w+15 {assert c==left || c==right}
+        else {assert c==traceRgb(original,j*4)}
+    }
+    assert !clean_joins(raw,mut bytes,w,h)
+}
