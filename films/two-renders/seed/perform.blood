@@ -1,0 +1,57 @@
+namespace film
+
+// Artist-supplied blue Bloop sculpture. Deform around local pivots so the
+// leaf and its midrib share exactly the same transform on every exposure.
+priv fn model(path:str,mut bank:bloodshot.Geometry3D) -> Vec<bloodshot.GlbInstance3D>
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let bytes=std.sys.Fs.read(path) catch {e=>fail bloodshot.err(.Io,"Cannot read Bloop GLB")}
+    let parts=bank.glb_scene(bytes.view_of())?
+    let names=["Crown.Petals","Eye.L.Iris","Eye.R.Iris","Eye.L.Ink","Eye.R.Ink","Mouth.Ink",
+        "Eye.L.Freckles","Eye.R.Freckles","Leaf.L.Branch","Leaf.R.Branch","Stem.Branch",
+        "Leaf.L.Blade","Leaf.R.Blade","Leaf.L.Midrib","Leaf.R.Midrib","Root.Bud"]
+    if parts.len()!=names.len() {fail bloodshot.err(.Verify,"Expected the 16-part Bloop model")}
+    for i in 0..parts.len() {
+        if parts[i].name!=names[i] {fail bloodshot.err(.Verify,"Bloop part order changed at $i")}
+    }
+    move parts
+}
+
+priv fn nod(t:f32) -> f32 {
+    let d=t-2.56
+    if d<=0.0 {return 0.0}
+    std.f32.sin(12.0*d)*std.f32.exp(-3.5*d)
+}
+
+priv fn pose(t:f32,k:u64) -> bloodshot.Transform3D {
+    let release=shift(t,1.86,3.07)
+    let settle=nod(t)
+    let size=1.385+0.68*release
+    let rise=(1.0-release)*(0.592+0.037*std.f32.sin(4.5*t))
+    let foot=at(0.0,0.162+rise,0.0).scaled(size,size,size)
+    let look=0.41-0.30*shift(t,0.30,0.76)-0.43*shift(t,1.02,1.49)+0.38*shift(t,1.93,2.44)-0.16*shift(t,2.78,3.41)
+    let roll=0.11*std.f32.sin(3.9*t)+0.18*settle
+    let axis=vec(0.0,0.0,1.0)
+    let head=foot.compose(at(0.0,0.512,0.0).yaw(look).pitch(-0.12+0.10*settle).rotated_about(axis,roll)).compose(at(0.0,-0.512,0.0))
+    let lid=1.0-0.90*std.f32.sin(3.14159265*phase(t,2.51,2.69))
+    let brow=0.012*std.f32.sin(3.14159265*phase(t,0.48,1.25))+0.012*settle
+    let wave=std.f32.sin(3.14159265*phase(t,2.62,3.85))
+    if k==1 || k==2 {
+        head.compose(at(0.0,0.696,0.0).scaled(1.0,lid,1.0)).compose(at(0.0,-0.696,0.0))
+    } else if k==3 || k==4 {
+        head.compose(at(0.0,if k==3 {brow*1.6} else {brow},0.0))
+    } else if k<=7 {head}
+    else if k>=11 && k<=14 {
+        let opening=shift(t,1.63,2.43)
+        let base=0.42*(1.0-opening)-0.17*opening
+        let angle=if k==12 || k==14 {base+wave*(0.46+0.235*std.f32.sin(15.1*t))} else {-base+0.24*settle}
+        foot.compose(at(0.0,0.223,0.118).rotated_about(axis,angle)).compose(at(0.0,-0.223,-0.118))
+    } else {foot}
+}
+priv fn perform(r:Seed,mut s:bloodshot.Scene3D,start:f32,stop:f32) {
+    for k in 0..r.actor.len() {
+        let part=r.actor[k]
+        let a=pose(start,k).compose(part.world)
+        let b=pose(stop,k).compose(part.world)
+        s.moving_instance(part.part.mesh,a,b,part.part.material)
+    }
+}

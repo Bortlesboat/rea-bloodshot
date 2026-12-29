@@ -1,0 +1,163 @@
+namespace film
+
+// Seed. One continuous 96-exposure miniature, independent of both importers.
+pub struct Seed {
+    pearl:bloodshot.MeshId
+    pupil:bloodshot.MeshId
+    rotor:bloodshot.MeshId
+    bezel:bloodshot.MeshId
+    trim:bloodshot.MeshId
+    track:bloodshot.MeshId
+    base:bloodshot.MeshId
+    set:bloodshot.MeshId
+    lamp:bloodshot.MeshId
+    leaves:Vec<bloodshot.MeshId>
+    actor:Vec<bloodshot.GlbInstance3D>=[]
+    podium:bloodshot.MeshId
+}
+
+priv fn vec(x:f32,y:f32,z:f32) -> bloodshot.V3 {bloodshot.v3(x,y,z)}
+priv fn at(x:f32,y:f32,z:f32) -> bloodshot.Transform3D {bloodshot.Transform3D.at(vec(x,y,z))}
+priv fn phase(t:f32,a:f32,b:f32) -> f32 {
+    let v=(t-a)/(b-a)
+    if v<=0.0 {0.0} else if v>=1.0 {1.0} else {v}
+}
+priv fn shift(t:f32,a:f32,b:f32) -> f32 {
+    bloodshot.ease_at(.Bezier {x1:0.46,y1:0.0,x2:0.23,y2:1.0},phase(t,a,b))
+}
+priv fn soft(v:bloodshot.V3) -> bloodshot.Material3D {
+    bloodshot.Material3D {albedo:v,roughness:0.32,clearcoat:0.32,coat_roughness:0.17}
+}
+priv fn metal(v:bloodshot.V3,r:f32) -> bloodshot.Material3D {
+    bloodshot.Material3D {albedo:v,metallic:0.94,roughness:r}
+}
+// The lens and the two mechanisms share a 90 degree shutter. A ray picks
+// a time inside this interval, including for occlusion and reflections.
+priv struct Gear {
+    shell:bloodshot.Transform3D
+    rotor:bloodshot.Transform3D
+    spin:f32
+}
+priv fn mechanism(t:f32) -> Gear {
+    let lock=shift(t,2.18,3.16)
+    let z=vec(0.0,0.0,1.0)
+    let spin=shift(t,0.12,2.48)
+    let lift=1.50-1.271*lock
+    let shell=at(0.0,lift,0.0).yaw(0.48-0.9*spin).pitch(-1.00+4.1415927*spin)
+    let rotor=at(0.0,lift,0.0).yaw(-0.45+0.94*spin).rotated_about(z,1.34-4.4815927*spin)
+    Gear {shell,rotor,spin}
+}
+priv fn rivet(a:Gear,i:u64) -> bloodshot.Transform3D {
+    let phi=i.to_f32()*0.39269908+1.3*a.spin
+    a.shell.compose(at(1.228*std.f32.cos(phi),-0.074,1.228*std.f32.sin(phi))).scaled(0.018,0.012,0.018)
+}
+priv fn weight(a:Gear,sign:f32) -> bloodshot.Transform3D {
+    a.rotor.compose(at(sign*0.986,0.0,0.0)).scaled(0.084,0.086,0.086)
+}
+priv fn detail(r:Seed,mut s:bloodshot.Scene3D,start:f32,stop:f32) {
+    let a=mechanism(start)
+    let b=mechanism(stop)
+    let brass=metal(vec(0.96,0.51,0.14),0.24)
+    let ice=metal(vec(0.90,0.94,0.99),0.212)
+    s.moving_instance(r.bezel,a.shell,b.shell,soft(vec(0.70,0.79,0.92)))
+    s.moving_instance(r.trim,a.shell,b.shell,brass)
+    s.moving_instance(r.rotor,a.rotor,b.rotor,ice)
+    s.moving_instance(r.track,a.rotor,b.rotor,metal(vec(0.08,0.46,0.97),0.25))
+    s.instance(r.base,at(0.0,0.077,0.0),metal(vec(0.12,0.16,0.25),0.29))
+    s.instance(r.podium,at(0.0,0.069,0.0),metal(vec(0.14,0.26,0.51),0.268))
+    s.instance(r.trim,at(0.0,0.161,0.0).scaled(0.58,1.0,0.58),
+        bloodshot.Material3D {emission:vec(0.11,1.67,4.99),albedo:vec(0.012,0.44,0.99)})
+    for i in 0..16u64 {
+        s.moving_instance(r.pupil,rivet(a,i),rivet(b,i),brass)
+    }
+    // Two counterweights fastened to the axis of the inside ring.
+    for sign in [-1.0f32,1.0] {
+        s.moving_instance(r.pupil,weight(a,sign),weight(b,sign),brass)
+    }
+}
+
+priv fn bloom(r:Seed,mut s:bloodshot.Scene3D,t:f32) {
+    let settle=shift(t,2.22,3.25)
+    let height=1.50-0.31*settle+0.037*std.f32.sin(4.5*t)
+    let tilt=0.44*(1.0-shift(t,1.24,2.77))+0.08*std.f32.sin(4.9*t)
+    let head=at(0.0,height,0.0).yaw(tilt).rotated_about(vec(0.0,0.0,1.0),0.075*std.f32.sin(3.9*t))
+    let cobalt=bloodshot.Material3D {albedo:vec(0.012,0.13,0.86),roughness:0.245,clearcoat:0.50,coat_roughness:0.13}
+    let ink=soft(vec(0.003,0.008,0.026))
+    s.instance(r.pearl,head.scaled(0.669,0.62,0.642),cobalt)
+    let blink=1.0-0.89*std.f32.sin(3.14159265*phase(t,2.48,2.68))
+    for side in [-1.0f32,1.0] {
+        let eye=head.compose(at(side*0.185,0.037,0.604)).yaw(side*0.25)
+        s.instance(r.pupil,eye.scaled(0.050,0.096*blink,0.033),ink)
+        if blink>0.58 {
+            let spark=eye.compose(at(-0.013,0.038*blink,0.024))
+            s.instance(r.pupil,spark.scaled(0.012,0.015,0.008),soft(vec(0.8,0.95,0.98)))
+        }
+    }
+    for index in 0..2u64 {
+        let local=t-index.to_f32()*0.15
+        let open=shift(local,1.99,3.05)
+        let growth=shift(local,1.82,2.83)
+        if growth<=0.0001 {continue}
+        let twist=if index==0 {-0.16} else {3.22}
+        let size=if index==0 {1.06} else {0.83}
+        let shade=if index==0 {vec(0.015,0.66,0.38)} else {vec(0.19,0.76,0.07)}
+        let bounce=std.f32.sin(3.1415926*phase(local,2.58,3.40))
+        let rest=head.compose(at(0.0,0.573,0.0)).yaw(twist).pitch(-0.06-0.19*bounce)
+        let k=growth*size
+        s.instance(r.leaves[(24.0*open+0.5).to_u64()],rest.scaled(k,k,k),soft(shade))
+    }
+}
+priv fn lens(t:f32) -> bloodshot.Camera3D {
+    let zoom=shift(t,-0.1,1.84)
+    let lock=shift(t,2.18,3.16)
+    let radius=2.72+5.58*zoom-0.96*lock
+    let bearing=0.66-0.82*shift(t,-0.3,2.6)+0.08*lock
+    let aim=vec(0.0,1.78-0.39*zoom-0.23*lock,0.0)
+    let camera=vec(radius*std.f32.sin(bearing),1.86+1.17*zoom-0.34*lock,radius*std.f32.cos(bearing))
+    bloodshot.Camera3D {eye:camera,target:aim,fov_y_deg:24.8,focus_distance:camera.sub(aim).length()}
+}
+impl bloodshot.Painter for Seed {
+    fn draw(r:Seed,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        v.stack("Seed",ui.Box {w:.Fill,h:.Fill}) {mut _v=>()}
+        let t=bloodshot.secs(sample.t_ns)
+        let start=t-1.0/192.0
+        let stop=t+1.0/192.0
+        let aim=lens(t).target
+        stage.scene3d.begin_shutter(lens(start),lens(stop),
+            bloodshot.Trace3D {spp:24u32,bounces:3u32,sample_key:.Some(113u64),denoise_passes:3u32,coverage_filter:0.65,
+                environment:vec(0.13,0.20,0.33),exposure:1.28})
+        stage.scene3d.instance(r.set,at(0.0,0.0,0.0),bloodshot.Material3D {albedo:vec(0.011,0.019,0.057),roughness:0.42})
+        let up=vec(0.0,1.0,0.0)
+        stage.scene3d.area_light(r.lamp,vec(-3.8,5.32,3.0),aim,up,3.4,2.6,vec(162.0,179.0,209.0))
+        stage.scene3d.area_light(r.lamp,vec(2.85,3.37,-3.61),aim,up,0.94,3.32,vec(109.0,219.0,375.0))
+        stage.scene3d.area_light(r.lamp,vec(3.9,2.72,2.1),aim,up,2.15,2.74,vec(111.0,78.0,53.0))
+        detail(r,mut stage.scene3d,start,stop)
+        if r.actor.is_empty() {bloom(r,mut stage.scene3d,t)}
+        else {perform(r,mut stage.scene3d,start,stop)}
+    }
+}
+
+pub fn build_scene() -> bloodshot.Scene<Seed> needs {baku.Baku,std.sys.Fs,std.sys.Env} fails {bloodshot.Error} {
+    let g=bloodshot.Geometry3D {}
+    let rig=make_seed(mut g) catch {baku.BaError {status,said}=>{fail bloodshot.err(.Verify,"Seed geometry failed ($status) $said")}}
+    if std.sys.Env.var_non_empty("REA_SEED_MODEL") is .Some(path) {rig.actor=model(path,mut g)?}
+    let seq=bloodshot.Seq.new()
+    let _=seq.beat("Look inside")
+    seq.seek(bloodshot.ms(1250))
+    let _=seq.beat("Unlock")
+    seq.seek(bloodshot.ms(2000))
+    let _=seq.beat("Open")
+    seq.seek(bloodshot.ms(3000))
+    let _=seq.beat("Settle")
+    seq.seek(bloodshot.ms(4000))
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(960u32),height_px:bloodshot.EvenPx(540u32),scale:.OneX,
+        fps:bloodshot.Fps(24u32),shutter_samples:bloodshot.SubSamples(1u8),shutter_deg:bloodshot.ShutterDeg(0u16),deep:true}
+    bloodshot.Scene<Seed> {title:"Seed",spec,duration_ns:bloodshot.ms(4000),tl:seq.compile_timeline()?,
+        rig:move rig,geometry:move g,cuts:[],audio:[]}
+}
+
+pub fn main() -> u8 {
+    provide {baku.Baku,bloodshot.FilmHost} {
+        try {bloodshot.run_cli(build_scene()?)} catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}

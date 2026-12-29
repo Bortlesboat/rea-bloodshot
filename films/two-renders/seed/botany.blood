@@ -1,0 +1,75 @@
+namespace film
+
+// Two states of a closed, tapered blade. Rows travel from stem to tip.
+// A small roll through the leaf creates a moving highlight as it opens.
+priv fn blade(open:f32) -> bloodshot.Mesh3D {
+    let m=bloodshot.Mesh3D {}
+    for j in 0..29u64 {
+        let u=j.to_f32()/28.0
+        let swell=std.f32.sin(3.1415926*u)
+        let w=0.002+(0.16+0.056*u)*std.f32.sqrt(swell)*std.f32.sqrt(swell+0.13)
+        let cy=0.46*u+0.12*swell+(1.0-open)*(0.32*u-0.12*swell)
+        let cx=0.62*u*open+0.16*u*(1.0-open)
+        let roll=0.25+0.68*u
+        for i in 0..16u64 {
+            let a=6.2831853*i.to_f32()/16.0
+            let along=w*std.f32.cos(a)
+            let thick=w*0.34*std.f32.sin(a)
+            let transverse=along*std.f32.cos(roll)-thick*std.f32.sin(roll)
+            let depth=along*std.f32.sin(roll)+thick*std.f32.cos(roll)
+            let p=vec(cx-0.46*transverse,cy+0.85*transverse,depth-0.11*swell+0.045*u)
+            m.vertex(p,vec(0.0,1.0,0.0),u,i.to_f32()/16.0)
+        }
+    }
+    for j in 0..28u64 {
+        for i in 0..16u64 {
+            let a=16*j+i
+            let b=16*j+(i+1)%16
+            m.triangle(a,b,b+16)
+            m.triangle(a,b+16,a+16)
+        }
+    }
+    for k in 1..15u64 {
+        m.triangle(0,k+1,k)
+        m.triangle(448,448+k,449+k)
+    }
+    bloodshot.mesh_recompute_normals(mut m)
+    move m
+}
+
+priv fn developed(scene:baku.Scene,mut g:bloodshot.Geometry3D,name:str,move m:bloodshot.Mesh3D)
+    -> bloodshot.MeshId needs {baku.Baku} fails {baku.BaError} {
+    let space=rea3d.Space {}
+    let body=rea3d.attach(scene,name,m,space)?
+    rea3d.evaluate(body,space,mut m)?
+    g.add(move m)
+}
+
+priv fn make_seed(mut g:bloodshot.Geometry3D) -> Seed needs {baku.Baku,std.sys.Fs,std.sys.Env} fails {baku.BaError} {
+    let scene=rea3d.scene()?
+    defer scene.close()?
+    let pearl=developed(scene,mut g,"Cobalt",bloodshot.Mesh3D.sphere(1.0,4))?
+    let pupil=developed(scene,mut g,"Enamel",bloodshot.Mesh3D.sphere(1.0,2))?
+    let rotor=developed(scene,mut g,"Rotor",bloodshot.Mesh3D.ring(0.934,1.032,0.119,0.022,128))?
+    let bezel=developed(scene,mut g,"Bezel",bloodshot.Mesh3D.ring(1.183,1.265,0.15,0.027,144))?
+    let trim=developed(scene,mut g,"Fillet",bloodshot.mesh_torus(1.261,0.009,128,12))?
+    let track=developed(scene,mut g,"Race",bloodshot.mesh_torus(1.022,0.015,112,12))?
+    let base=developed(scene,mut g,"Porcelain",bloodshot.Mesh3D.ring(0.58,1.16,0.13,0.038,128))?
+    let set=developed(scene,mut g,"Infinity",bloodshot.Mesh3D.cyclorama(32.0,12.0,-7.0,3.0,12.0))?
+    let lamp=g.add(bloodshot.Mesh3D.panel())
+    let space=rea3d.Space {}
+    let first=blade(0.0)
+    let last=blade(1.0)
+    let handle=rea3d.attach(scene,"Cotyledon",first,space)?
+    let open=handle.shape_key("Unfold",rea3d.points(last.positions,space)?)?
+    let _=open.key(0,0.0)?.key(24,1.0)?
+    let leaves:Vec<bloodshot.MeshId>=[]
+    for k in 0..25u64 {
+        scene.frame(k.to_u32())?
+        let fresh=first.clone()
+        rea3d.evaluate(handle,space,mut fresh)?
+        leaves.push(g.add(move fresh))
+    }
+    let podium=developed(scene,mut g,"Plinth",bloodshot.Mesh3D.cylinder(0.84,0.19,96,true))?
+    Seed {pearl,pupil,rotor,bezel,trim,track,base,set,lamp,podium,leaves:move leaves}
+}
