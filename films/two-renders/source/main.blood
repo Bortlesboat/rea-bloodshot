@@ -57,6 +57,7 @@ pub struct Record {
 
 pub struct Stock {pub plate:bloodshot.VideoPlate,pub dates:Vec<u64>}
 pub struct Cinema {
+    pub cover:bool=false
     pub filename:str
     pub body:Type
     pub roman:Type
@@ -146,13 +147,21 @@ impl bloodshot.Painter for Cinema {
         let style=v.style(ui.Style {bg:.Some(hue(DARK))})
         v.stack("picture",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
             stage.layered_tri_limit=.Some(32768)
+            if c.cover {
+                let scale=stage.canvas.w/1920.0
+                let rect=ui.Rect.new(478.0*scale,0.0,1920.0*scale,1080.0*scale)
+                let plate=c.films[0]
+                stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+                stage.video_clipped(plate.plate,plate.dates[8],rect,ui.Rect.zero(),1.0,false)
+                stage.layer_end(v)
+            }
             stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
             let canvas=Glass {scale:stage.canvas.w.to_f64()/1920.0,data:std.mem.take(mut stage.tris)}
             canvas.data.reserve(32768)
             let f=std.num.min(END-1,sample.frame)
             canvas.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
             let t=if f<240 {sample.t_ns.to_f64()*0.000000001} else {f.to_f64()/60.0}
-            frame(mut canvas,c,f,t)
+            if c.cover {cover_card(mut canvas,c)} else {frame(mut canvas,c,f,t)}
             if canvas.data.len()>32768 {stage.record_dropped(1)}
             stage.tris=std.mem.take(mut canvas.data)
             stage.layer_end(v)
@@ -189,7 +198,8 @@ priv fn play() -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,
     let body=Type.load("Body600.ttf",16u8)?
     let roman=Type.load("Roman.ttf",17u8)?
     let mono=Type.load("Mono.ttf",18u8)?
-    let rig=Cinema {filename:move filename,body:move body,roman:move roman,mono:move mono,record:move r,films:move films,ceiling}
+    let cover=(std.sys.Env.var("REA_TWO_RENDERS_COVER") ?? "")=="1"
+    let rig=Cinema {cover,filename:move filename,body:move body,roman:move roman,mono:move mono,record:move r,films:move films,ceiling}
     let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
         scale:.OneX,fps:bloodshot.Fps(FPS),shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(135u16)}
     let seq=bloodshot.Seq.new()

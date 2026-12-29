@@ -1,6 +1,7 @@
 """Check the exact numbers used in the edit against the recordings and receipts."""
 import argparse
 import json
+import re
 import runpy
 import statistics
 import subprocess
@@ -39,7 +40,9 @@ def check_receipts(film, runs, series):
         errors = [row["mae"] for row in rows]
         need(metric["errors"] == errors and metric["mae"] == statistics.mean(errors)
              and metric["ssim"] == statistics.mean(row["ssim_yuv"] for row in rows)
-             and metric["worst_frame"] == errors.index(max(errors)), side + " score changed")
+             and metric["worst_frame"] == errors.index(max(errors))
+             and metric["exact_after_encode"] == sum(row["changed_pixels"] == 0 for row in rows),
+             side + " score changed")
 
 
 def check_pixels(files, series, w, h, count):
@@ -74,6 +77,24 @@ def check_pixels(files, series, w, h, count):
             need(not child.stdout.read(1) and child.wait() == 0, key + " decoder failed or extra picture")
 
 
+def check_similarity(files, series):
+    # Repeat the native YUV measurement outside the reporter. The files
+    # already have a verified common clock. Retain each score, not only
+    # the stream average, which could hide a shifted or reordered frame.
+    for key in sides:
+        cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin"]
+        for name in ("source", key):
+            cmd += ["-protocol_whitelist", "file", "-threads", "2", "-i", files[name]]
+        raw = subprocess.check_output(cmd + [
+            "-filter_complex", "[0:v]setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];"
+            "[a][b]ssim=stats_file=-", "-an", "-f", "null", "-"], text=True)
+        scores = re.findall(r"^n:(\d+) .*?All:([0-9.\-]+)", raw, re.MULTILINE)
+        need(len(scores) == len(series[key]), key + " missing structural scores")
+        for j, (number, value) in enumerate(scores):
+            need(int(number) == j + 1 and float(value) == series[key][j]["ssim_yuv"],
+                 f"{key} structural score changed at frame {j}")
+
+
 def verify(folder, pixels):
     files = {k: folder / (k + ".mp4") for k in ("source", *sides)}
     names = sorted(["clocks.json", "film.json", "runs.json"] + [p.name for p in files.values()]
@@ -98,10 +119,18 @@ def verify(folder, pixels):
         need(key == "source" or film[key]["bytes"] == path.stat().st_size, key + " size changed")
         clock, details = reader["video_clock"](path)
         need(clock == (w, h, count, film["rate"]) and details == clocks[key], key + " clock changed")
+    # Rea's color_matches field tests transfer and primaries. The raw
+    # matrix and range tags remain available separately in clocks.json.
+    for key in sides:
+        fields = ("color_primaries", "color_transfer")
+        same = all(clocks[key]["streams"][0].get(k) == clocks["source"]["streams"][0].get(k)
+                   for k in fields)
+        need(film[key]["color_matches"] is same, key + " color comparison changed")
     if pixels:
         check_pixels(files, rows, w, h, count)
+        check_similarity(files, rows)
     print(f"PASS  {w}x{h}, {count} aligned frames, both receipts and all displayed figures"
-          + (", independent BGRA pixel checks" if pixels else ""))
+          + (", independent BGRA counts and repeated YUV SSIM" if pixels else ""))
 
 
 if __name__ == "__main__":

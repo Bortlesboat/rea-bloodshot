@@ -143,7 +143,9 @@ const {film:f,strips,steps}=JSON.parse($('data').textContent)
 $('data').remove()
 const sides=['video','bloodshot'], names=['Source','Rea Video','Rea for Bloodshot'], colors=['','#ffbd78','#69d6ff'], codes=['','a','b']
 const canvas=$('picture'),pen=canvas.getContext('2d',{alpha:false}), limit=f.frames-1
-const getTime=n=>n.toFixed(2)+' s', id=n=>String(n).padStart(3,'0')
+// Match the Blood title formatter, including medians on a half-centisecond.
+const fixed=n=>(Math.round(n*100)/100).toFixed(2)
+const getTime=n=>fixed(n)+' s', id=n=>String(n).padStart(3,'0')
 const cleanName=(tag,value,cls='')=>{const el=document.createElement(tag);el.textContent=value;el.className=cls;return el}
 const narrow=matchMedia('(max-width:600px)')
 let mode=narrow.matches?'b':'all', indexes=[], pos=0, token=0, origin=0, ready=false, views=[]
@@ -157,7 +159,7 @@ for(const [i,side] of sides.entries()){
     const m=f[side], tr=document.createElement('tr')
     const th=cleanName('th',names[i+1],codes[i+1])
     th.scope='row'
-    tr.append(th,cleanName('td',getTime(m.median_s)),cleanName('td',f.runs>1?Math.min(...m.times).toFixed(2)+'–'+getTime(Math.max(...m.times)):'—','wide'),cleanName('td',m.mae.toFixed(2)),cleanName('td',m.ssim.toFixed(4),'wide'))
+    tr.append(th,cleanName('td',getTime(m.median_s)),cleanName('td',f.runs>1?fixed(Math.min(...m.times))+'–'+getTime(Math.max(...m.times)):'—','wide'),cleanName('td',fixed(m.mae)),cleanName('td',m.ssim.toFixed(4),'wide'))
     const jump=cleanName('button',id(m.worst_frame)+' ↗','jump '+codes[i+1])
     jump.setAttribute('aria-label',names[i+1]+' worst frame '+m.worst_frame)
     jump.onclick=()=>{pause();pos=m.worst_frame;switchMode(codes[i+1]);$('view').scrollIntoView({block:'nearest'})}
@@ -193,7 +195,7 @@ function draw(){
     indexes.forEach((src,k)=>{
         const l=mode==='all'?0:(k===0?0:Math.round(seam*640)), r=mode==='all'?640:(k===0?Math.round(seam*640):640)
         if(r>l)pen.drawImage(img,src*640+l,0,r-l,360,(mode==='all'?k*652:0)+l,0,r-l,360)
-        if(src>0)views[k].textContent='MAE '+f[sides[src-1]].errors[pos].toFixed(2)
+        if(src>0)views[k].textContent='MAE '+fixed(f[sides[src-1]].errors[pos])
     })
     $('grip').style.left=seam*100+'%'
     $('slider').value=pos

@@ -47,6 +47,7 @@ claims = {
     "shot evidence": ("evidence", {}),
     "picture": ("sha256", "broken"),
     "graph": ("errors", []),
+    "exact": ("exact_after_encode", -1),
 }
 verify["check_receipts"](film, records, series)
 for test, (field, value) in claims.items():

@@ -1,0 +1,38 @@
+namespace film
+
+// One native source exposure behind the same metal rings and type as the film.
+pub fn cover_card(mut g:Glass,c:Cinema) {
+    let ink=0x050b15u32
+    g.flat(-4.0,-4.0,506.0,1090.0,ink,1.0)
+    for i in 0..32 {
+        let a=500.0+22.0*i.to_f64()
+        let b=a+22.0
+        let l=tint(ink,1.0-lift(a,690.0,1130.0))
+        let r=tint(ink,1.0-lift(b,690.0,1130.0))
+        g.quad(xy(a,-5.0),xy(b,-5.0),xy(b,1085.0),xy(a,1085.0),l,r,r,l)
+    }
+    g.glow(855.0,526.0,354.0,312.0,ink,0.31)
+    g.glow(245.0,158.0,1020.0,855.0,0x265682,0.34)
+    g.glow(293.0,1010.0,980.0,713.0,0x864227,0.31)
+    for i in 0..6 {
+        let k=i.to_f64()
+        arc(mut g,454.0,605.0,926.0+k*16.0,435.0+k*10.0,-0.34,1.19,2.93,1.55,0x65ccff,0.32,0.30)
+        arc(mut g,118.0,485.0,890.0+k*13.0,466.0+k*11.0,0.20,0.23,2.24,1.35,GOLD,0.16,4.70)
+    }
+    arc(mut g,153.0,150.0,53.0,18.0,-0.47,0.0,TAU,4.8,GOLD,1.0,0.53)
+    arc(mut g,168.0,154.0,50.0,19.0,0.49,0.0,TAU,4.8,CYAN,1.0,2.43)
+    let cap=if c.record.rehearsal {"BLOOP LABS   /   REHEARSAL"} else {"BLOOP LABS   /   REX"}
+    g.text(c.mono,cap,250.0,149.0,31.0,4.2,0.0,PAPER,0.89)
+    let pt=829.0/c.roman.measure("Two renders.",1.0,-0.047)
+    g.text(c.roman,"One clip.",94.0,383.0,pt,-0.047*pt,0.0,PAPER,1.0)
+    g.text(c.roman,"Two renders.",94.0,550.0,pt,-0.047*pt,0.0,PAPER,1.0)
+    for i in 0..2 {
+        let y=795.0+i.to_f64()*102.0
+        let color=accent(i)
+        let x=97.0
+        let index=if i==0 {"01"} else {"02"}
+        g.line(xy(x,y-22.0),xy(x,y+24.0),7.0,color,1.0)
+        g.mono(c.mono,index,x+32.0,y,38.0,color,1.0)
+        g.text(c.body,brand(i),x+126.0,y,62.0,-1.86,0.0,color,1.0)
+    }
+}

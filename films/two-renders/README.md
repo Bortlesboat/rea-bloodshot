@@ -22,6 +22,7 @@ pair=target/practice/pair
 films/two-renders/render review "$pair" target/practice.html
 films/two-renders/render rehearsal "$pair" target/rehearsal
 (cd target/rehearsal && sha256sum -c SHA256SUMS)
+films/two-renders/render delivery "$pair" target/rehearsal
 ```
 
 The on-screen name `source.mp4` is the movie supplied in `pair/`. The timings in this rehearsal are for testing the edit only.
@@ -51,7 +52,7 @@ films/two-renders/render review "$pair" target/review.html
 films/two-renders/render check "$pair" target/inspection
 ```
 
-The runner saves the original routing decision, a warm pass for each method and four alternating trials per method. Each timed launch uses a new home. A manually routed comparison is marked on screen. `check` verifies the ledger, stream clocks and file digests before compiling the film. It writes eleven stills, checks five reverse seeks against them and analyzes the stereo mix.
+The runner saves the original routing decision, a warm pass for each method and four alternating trials per method. Each timed launch uses a new home. A manually routed comparison is marked on screen. `check` verifies the ledger, stream clocks and file digests before compiling the film. It writes eleven stills and a separate [cover image](source/cover.blood), checks five reverse seeks and analyzes the stereo mix.
 
 [Recount every pixel independently](checks/README.md#verify-a-handoff) before finishing. Review the two unscaled exports, the largest-error frame for each side and the visible attribution at the top and bottom of each plate. On the 60 Hz timeline each 24 Hz exposure lasts either two or three output frames. No interpolated pictures enter the comparison.
 
@@ -59,16 +60,19 @@ The runner saves the original routing decision, a warm pass for each method and 
 
 Open the generated HTML file locally in a browser. It includes all 96 frames of the source and both first drawings. Drag the chart or press the arrow keys to move one frame at a time. Hold Shift to step 12 frames. Choose a pair and move the divider across the image. Each **Worst frame** button opens the corresponding drawing against the original.
 
-The viewer fits 640 × 360 preview images to the window. The chart and table report **full-resolution** measurements. Expand the trial details to see command times, revision IDs and recording hashes. Use the three original MP4s for pixel-level inspection. Keep the HTML as private as the source.
+The viewer fits 640 × 360 preview images to the window. The chart and table report **full-resolution** measurements. Expand the trial details to see command times, revision IDs and recording hashes. Use the three original MP4s for pixel-level inspection. To check what recovery adds, [run a separate control](checks/README.md#run-a-separate-recovery-control). Keep the HTML as private as the source.
 
 ### 3. Export the film
 
 ```sh
 films/two-renders/render film "$pair" target/finished
 (cd target/finished && sha256sum -c SHA256SUMS)
+films/two-renders/render delivery "$pair" target/finished
 ```
 
-`Two-Renders.mp4` runs 38 seconds at 60 fps in the input resolution. The package includes the exact measurements used by the titles, font hashes, scene lint, reference frames, uncompressed original effects and an audit of the encoded picture and sound. `SHA256SUMS` appears only after all checks pass. A failed run stays available for diagnosis. Use a new destination to retry.
+`Two-Renders.mp4` runs 38 seconds at 60 fps in the input resolution. The package includes the exact measurements used by the titles, font hashes, scene lint, `cover.png`, reference frames, uncompressed original effects and an audit of the encoded picture and sound. `SHA256SUMS` appears only after all checks pass. A failed run stays available for diagnosis. Use a new destination to retry.
+
+The [independent delivery check](checks/README.md#check-the-export) reads the finished MP4, its authored stills and the three input recordings. It prints a JSON report. Preserve that report with the export.
 
 `render rehearsal PAIR NEW_DIRECTORY` accepts a separately marked single-trial rehearsal and renders it at 1280 × 720. `film` rejects rehearsal timings. The edit is specific to this 16:9, 24 fps motion study. The general benchmark itself accepts other constant-rate clips.
 

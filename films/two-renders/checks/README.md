@@ -57,8 +57,37 @@ pair=target/trials/pair
 films/two-renders/render pixels "$pair"
 ```
 
-[The checker](check_pair.py) verifies all eight file digests, aligns the three streams, checks the routing record, recomputes the median, range inputs, frame selection and both score summaries, then decodes the three MP4s one picture at a time. Its independent pixel pass checks the mean and maximum absolute BGRA error and the count of changed pixels in every frame. Both measurements use the same FFmpeg decoder. This catches arithmetic and reporting mistakes. It does not test decoder agreement across different FFmpeg versions.
+[The checker](check_pair.py) verifies all eight file digests, aligns the three streams, checks the routing record, recomputes the median, range inputs, frame selection and both score summaries, then decodes the three MP4s one picture at a time. Its independent pixel pass checks the mean and maximum absolute BGRA error and the count of changed pixels in every frame. The checker also repeats the FFmpeg YUV structural similarity measurement for each frame. Both passes use the same decoder. This catches arithmetic and reporting mistakes. It does not test decoder agreement across different FFmpeg versions.
 
-For a 96-frame, 16:9 clip at 24 fps, run `films/two-renders/render review "$pair" target/review.html` to run the same pixel checks and export a [self-contained viewer](../README.md#compare-every-frame). Pick a new filename. The viewer includes downsampled images and results for every exposure, including all trial times and the recording hashes. It has no external scripts or network dependencies.
+For a 96-frame, 16:9 clip at 24 fps, run `films/two-renders/render review "$pair" target/review.html` to run the same pixel checks and export a [self-contained viewer](../README.md#compare-every-frame). Pick a new filename. The viewer includes downsampled images and results for every exposure, including all trial times and the recording hashes. It has no external scripts or network dependencies. The color indicator compares transfer and primaries. Read the separate matrix and range tags in `clocks.json`.
 
 The [negative tests](reject.py) change copies of the receipts and edit data in memory. Each altered record must fail. Hashes can detect an accidental change within a handoff. For distribution, keep the agreed SHA-256 of the exported package separately so a reviewer can also verify the handoff itself.
+
+## Check the export
+
+Run this on an export with its own manifest. Use the same `pair` used to build the film.
+
+```sh
+films/two-renders/render delivery "$pair" target/finished
+```
+
+The [checker](delivery.py) prints JSON to standard output and reports failures on standard error. Preserve only successful results. It checks the recording and export hashes, all 2,280 presentation timestamps, audio continuity and the 38-second end time. It decodes the 48 kHz stereo effects and AAC output at the same sample positions. In each four-second block and the two-second tail, each channel must correlate above 0.95 with its source, with a higher average correlation than a channel swap. Less than one AAC frame of decoded padding is allowed beyond the presentation end.
+
+There are five playback views. The source and each drawing appear alone, then both drawings appear together. For all 240 frames of each view, the checker samples the projected picture at the expected 24 fps ordinal, excludes the outer border and compares a 78 × 43 luminance grid. Mean error must stay below 3 levels across the view and 6 in each frame, on a 0–255 scale. These checks catch large projection or timing mistakes. Similar adjacent pictures may be indistinguishable. Use the original recordings and full-resolution scores for fidelity claims.
+
+The checker also returns to 11 selected frames in reverse order. Each seek must match the forward decode at 640 × 360 in grayscale. Mean error against each corresponding authored PNG must be below 4 levels after compression. Review any flash advisories in `audit.json` alongside the actual footage.
+
+## Run a separate recovery control
+
+For the Seed input, a second pass can verify the recoverable master and its editor. Run on the same host and CPU set as the trials. Expect larger files than a drawing-only run. Use a new destination for each output.
+
+```sh
+pair=target/trials/pair
+taskset -c "$REA_PAIR_CPUS" ./rea remake "$pair/source.mp4" --native -o target/control
+./rea verify "$pair/source.mp4" target/control/master.mov --native
+taskset -c "$REA_PAIR_CPUS" ./rea code-remake target/control -o target/control-editor
+taskset -c "$REA_PAIR_CPUS" ./rea code-remake target/control -o target/control-preview --preview
+cmp "$pair/bloodshot.mp4" target/control-preview/drawing.mp4
+```
+
+Check the movie's `matched_native_frames`, `matched_frames` and `timing_errors`. In `target/control-editor/quality.json`, the `uncorrected` object describes the first drawing. The editor applies stored differences in its own pass. Compare `uncorrected.matched_frames` with `bloodshot.evidence.base_matches` in `pair/film.json`. The final `cmp` checks that the MP4 exported without those differences matches the timed delivery. Investigate any discrepancy. Keep these timings and the recovered movie out of the benchmark.
