@@ -99,15 +99,22 @@ The checker also returns to 11 selected frames in reverse order. Each seek must 
 
 ## Run a separate recovery control
 
-For the Seed input, a second pass can verify the recoverable master and its editor. Run on the same host and CPU set as the trials. Expect larger files than a drawing-only run. Use a new destination for each output.
+Run this extra pass on the same checkout, machine and CPU set. The runner reads the CPU list from the measured pair. It requires 96 frames and a native YUV source. Use new directories and budget space for the lossless take and editor.
 
 ```sh
 pair=target/trials/pair
-taskset -c "$REA_PAIR_CPUS" ./rea remake "$pair/source.mp4" --native -o target/control
-./rea verify "$pair/source.mp4" target/control/master.mov --native
-taskset -c "$REA_PAIR_CPUS" ./rea code-remake target/control -o target/control-editor
-taskset -c "$REA_PAIR_CPUS" ./rea code-remake target/control -o target/control-preview --preview
-cmp "$pair/bloodshot.mp4" target/control-preview/drawing.mp4
+films/two-renders/render control "$pair" target/control
+(cd target/control && sha256sum -c SHA256SUMS)
 ```
 
-Check the movie's `matched_native_frames`, `matched_frames` and `timing_errors`. In `target/control-editor/quality.json`, the `uncorrected` object describes the first drawing. The editor applies stored differences in its own pass. Compare `uncorrected.matched_frames` with `bloodshot.evidence.base_matches` in `pair/film.json`. The final `cmp` checks that the MP4 exported without those differences matches the timed delivery. Investigate any discrepancy. Keep these timings and the recovered movie out of the benchmark.
+The [control](handoff.py) calls `remake --native`, independently verifies the resulting movie, runs `code-remake` on the recovered project and checks a fresh `--preview` export. Inspect `native.json`, `editor.json` and `draft.json`. Expect matching native and display samples, zero timing errors, a fully restored editor, identical first-drawing counts and the exact bytes of the timed Bloodshot MP4. This time and the recovered movies are separate from the benchmark.
+
+## Assemble the review files
+
+```sh
+films/two-renders/render pack "$pair" target/finished target/control target/handoff
+```
+
+The packer validates the control, regenerates the offline viewer from the three input files and repeats the [export checks](#check-the-export). The raw source must pass its picture audit. Each drawing keeps its own findings, including any held frames or flashing regions. Use the results page to locate advisories before playback. The ZIP includes the unaltered source and timed drawings, the master and audio effects, stills, cover, receipts, viewing page and verification files. The large intermediate movies have hashes in `control/integrity.json`. Keep those movies in the private working folder. No model, local terminal log, original project or binary enters the ZIP.
+
+Keep the printed ZIP digest separately. After extracting the review folder, run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. Compare the reviewed movie digest before any transfer or release. These commands never post a video.

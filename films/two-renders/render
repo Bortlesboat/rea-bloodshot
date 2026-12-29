@@ -14,6 +14,8 @@ Usage:
   films/two-renders/render pixels PAIR
   films/two-renders/render review PAIR NEW_FILE.html
   films/two-renders/render delivery PAIR EXPORT_DIRECTORY
+  films/two-renders/render control PAIR NEW_DIRECTORY
+  films/two-renders/render pack PAIR EXPORT_DIRECTORY CONTROL NEW_DIRECTORY
   films/two-renders/render check PAIR NEW_DIRECTORY
   films/two-renders/render rehearsal PAIR NEW_DIRECTORY
   films/two-renders/render film PAIR NEW_DIRECTORY
@@ -22,6 +24,7 @@ Use doctor before rendering to check both tools, CPUs, fonts and any selected sc
 Use input to recheck the full-size silent Seed or Sprout recording.
 Use check for the mix, cover, eleven frames and reverse seeks.
 Use delivery to compare a finished film with the three recordings.
+Use control for separate native recovery, then pack for a verified private handoff.
 Use film for a checked run set, rehearsal only for a labeled rehearsal.
 The quick 960x540 study uses a procedural sprout and no supplied artwork.
 Use seed-preview for a 960x540 rehearsal with the approved Bloop sculpture.
@@ -123,11 +126,13 @@ case "$mode" in
         )
         exit 0
         ;;
-    pixels|review|delivery)
+    pixels|review|delivery|control|pack)
         if [[ $mode == pixels && $# == 2 ]]; then
             inspect=("$base/checks/check_pair.py" --pixels "$2")
         elif [[ $mode == review && $# == 3 ]]; then
             inspect=("$base/checks/review.py" "$2" "$3")
+        elif [[ $mode == control && $# == 3 || $mode == pack && $# == 5 ]]; then
+            inspect=("$base/checks/handoff.py" "$@")
         elif [[ $mode == delivery && $# == 3 ]]; then
             inspect=("$base/checks/delivery.py" "$2" "$3")
         else

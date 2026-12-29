@@ -87,6 +87,17 @@ The [independent delivery check](checks/README.md#check-the-export) reads the fi
 
 `render rehearsal PAIR NEW_DIRECTORY` accepts a separately marked single-trial rehearsal and renders it at 1280 × 720. `film` rejects rehearsal timings. The edit is specific to this 16:9, 24 fps motion study. The general benchmark itself accepts other constant-rate clips.
 
+### 4. Assemble a private review
+
+Keep the checkout, CPU selection and dependencies used for the trials. Use fresh destinations. The full recovery can use substantially more space than the two MP4 files.
+
+```sh
+films/two-renders/render control "$pair" target/control
+films/two-renders/render pack "$pair" target/finished target/control target/handoff
+```
+
+The [recovery check](checks/README.md#run-a-separate-recovery-control) tests the lossless master and editable timeline separately from the timed run. The [packaging step](checks/README.md#assemble-the-review-files) rechecks the original movies, regenerates the frame viewer and verifies the master. It produces a ZIP, a short results page, `review.html` and `delivery.json`. Record the ZIP digest printed after every archived file passes readback. For the procedural rehearsal use its pair and `target/rehearsal` in place of `target/finished`.
+
 ## Review before sharing
 
 Keep the source, the three unaltered recordings in `pair/`, the raw process logs and the checked export together. The visual error chart uses one common scale. The inspection shot deliberately shows the worst frame of our own output. The measured time excludes the editorial render. The sound is newly synthesized in Blood and contains no music, voice or audio from the reference. Review private repository names and artwork before any external release.
