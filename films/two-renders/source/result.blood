@@ -59,7 +59,7 @@ pub fn results(mut g:Glass,c:Cinema,t:f64,timing:bool) {
     reading(mut g,c,v,t,0,timing,ceiling)
     reading(mut g,c,b,t,1,timing,ceiling)
     let phrase=if timing {
-        if (v.median_s-b.median_s).abs()<0.01 {"The two paths took the same time."}
+        if fixed(v.median_s)==fixed(b.median_s) {"The displayed times are equal."}
         else if v.median_s<b.median_s {"Rea Video took less time."} else {"Rea for Bloodshot took less time."}
     } else {
         if (v.mae-b.mae).abs()<0.01 {"The drawings had comparable error."}

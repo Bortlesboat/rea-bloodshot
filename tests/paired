@@ -31,6 +31,7 @@ cpus=${REA_PAIR_CPUS:-0-3}
 tool=$root
 if [[ $side == video ]]; then
     tool=$(realpath -e -- "${REA_VIDEO_ROOT:-$root/../rea-video}")
+    cli=(uv run --no-project --no-config --offline --python "$tool/.venv/bin/python" python -IB -m rea_video --lang en)
     models=$(realpath -e -- "${REA_VIDEO_MODELS:-$HOME/.cache/rea-video/models}")
     [[ -x $tool/.venv/bin/python ]] || { echo 'Install the reference checkout with uv first.' >&2; exit 2; }
 fi
@@ -96,6 +97,11 @@ import numpy
 import onnxruntime
 from PIL import Image
 PY
+    # Parse each command with the same interpreter and global option order
+    # as the trial. Help exits without decomposing any footage.
+    for command_name in decompose correct code-remake; do
+        "${guard[@]}" "${cli[@]}" "$command_name" --help >/dev/null
+    done
     jq -n --arg video "$ref" --arg bloodshot "$harness" --arg engine "$revision" \
         --arg packages "$environment" --arg cpus "$actual" --argjson clean "$clean" \
         '{video:$video,bloodshot:$bloodshot,engine:$engine,packages:$packages,cpus:$cpus,clean:$clean}'
@@ -127,16 +133,36 @@ isolate=(env -i "PATH=$PATH" "HOME=$out/home" "USER=$USER" LC_ALL=C.UTF-8
     "WGPU_HOME=$WGPU_HOME" "REA_VIDEO_MODELS=${models:-}" "REA_VIDEO_HOME=$out/state"
     LP_NUM_THREADS=2 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
     NUMEXPR_NUM_THREADS=1 UV_OFFLINE=true PYTHONHASHSEED=0)
+# Preserve the executed argv, with paths replaced before writing to disk.
+# Unknown arguments with paths cannot become part of the portable receipt.
+record_command() {
+    local step=$1 token
+    local -a public=()
+    shift
+    for token in "$@"; do
+        case "$token" in
+            "$source_file") token='<input>' ;;
+            "$take") token='<run>/take' ;;
+            "$out/project") token='<run>/project' ;;
+            "$tool/rea") token='<tool>/rea' ;;
+            "$tool/.venv/bin/python") token='<tool>/.venv/bin/python' ;;
+            *) [[ $token =~ ^[[:alnum:]_.-]+$ ]] || { echo "Unrecognized CLI argument." >&2; return 2; } ;;
+        esac
+        public+=("$token")
+    done
+    jq -cen --args '$ARGS.positional' -- "${public[@]}" >"logs/$step.argv.json"
+}
 stamp=$(date +%s%N)
 measure() {
     local step=$1 status=0
     shift
     echo "  $step"
+    record_command "$step" "$@" || exit 2
     "${guard[@]}" "${isolate[@]}" /usr/bin/time -q -o "logs/$step.time" \
         -f '{"elapsed_s":%e,"user_s":%U,"sys_s":%S,"max_rss_kib":%M,"exit":%x}' \
         "$@" >"logs/$step.out" 2>"logs/$step.err" || status=$?
-    jq -ec --arg stage "$step" --argjson rc "$status" 'select(.exit==$rc) + {stage:$stage}' \
-        "logs/$step.time" >>stages.jsonl || exit 2
+    jq -ec --arg stage "$step" --argjson rc "$status" --slurpfile argv "logs/$step.argv.json" \
+        'select(.exit==$rc) + {stage:$stage,argv:$argv[0]}' "logs/$step.time" >>stages.jsonl || exit 2
     if [[ $status != 0 ]]; then
         echo "  $step returned $status. See the private log." >&2
     fi
@@ -157,7 +183,7 @@ finish() {
         --arg codec "$codec" --arg runtime "$runtime" --arg cpu_model "$cpu" --arg env_hash "$environment" \
         --arg path "$movie" --arg digest "$picture" --argjson bytes "$bytes" \
         --arg engine "$revision" --slurpfile evidence evidence.json \
-        '{schema:"paired.v2",tool:$side,revision:$ref,harness:$commit,clean:$clean,engine:$engine,
+        '{schema:"paired.v3",tool:$side,revision:$ref,harness:$commit,clean:$clean,engine:$engine,
           cpu_model:$cpu_model,ffmpeg:$codec,rea_binary:$runtime,packages:$env_hash,
           input_sha256:$input,cpus:$cpu,code_label:$routed,status:$status,begin_ns:$begin,end_ns:$end,
           steps:.,elapsed_s:(map(.elapsed_s)|add),max_rss_kib:(map(.max_rss_kib)|max),
@@ -169,7 +195,6 @@ finish() {
 take=$out/take
 echo "$side  ${ref:0:10}  input ${before:0:12}"
 if [[ $side == video ]]; then
-    cli=(uv run --no-project --no-config --offline --python "$tool/.venv/bin/python" python -IB -m rea_video --lang en)
     measure decompose "${cli[@]}" decompose "$source_file" -o "$take" --no-vlm --no-whole \
         --no-survey --no-moments --no-ocr --no-packaging --no-stems --no-asr --no-speakers
     cp take/breakdown.json initial.json
@@ -199,6 +224,8 @@ else
         {shots:($s.cuts|length),anchors:$s.plates,shapes:([$s.poses[]|select(.drawing!=null)]|length),
          tracked:([$s.poses[]|select(.motion.inliers>0)]|length),
          mesh:([$s.poses[]|select((.pins16|length)>0)]|length),
+         locked:([$s.poses[]|select(.motion.lock_border)]|length),
+         from_next:([$s.poses|to_entries[]|select(.value.plate!=null and $s.plates[.value.plate]>.key)]|length),
          holds_on_change:([range(1;($f|length)) | . as $i |
              select($f[$i].base_sha256==$f[$i-1].base_sha256 and $f[$i].source_sha256!=$f[$i-1].source_sha256)]|length),
          base_matches:$p.exact_before_encode,verified:$p.verified_base_frames}' >evidence.json

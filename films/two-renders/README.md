@@ -51,14 +51,18 @@ The CPU render uses 96 samples per pixel, three bounces and a 90° shutter on th
 
 The renderer checks the input at full size. A reflection can pass when a picture shrinks inside a panel and still trigger a local flash check in the original. `input` repeats the test without rendering. It checks a single silent H.264 track, limited-range BT.709, all 96 presentation times, flash limits and freezes. Read the [test cases](../../tests/seed) and check `target/seed/audit.json` before using the input. A generated source that fails inspection gets no checksum list.
 
-Compare the movie hash in `target/seed/SHA256SUMS` with the [approved inputs](inputs.sha256). The production edit names the source only if its digest and resolution agree. For a newly rendered Seed master with different bytes, review the silent movie and record its approved digest under the matching filename before timing. Keep alternate subjects in their own [general benchmark](checks/README.md#run) or rehearsal. Adapt the shot descriptions, foley and timing before presenting another subject.
+Compare the movie hash in `target/seed/SHA256SUMS` with the [approved inputs](inputs.sha256). The production edit names the source only if its digest and resolution agree. If the digest is new, review the silent recording. Commit its approved digest under the matching filename in `inputs.sha256` before timing. Keep a single approved digest per filename. Each resolution has its own trial directory and approval. If only a digest changes between resolutions, note the two checkout IDs in your report. Keep alternate subjects in their own [general benchmark](checks/README.md#run) or rehearsal. Adapt the shot descriptions, foley and timing before presenting another subject.
 
 ### 2. Measure and check
 
 ```sh
+set -e
 export REA_PAIR_CPUS=2-5
+films/two-renders/render doctor
+grep -F "  Seed-HD.mp4" films/two-renders/inputs.sha256 | (cd target/seed && sha256sum -c -)
 ./tests/paired-run target/seed/Seed-HD.mp4 target/trials all
 pair=target/trials/pair
+films/two-renders/render pixels "$pair"
 films/two-renders/render review "$pair" target/review.html
 films/two-renders/render check "$pair" target/inspection
 ```

@@ -35,6 +35,19 @@ for test, (field, value) in mutations.items():
     except ValueError:
         continue
     raise SystemExit("accepted " + test)
+if records["auto-video"]["schema"] == "paired.v3":
+    for name in ("auto-video", "video-1", "bloodshot-1"):
+        for i in range(len(records[name]["steps"])):
+            changed = copy.deepcopy(records)
+            changed[name]["steps"][i]["argv"].append("--unrecorded-option")
+            try:
+                validate(changed, sha, False)
+            except ValueError as exc:
+                if "command changed" not in str(exc):
+                    raise
+            else:
+                raise SystemExit(f"accepted changed command for {name}")
+    print("PASS  changed import, routing and export arguments rejected")
 # A wholesale switch of versions is consistent across runs but belongs to
 # a different experiment. Enforce the recorded reference before scoring.
 other = copy.deepcopy(records)

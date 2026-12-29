@@ -3,7 +3,6 @@
 import argparse
 from hashlib import file_digest, sha256
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -18,6 +17,7 @@ rea = here.parents[2] / "rea"
 release = runpy.run_path(str(here / "delivery.py"))
 check = release["check"]
 need, digest = check["need"], check["digest"]
+fixed = check["reader"]["fixed"]
 CONTROL = (
     "native.json",
     "editor.json",
@@ -142,16 +142,19 @@ def audit(pair, temp):
     return rows
 
 
-def fixed(x):
-    return f"{math.floor(x * 100 + 0.5) / 100:.2f}"
-
-
 def title(side):
     return "Rea Video" if side == "video" else "Rea for Bloodshot"
 
 
 def report(f, runs, proof, qa, kind, draft, audits):
     a, b = f["video"], f["bloodshot"]
+    drawing = b["evidence"]
+    tracking = f"Rea for Bloodshot used {len(drawing['anchors'])} source pictures and {drawing['mesh']} local motion fits. "
+    if "locked" in drawing:
+        tracking += (
+            f"Of {drawing['tracked']} frames with camera tracking, {drawing['locked']} held the outside edge fixed. "
+            f"{drawing['from_next']} frames used a later key picture. These counts can overlap. "
+        )
     route = (
         (
             "Rea Video classified the input as `"
@@ -239,8 +242,8 @@ def report(f, runs, proof, qa, kind, draft, audits):
         if not (a["color_matches"] and b["color_matches"])
         else "See `pair/clocks.json` for color metadata.",
         "",
-        f"Rea for Bloodshot used {len(b['evidence']['anchors'])} source key pictures and {b['evidence']['mesh']} local motion fits. "
-        f"{b['evidence']['base_matches']} of {f['frames']} first drawings were exact before encoding. It estimated correction sizes during import. "
+        tracking
+        + f"{drawing['base_matches']} of {f['frames']} first drawings were exact before encoding. Rea estimated correction sizes during import. "
         "A corrected master is a separate integrity test.",
         "",
         "## Process times in seconds",
@@ -250,6 +253,7 @@ def report(f, runs, proof, qa, kind, draft, audits):
         *map(trial, order),
         "",
         "Each launch ran in an isolated local home. The totals cover each CLI process from start through return. "
+        "Rea for Bloodshot checks the encoded MP4 and its timestamps before the timer stops. "
         "Installation, automatic routing probe, warmups, independent scoring and editing of this comparison film are excluded. "
         "Peak RSS is the largest per-process GNU time reading. The first recorded trial supplies each movie. "
         "The full receipts and recorded totals are in `pair/runs.json`.",

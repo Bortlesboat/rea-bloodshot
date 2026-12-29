@@ -43,6 +43,32 @@ def schedule(draft):
     return rows
 
 
+def expected_command(side, stage):
+    """Independent contract for the invocations advertised by the comparison."""
+    if side == "video":
+        cli = ("uv run --no-project --no-config --offline --python <tool>/.venv/bin/python "
+               "python -IB -m rea_video --lang en")
+        flags = {
+            "decompose": ("<input> -o <run>/take --no-vlm --no-whole --no-survey --no-moments "
+                          "--no-ocr --no-packaging --no-stems --no-asr --no-speakers"),
+            "correct": "<run>/take --shots all --label code_render",
+            "code-remake": "<run>/take --reset --no-compare",
+        }
+    else:
+        cli = "<tool>/rea"
+        flags = {
+            "decompose": "<input> --measure-only --bgra -o <run>/take",
+            "code-remake": "<run>/take -o <run>/project --preview",
+        }
+    return (cli + " " + stage + " " + flags[stage]).split()
+
+
+def fixed(x):
+    # GNU time records hundredths. The median can be a half-hundredth.
+    # Allow for binary addition at that boundary in every display.
+    return f"{math.floor(x * 100 + 0.500000001) / 100:.2f}"
+
+
 def validate(records, sha, draft):
     """Reject partial runs, unequal setups, edited timings and interleaved jobs."""
     baseline = records["auto-video"]
@@ -55,7 +81,8 @@ def validate(records, sha, draft):
         side = "bloodshot" if "bloodshot" in name else "video"
         declined = assist and name == "auto-video"
         routed = assist and side == "video" and not declined
-        need(r["schema"] == "paired.v2" and r["tool"] == side, f"{name} has the wrong tool")
+        need(r["schema"] == baseline["schema"] and r["schema"] in ("paired.v2", "paired.v3")
+             and r["tool"] == side, f"{name} has the wrong tool or schema")
         need(r["clean"] is True or draft, f"{name} has uncommitted changes")
         need(r["status"] == ("declined" if declined else "complete"), f"{name} incomplete")
         need(r["input_sha256"] == sha and r["code_label"] is routed, f"{name} input or route changed")
@@ -77,6 +104,8 @@ def validate(records, sha, draft):
         steps = r["steps"]
         need([s["stage"] for s in steps] == order, f"{name} wrong stages")
         for s in steps:
+            if r["schema"] == "paired.v3":
+                need(s.get("argv") == expected_command(side, s["stage"]), f"{name} command changed")
             need(s["exit"] == int(declined and s["stage"] == "code-remake"), f"{name} stage failed")
             need(all(math.isfinite(s[k]) and s[k] >= 0 for k in ("elapsed_s", "user_s", "sys_s"))
                  and s["max_rss_kib"] > 0, f"{name} invalid process measurements")
@@ -139,6 +168,53 @@ def scores(folder, side, source, candidate, n):
             "errors": [q["mae"] for q in frames]}
 
 
+def check_drawing(base, r, frames):
+    """Recount source imagery and motion from the projects before scoring."""
+    def read(name):
+        return json.loads((base / name).read_text())
+
+    evidence = r["evidence"]
+    breakdown = read("take/breakdown.json")
+    if r["tool"] == "video":
+        original = [s["base"]["label"] for s in read("initial.json")["shots"]]
+        expected = ["code_render"] * len(original) if r["code_label"] else original
+        need(evidence["shots"] == len(original) and evidence["labels"] == original,
+             "initial labels disagree with the import")
+        need(expected == [s["base"]["label"] for s in breakdown["shots"]], "unrecorded route change")
+        if r["status"] != "declined":
+            spec = read("take/code/spec.json")
+            need(evidence["size"] == spec["size"] and evidence["draw"] == [s["draw"] for s in spec["scenes"]],
+                 "draw operations disagree with the project")
+        return
+
+    scene = read("take/scene.json")
+    poses, keys = scene["poses"], scene["plates"]
+    pictures = breakdown["frames"]
+    need(len(poses) == len(pictures) == frames and breakdown["source_sha256"] == r["input_sha256"]
+         and breakdown["measure_only"] is True, "wrong drawing source or frame count")
+    need(all(p["plate"] is None or 0 <= p["plate"] < len(keys) for p in poses), "invalid key index")
+    counts = {
+        "shots": len(scene["cuts"]),
+        "anchors": keys,
+        "shapes": sum(p["drawing"] is not None for p in poses),
+        "tracked": sum(p["motion"]["inliers"] > 0 for p in poses),
+        "locked": sum(p["motion"].get("lock_border", False) for p in poses),
+        "from_next": sum(p["plate"] is not None and keys[p["plate"]] > i for i, p in enumerate(poses)),
+        "mesh": sum(bool(p["pins16"]) for p in poses),
+        "holds_on_change": sum(a["base_sha256"] == b["base_sha256"] and a["source_sha256"] != b["source_sha256"]
+                               for a, b in zip(pictures, pictures[1:])),
+        "base_matches": sum(p["base_sha256"] == p["source_sha256"] for p in pictures),
+        "verified": read("project/quality.json")["verified_base_frames"],
+    }
+    if r["schema"] == "paired.v2":
+        for key in ("locked", "from_next"):
+            if key not in evidence:
+                counts.pop(key)
+    need(counts == evidence, "drawing evidence disagrees with the measured project")
+    need(all(not p["motion"].get("lock_border") or (p["motion"]["inliers"] > 0 and not p["pins16"])
+             for p in poses), "invalid camera and mesh combination")
+
+
 def summarize(source, runs, dest, draft):
     need(not dest.exists() and not dest.is_symlink(), "use a new output directory")
     names = schedule(draft)
@@ -157,8 +233,11 @@ def summarize(source, runs, dest, draft):
         need(timing == r["steps"], f"{name} stage log changed")
         for step in timing:
             timestamp = json.loads((base / "logs" / (step["stage"] + ".time")).read_text())
-            need({**timestamp, "stage": step["stage"]} == step, f"{name} time file changed")
+            if r["schema"] == "paired.v3":
+                timestamp["argv"] = json.loads((base / "logs" / (step["stage"] + ".argv.json")).read_text())
+            need({**timestamp, "stage": step["stage"]} == step, f"{name} process record changed")
         need(json.loads((base / "evidence.json").read_text()) == r["evidence"], f"{name} altered evidence")
+        check_drawing(base, r, n)
         if r["status"] == "declined":
             need(not (base / PICTURES["video"]).exists(), "unexpected automatic movie")
             continue
@@ -201,7 +280,7 @@ def summarize(source, runs, dest, draft):
         stage.rename(dest)
     for side in SIDES:
         s = summary[side]
-        print(f"{side:10}  {s['median_s']:6.2f} s   mean BGRA error {s['mae']:.4f}   YUV SSIM {s['ssim']:.5f}")
+        print(f"{side:10}  {fixed(s['median_s']):>6} s   mean BGRA error {s['mae']:.4f}   YUV SSIM {s['ssim']:.5f}")
 
 
 if __name__ == "__main__":
