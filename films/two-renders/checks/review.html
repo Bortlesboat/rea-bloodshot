@@ -49,8 +49,9 @@ small,.note{font-size:13px;color:var(--dim)}
 #view.split #labels>div:last-child{justify-content:end}
 #pane{position:relative}
 canvas{display:block;width:100%;background:#03070d}
-#picture{aspect-ratio:1944/360}
-.split #picture{aspect-ratio:16/9}
+#view{margin:0 auto}
+#view.compact #labels>div{display:flex;flex-direction:column;align-items:start}
+#view.compact.split #labels>div:last-child{align-items:end}
 #wipe{position:absolute;inset:0;display:none}
 .split #wipe{display:block}
 #grip{position:absolute;top:0;bottom:0;width:2px;background:white;left:50%;box-shadow:0 0 6px #0006;pointer-events:none}
@@ -97,7 +98,7 @@ h1{font-size:42px}#meta{font-size:11px}#meta span{display:block}#meta span::befo
 #view.split #labels{gap:6px}
 #labels output{font-size:11px}#labels span{font-size:12px}
 #mode{width:100%}#labels{gap:5px}#log{font-size:12px}.ends{margin-bottom:14px}
-#picture{aspect-ratio:auto}#chart{height:66px}
+#chart{height:66px}
 .segment{display:grid;grid-template-columns:1fr 1fr;flex-basis:100%}
 button{min-height:41px}#play{min-width:73px}#frameNo{font-size:12px;padding:0}
 #read{font-size:12px}.ends{font-size:11px}.results h2{font-size:17px}
@@ -128,8 +129,8 @@ table{font-size:12px}th,td{font-size:12px;padding:10px 2px}.jump{padding:2px 0}#
 <button id="next" class="step" aria-label="Next frame" title="Next frame">→</button>
 <output id="frameNo"></output></div>
 <p id="read" class="note">Error per frame · Lower means closer to the source</p></div>
-<div id="plot"><svg viewBox="0 0 950 76" preserveAspectRatio="none" id="chart" aria-hidden="true"></svg><input id="slider" type="range" aria-label="Picture frame" min="0" max="95" value="0" step="1"></div>
-<div class="row ends"><span>0.00 s</span><time id="playtime"></time><span>4.00 s</span></div>
+<div id="plot"><svg viewBox="0 0 950 76" preserveAspectRatio="none" id="chart" aria-hidden="true"></svg><input id="slider" type="range" aria-label="Picture frame" min="0" max="0" value="0" step="1"></div>
+<div class="row ends"><span>0.00 s</span><time id="playtime"></time><span id="endTime"></span></div>
 </section>
 <section class="results" aria-label="Results">
 <div class="row summary"><h2 id="summaryTitle">Measured results</h2><small>Select a worst frame to inspect it</small></div>
@@ -137,7 +138,7 @@ table{font-size:12px}th,td{font-size:12px;padding:10px 2px}.jump{padding:2px 0}#
 <p id="methods"></p>
 <details><summary>Trials, file details and revisions</summary>
 <div id="log"></div><dl id="history"></dl></details>
-<p id="foot">Use ← and → to step by one frame or Shift with an arrow to move by 12. In a two-picture view, drag the vertical divider to compare. Preview images are 640 × 360 per view. Scores cover the full-resolution recordings. MAE is mean absolute error on BGRA bytes, including opaque alpha. SSIM measures structural similarity on YUV frames. A score of 1 is an exact structural match. Both use the MP4s as delivered. Setup, warmups and review are excluded from the times.</p>
+<p id="foot">Use ← and → to step by one frame or Shift with an arrow to move by approximately half a second. In a two-picture view, drag the vertical divider to compare. Preview images are <span id="scale"></span> per view. Scores cover the full-resolution recordings. MAE is mean absolute error on BGRA bytes, including opaque alpha. SSIM measures structural similarity on YUV frames. A score of 1 is an exact structural match. Both use the MP4s as delivered. Setup, warmups and review are excluded from the times.</p>
 </section>
 <noscript>Open this file in a browser with JavaScript enabled. All image and measurement data are included.</noscript>
 </main>
@@ -152,12 +153,17 @@ const sides=['video','bloodshot'], names=['Source','Rea Video','Rea for Bloodsho
 const canvas=$('picture'),pen=canvas.getContext('2d',{alpha:false}), limit=recordings[0].film.frames-1
 // Match the Blood title formatter, including medians on a half-centisecond.
 const fixed=n=>(Math.round(n*100+1e-9)/100).toFixed(2)
-const getTime=n=>fixed(n)+' s', id=n=>String(n).padStart(3,'0')
+const getTime=n=>fixed(n)+' s', id=n=>String(n).padStart(Math.max(3,String(limit).length),'0')
+const [num,den=1]=recordings[0].film.rate.split('/').map(Number), fps=num/den
+const graphX=frame=>limit?950*frame/limit:0
+$('slider').max=limit
+$('endTime').textContent=getTime((limit+1)/fps)
 const cleanName=(tag,value,cls='')=>{const el=document.createElement(tag);el.textContent=value;el.className=cls;return el}
 const narrow=matchMedia('(max-width:600px)')
 let mode=narrow.matches?'b':'all', indexes=[], pos=0, token=0, origin=0, ready=false, views=[]
-let f, cursor, dots, shots=[], generation=0, current=-1
-const ceil=5*Math.max(1,...recordings.map(({film})=>Math.ceil(Math.max(...film.video.errors,...film.bloodshot.errors)/5)))
+let f, cursor, dots, shots=[], generation=0, current=-1, width, height, gap
+const peak=errors=>errors.reduce((a,b)=>Math.max(a,b),0)
+const ceil=5*Math.max(1,...recordings.map(({film})=>Math.ceil(Math.max(peak(film.video.errors),peak(film.bloodshot.errors))/5)))
 const value=(x)=>72-x*68/ceil
 function path(tag,attrs){
     const el=document.createElementNS('http://www.w3.org/2000/svg',tag)
@@ -168,7 +174,8 @@ function path(tag,attrs){
 function readings({steps,probe_s,tags}){
     for(const key of ['rows','log','history','chart'])$(key).replaceChildren()
     $('mode').textContent=f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
-    $('meta').textContent=f.width+' × '+f.height+' / 24 fps / 96 frames '
+    $('meta').textContent=f.width+' × '+f.height+' / '+Number(fps.toFixed(4))+' fps / '+f.frames+' frames '
+    $('scale').textContent=width+' × '+height
     $('meta').append(cleanName('span',f.assisted?'Manual label on Rea Video':'Automatic routes'))
     $('summaryTitle').textContent=f.rehearsal?'Rehearsal results':'Median time and picture scores'
     $('methods').textContent=(f.assisted?'Rea Video declined the first pass ('+getTime(probe_s)+'). Its assisted time includes relabeling and excludes that pass. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' The first exports use source imagery. Rea for Bloodshot fits motion to source pixels and checks the MP4 before its timer stops. Stored corrections are excluded.'
@@ -197,27 +204,62 @@ function readings({steps,probe_s,tags}){
         const m=f[s]
         note(names[i+1],fixed(m.peak_rss_kib/1024)+' MiB peak RSS · '+m.bytes.toLocaleString('en-US')+' bytes · '+m.exact_after_encode+'/'+f.frames+' exact after encoding')
     })
+    note('Picture clock',f.rate+' fps · '+f.frames+' frames · '+((limit+1)/fps).toFixed(6)+' s')
     note('Color tags','Primaries / Transfer / Matrix / Range')
     tags.forEach((row,i)=>note(names[i],row.some(Boolean)?row.map(v=>v||'—').join(' / '):'Unspecified'))
     note('Processor',f.cpu_model+' · CPUs '+f.cpus);note('Bloodshot revision',f.engine);note('Input SHA-256',f.input_sha256)
     sides.forEach((side,i)=>{note(names[i+1],f[side].revision);note('Output SHA-256',f[side].sha256)})
     for(let y of [4,38,72])path('line',{x1:0,x2:950,y1:y,y2:y,stroke:'#34404b','stroke-width':1})
     sides.forEach((s,j)=>{
-        const coords=f[s].errors.map((e,i)=>i*10+','+value(e)).join(' ')
+        const coords=f[s].errors.map((e,i)=>graphX(i)+','+value(e)).join(' ')
         path('polygon',{points:'0,72 '+coords+' 950,72',fill:colors[j+1],opacity:.07})
         path('polyline',{points:coords,fill:'none',stroke:colors[j+1],'stroke-width':2,'vector-effect':'non-scaling-stroke'})
     })
     cursor=path('line',{x1:0,x2:0,y1:-2,y2:78,stroke:'#f6f4ee','stroke-width':1.4})
     dots=sides.map((_,j)=>path('circle',{r:4,stroke:'#0e1115',fill:colors[j+1]}))
 }
+// Decode the selected row and its near neighbours. A strip always
+// contains all three pictures. A late decode must never paint a new seek.
+const live=new Set()
+function discard(index){
+    live.delete(index)
+    shots[index].removeAttribute('src')
+    delete shots[index]
+}
+function requestRow(index){
+    if(shots[index])return shots[index]
+    const ticket=generation, img=new Image()
+    shots[index]=img
+    live.add(index)
+    img.src=recordings[current].strips[index]
+    img.decode().then(()=>{
+        if(ticket!==generation||shots[index]!==img)return
+        if(img.naturalWidth!==3*width||img.naturalHeight!==height)throw Error('row')
+        img.checked=true
+        if(index===pos)draw()
+    }).catch(()=>{
+        if(ticket!==generation||shots[index]!==img)return
+        pause()
+        generation++
+        ready=false
+        $('play').disabled=$('slider').disabled=$('seam').disabled=true
+        $('play').textContent='Unavailable';$('read').className='error'
+        $('read').textContent='A picture is missing. Rebuild the checked review.'
+    })
+    return img
+}
 function selectRecording(i){
     if(i===current)return
     pause()
-    current=i
-    const ticket=++generation
+    generation++
+    for(const n of live)discard(n)
     ready=false
+    current=i
     const data=recordings[i]
     f=data.film
+    shots=new Array(f.frames)
+    width=data.size[0];height=data.size[1]
+    gap=Math.max(2,Math.round(width*12/640))
     Array.from($('clips').children).forEach((tab,j)=>tab.setAttribute('aria-pressed',String(j===i)))
     $('play').disabled=true
     $('play').textContent='Loading'
@@ -227,44 +269,46 @@ function selectRecording(i){
     document.title='Two renders · '+(data.label||'Frame review')
     readings(data)
     switchMode(mode)
-    for(const img of shots)img.removeAttribute('src')
-    // Decode only the selected set. Rapid switching must never let a
-    // previous decode populate the current source, results or graph.
-    shots=data.strips.map(src=>{const im=new Image();im.src=src;return im})
-    Promise.all(shots.map(img=>img.decode())).then(()=>{
-        if(ticket!==generation)return
-        if(shots.length!==f.frames||!shots.every(img=>img.naturalWidth===1920&&img.naturalHeight===360))throw Error('row')
-        ready=true;$('play').disabled=$('slider').disabled=$('seam').disabled=false
-        pause();draw()
-    }).catch(()=>{
-        if(ticket!==generation)return
-        $('play').textContent='Unavailable';$('read').className='error'
-        $('read').textContent='A picture is missing. Rebuild the checked review.'
-    })
 }
 function draw(){
-    if(!ready)return
     pos=Math.max(0,Math.min(limit,Math.round(pos)))
-    const img=shots[pos], seam=+$('seam').value/1000
-    pen.fillStyle='#0e1115';pen.fillRect(0,0,canvas.width,360)
+    const last=Math.min(limit,pos+(token?12:4))
+    for(const n of live)if(n<pos-3||n>last)discard(n)
+    const img=requestRow(pos)
+    if(!img.checked)return
+    if(!ready){
+        ready=true
+        $('play').disabled=$('slider').disabled=$('seam').disabled=false
+        $('play').textContent='Play'
+    }
+    for(let i=pos+1;i<=last;i++)requestRow(i)
+    if(pos>0)requestRow(pos-1)
+    const seam=+$('seam').value/1000, edge=Math.round(seam*width)
+    pen.fillStyle='#0e1115';pen.fillRect(0,0,canvas.width,height)
     indexes.forEach((src,k)=>{
-        const l=mode==='all'?0:(k===0?0:Math.round(seam*640)), r=mode==='all'?640:(k===0?Math.round(seam*640):640)
-        if(r>l)pen.drawImage(img,src*640+l,0,r-l,360,(mode==='all'?k*652:0)+l,0,r-l,360)
+        const l=mode==='all'||!k?0:edge, r=mode==='all'||k?width:edge
+        if(r>l)pen.drawImage(img,src*width+l,0,r-l,height,(mode==='all'?k*(width+gap):0)+l,0,r-l,height)
         if(src>0)views[k].textContent='MAE '+fixed(f[sides[src-1]].errors[pos])
     })
     $('grip').style.left=seam*100+'%'
     $('slider').value=pos
-    $('slider').setAttribute('aria-valuetext','Frame '+pos+' of '+limit+', '+(pos/24).toFixed(3)+' seconds')
+    $('slider').setAttribute('aria-valuetext','Frame '+pos+' of '+limit+', '+(pos/fps).toFixed(3)+' seconds')
     $('seam').setAttribute('aria-valuetext',Math.round(seam*100)+'% '+names[indexes[0]]+', '+Math.round(100-seam*100)+'% '+names[indexes[1]])
     $('frameNo').textContent='Frame '+id(pos)+' / '+id(limit)
-    $('playtime').textContent=(pos/24).toFixed(3)+' s'
-    cursor.setAttribute('x1',10*pos);cursor.setAttribute('x2',10*pos)
-    dots.forEach((d,j)=>{d.setAttribute('cx',10*pos);d.setAttribute('cy',value(f[sides[j]].errors[pos]))})
+    $('playtime').textContent=(pos/fps).toFixed(3)+' s'
+    cursor.setAttribute('x1',graphX(pos));cursor.setAttribute('x2',graphX(pos))
+    dots.forEach((d,j)=>{d.setAttribute('cx',graphX(pos));d.setAttribute('cy',value(f[sides[j]].errors[pos]))})
 }
 function switchMode(code){
     mode=code
     indexes=({all:[0,1,2],a:[0,1],b:[0,2],ab:[1,2]})[mode]
-    canvas.width=mode==='all'?1944:640
+    canvas.width=mode==='all'?3*width+2*gap:width
+    canvas.height=height
+    const ratio=canvas.width/height, view=$('view')
+    view.classList.toggle('compact',width/height<1.2)
+    // Keep the picture and controls close enough to use together on a phone.
+    const ceiling=mode==='all'?1600:940
+    view.style.maxWidth='min('+ceiling+'px,max(276px,'+ratio*60+'vh))'
     $('view').classList.toggle('split',mode!=='all')
     $('labels').replaceChildren();views=[]
     for(const k of indexes){
@@ -277,7 +321,7 @@ function switchMode(code){
 }
 function pause(){if(token)cancelAnimationFrame(token);token=0;if(ready)$('play').textContent='Play'}
 function clock(now){
-    const n=Math.floor((now-origin)*24/1000)
+    const n=Math.floor((now-origin)*fps/1000)
     if(n>=f.frames){pos=limit;draw();pause();return}
     if(n!==pos){pos=n;draw()}
     token=requestAnimationFrame(clock)
@@ -286,7 +330,7 @@ function play(){
     if(!ready)return
     if(token){pause();return}
     if(pos===limit)pos=0
-    origin=performance.now()-pos*1000/24
+    origin=performance.now()-pos*1000/fps
     $('play').textContent='Pause'
     draw();token=requestAnimationFrame(clock)
 }
@@ -298,7 +342,7 @@ document.addEventListener('keydown',e=>{
     if(e.altKey||e.ctrlKey||e.metaKey||!ready)return
     if(e.code==='Space'&&!e.target.matches('button,summary')){e.preventDefault();play();return}
     if(e.target.matches('input'))return
-    const delta=e.shiftKey?12:1
+    const delta=e.shiftKey?Math.max(1,Math.round(fps/2)):1
     const target=({ArrowLeft:pos-delta,ArrowRight:pos+delta,Home:0,End:limit})[e.key]
     if(target!==undefined){e.preventDefault();step(target)}
 })

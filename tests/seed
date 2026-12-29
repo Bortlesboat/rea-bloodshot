@@ -27,6 +27,29 @@ make_clip good -vf 'drawbox=x=20:y=30:w=310:h=350:color=tan:t=fill,scroll=h=0.00
 jq -e --arg hash "$(sha256sum <good.mp4 | cut -d' ' -f1)" '
     .passed and .source_sha256==$hash and .picture.frames==96 and .picture.flash_violations==0
 ' good.json >/dev/null
+# The viewer reads the recording's actual orientation and clock. All three
+# pictures at each exposure must fit on one strip without black padding.
+mkdir view view/rows
+ffmpeg -nostdin -v error -xerror -n -i good.mp4 -an -frames:v 7 -vf 'crop=288:512,fps=30' \
+    -c:v libx264 -threads:v 1 -pix_fmt yuv420p view/source.mp4
+for side in video bloodshot;do ln view/source.mp4 "view/$side.mp4";done
+uv run --offline --no-project --no-config --python /usr/bin/python3 \
+    python -IB - "$root/films/two-renders/checks/review.py" <<'PY'
+import runpy
+import sys
+from pathlib import Path
+
+review = runpy.run_path(sys.argv[1])
+view = Path("view")
+size = review["dimensions"]
+assert size(1920, 1080) == [640, 360] and size(1080, 1920) == [360, 640]
+assert size(360, 360) == [360, 360] and size(1000, 1000) == [480, 480]
+rows = review["strips"](view, view/"rows", 7, *size(288, 512))
+assert len(rows) == 7 and all(x.startswith("data:image/jpeg;base64,") for x in rows)
+PY
+[[ $(ffprobe -v error -show_entries stream=width,height -of csv=p=0 view/rows/0006.jpg) == 864,512 ]]
+echo 'PASS  seven portrait exposures through the comparison viewer'
+
 make_clip reflection -vf "drawbox=x=330:y=180:w=290:h=156:color=white:t=fill:enable='lt(mod(n,4),2)'"
 reject reflection 1
 jq -e '.passed==false and .picture.flash_violations>0 and

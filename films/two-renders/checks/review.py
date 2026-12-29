@@ -2,6 +2,7 @@
 import argparse
 import base64
 import json
+import math
 import os
 import runpy
 import subprocess
@@ -13,31 +14,39 @@ check = runpy.run_path(str(here / "check_pair.py"))
 need = check["need"]
 
 
-def strips(directory, tmp, count):
+def dimensions(width, height):
+    # Fit any aspect into the original inspection budget. Keep tiny sources
+    # at native size and align both axes to the encoder's two-pixel grid.
+    scale = min(1, 640 / max(width, height), math.sqrt(640 * 360 / (width * height)))
+    return [max(2, round(edge * scale / 2) * 2) for edge in (width, height)]
+
+
+def strips(directory, tmp, count, width, height):
     # One image for an ordinal keeps the three views inseparable on slow
     # machines and makes a reverse seek independent of browser video timing.
     cmd = ["ffmpeg", "-nostdin", "-n", "-v", "error", "-xerror", "-filter_complex_threads", "1"]
     for name in ["source", "video", "bloodshot"]:
         cmd += ["-protocol_whitelist", "file", "-threads", "2", "-i", directory / (name + ".mp4")]
-    scale = "scale=640:360:flags=lanczos:out_range=pc:out_color_matrix=bt601,setsar=1,format=yuvj444p"
+    scale = f"scale={width}:{height}:flags=lanczos:out_range=pc:out_color_matrix=bt601,setsar=1,format=yuvj444p"
     graph = ";".join(f"[{i}:v]setpts=PTS-STARTPTS,{scale}[c{i}]" for i in range(3))
     cmd += ["-filter_complex", graph + ";[c0][c1][c2]hstack=inputs=3[rows]",
             "-map", "[rows]", "-an", "-threads:v", "1", "-fps_mode", "passthrough",
             "-c:v", "mjpeg", "-q:v", "3", "-start_number", "0", tmp / "%04d.jpg"]
     subprocess.run(cmd, check=True)
-    files = sorted(tmp.glob("*.jpg"))
-    need([p.name for p in files] == [f"{i:04d}.jpg" for i in range(count)], "incomplete image set")
+    files = [tmp / f"{i:04d}.jpg" for i in range(count)]
+    need(len(list(tmp.glob("*.jpg"))) == count and all(p.is_file() for p in files), "incomplete image set")
     return ["data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode("ascii") for p in files]
 
 
-def read_pair(pair, parent):
+def read_pair(pair, parent, clock=None):
     check["verify"](pair, True)
     film = json.loads((pair / "film.json").read_text())
-    need(film["frames"] == 96 and film["rate"] == "24" and film["width"] * 9 == film["height"] * 16,
-         "the inspection sheet requires a four-second 16:9 run at 24 fps")
+    need(clock is None or (film["frames"], film["rate"]) == clock,
+         "all recordings in a single viewer need the same frame count and rate")
+    size = dimensions(film["width"], film["height"])
     with tempfile.TemporaryDirectory(dir=parent) as temp:
         tmp = Path(temp)
-        data = {"film": film, "strips": strips(pair, tmp, film["frames"])}
+        data = {"film": film, "size": size, "strips": strips(pair, tmp, film["frames"], *size)}
         runs = json.loads((pair / "runs.json").read_text())
         data["probe_s"] = runs["auto-video"]["elapsed_s"]
         clocks = json.loads((pair / "clocks.json").read_text())
@@ -64,8 +73,10 @@ def export(pair, output, label=None, extra=()):
              "use distinct, nonempty display names without paths")
         names.add(key)
     items = []
+    clock = None
     for title, folder in selected:
-        data = read_pair(folder, output.parent)
+        data = read_pair(folder, output.parent, clock)
+        clock = (data["film"]["frames"], data["film"]["rate"])
         if len(selected) > 1 or label is not None:
             data["label"] = title.strip()
         items.append(data)
@@ -77,7 +88,7 @@ def export(pair, output, label=None, extra=()):
         html = tmp / "review.html"
         html.write_text(page.replace("@@REVIEW_DATA@@", packed))
         os.link(html, output)
-    print(f"Verified {96 * len(items)} synchronized inspection rows, {output.stat().st_size:,} bytes")
+    print(f"Verified {sum(len(d['strips']) for d in items)} synchronized inspection rows, {output.stat().st_size:,} bytes")
 
 
 if __name__ == "__main__":
