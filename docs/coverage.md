@@ -2,9 +2,11 @@
 
 This comparison uses the [Rea Video command list](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/rea_video/cli.py) and [user guide](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/docs/en/cli.md) at `fc2879f`. It covers all 31 command names. Options, project formats, evidence and model semantics differ. See the [production guide](production.md) for runnable examples and [verification](verification.md) for observed results.
 
-**Where the work happens.** Blood owns the scene, frame clock, motion estimates, tracking, geometry, raster recovery, color and actor edits, timeline compilation, shot planning, parallel rendering, cache checks, assembly, redacted evidence and pixel proofs. Baku evaluates authored 3D through its Blood SDK. Bloodshot renders the result. The native tools call FFmpeg and FFprobe for local media transport and independent decoding. The optional studio tools use a pinned Python environment for editorial exchange, model bindings, reporting and evaluation. They never substitute a second animation renderer.
+**Where the work happens.** Each of the 31 commands has a local Blood entry point. Bloodshot renders the scenes and Baku evaluates authored 3D through its Blood SDK. Blood owns the project, shot decisions, tracking, clocks, diagnostics, production and reports. FFmpeg and FFprobe handle codecs and independent decoding. The PDF uses Cairo and Pango. HTML controls use JavaScript.
 
-The reference also offers a [Gemini audio reader](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/rea_video/gemini.py). Rea keeps listening local. Use the word timings, pause spans, optional review excerpts and supplied script to check the soundtrack. No adapter sends a film to a model provider. Both sides of the [timing comparison](verification.md) omit remote model calls.
+The core command set works without a Python environment. Speech recognition needs local [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6) and weights. OCR needs Tesseract and language data. The optional `setup-tools` environment provides YuNet landmarks, the older faster-whisper adapter, YAML labels, an external VIDEO.md validator and fixture generators. `./tests/help` checks the native command surface. The [verification report](verification.md) names the behaviors tested and the limitations.
+
+The reference also offers a [Gemini audio reader](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/rea_video/gemini.py). Rea keeps listening local. Use the word timings, pause spans, optional review excerpts and supplied script to check the soundtrack. No adapter sends a film to a model provider. Both sides of the [timing comparison](verification.md#timing) omit remote model calls.
 
 The reference can ask a [video model](https://github.com/JuneYaooo/rea-video/blob/fc2879f92e7392311aa312bbba2fe5c1a7c30362/rea_video/camera.py) to interpret ambiguous camera moves. Rea measures adjacent transforms on the presentation clock, reports gaps, and marks sustained [direction changes](production.md#read-the-camera-path) for review. A moving subject and a moving camera can produce the same image displacement.
 
@@ -18,14 +20,14 @@ The reference can ask a [video model](https://github.com/JuneYaooo/rea-video/blo
 | `summary` | Summarize timing, editability, recovery bytes and included audio from a take. | Reads a project directory. |
 | `tiles` | Blood samples by picture number, time, interval or range and produces labeled sheets. Optional tenths stay in original-frame coordinates after cropping. | The source must match a take. Only thumbnails are resized. |
 | `frames` | Export full-resolution PNGs with exact sample numbers, presentation times and exposure ends. | Keyframes default to source shot representatives. Shape fitting runs at import. No automatic inference of a web application's source code. |
-| `face-clip` | Offer a local face search with Haar or an optional YuNet model. Native crop verification checks the focus roll. | A detector may miss faces or choose a different subject. It supplies no identity, emotion label or lip synchronization score. |
-| `sight` | Build a private visual and audio challenge. Score the reported order and pulse count. | A self-check does not grant a reviewer any additional media capabilities. |
+| `face-clip` | Blood searches for a frontal face with a pinned Haar cascade. A smaller analysis frame can speed detection while retaining full-size crops. Optional YuNet landmarks require `--model` and `setup-tools`. | Check subject selection and missed observations. The detector supplies no identity, emotion label or lip synchronization score. |
+| `sight` | Bloodshot draws a short randomized perception test. Blood scores the reported order and audio pulse count. | The challenge only checks what the reviewer could see and hear in that session. |
 
 ## Story, dialogue and decisions
 
 | Upstream operation | Rea for Bloodshot | Boundary |
 | --- | --- | --- |
-| `review` | Write questions, a browser editor and an answers template. Choose text, stills or local playback. | Reviewers supply intent, cause, action, subject and confidence. |
+| `review` | Collect edits in a folder with optional video or a single `--standalone` file. `--speech` includes word timing. `--audio-previews` adds a local player for each sound attack and disputed group of words. | Each excerpt can include voices. Reviewers supply intent, cause, action, subject and confidence. |
 | `moments` | Link evidence to exact frames, audio events, captions, holds and reviewed story beats. | A motion peak is evidence of change. Calling it a payoff requires editorial judgment. |
 | `apply-review` | Apply revision-checked answers and regenerate the package in a new directory. | Recutting changes the shot ranges and requires reimport. |
 | `correct` | Apply a scoped decision using the shot's stable start-frame ID. | Changes stay in the chosen review history. |
@@ -49,7 +51,7 @@ The reference can ask a [video model](https://github.com/JuneYaooo/rea-video/blo
 | Upstream operation | Rea for Bloodshot | Boundary |
 | --- | --- | --- |
 | `code-remake` | Produce a Bloodshot editor, uncorrected movie and quality evidence. [Sampled discs and translucent silhouettes](production.md#edit-a-subject-behind-a-post) retain editable fills in Blood. | An exact replay may still need corrections. A fitted outline can only predict the part hidden behind a post. |
-| `compare` | Compare decoded geometry, timing, source pixels, sampled SSIM and optional ink bounds. Studio `diagnose` ranks faults with track, caption or audio evidence. | A cause inferred from a shift or overlap needs a rerender to confirm. |
+| `compare` | Compare every available exposure, display hashes, native planes when requested by the source format, image error, sampled SSIM and optional ink bounds. `diagnose` links crops to shot, track, caption and sound evidence. | A shift or overlap can suggest a cause. Confirm it with an edit and another render. |
 | `drive` | Select a fitted track, a reviewed actor or a Bloodshot motion path. Place timed artwork, transfer hue, relight a fill or pin a prop. Require a verified mask for textured replacements. | No automatic depth recovery or generative inpainting. Supply hidden surfaces explicitly. A patch proof cannot establish artistic intent. |
 | `models` | Inspect local pins, adapters and cached speech models. Fetching speech weights is explicit. | No paid generation catalog. |
 | `plan` | Blood freezes dependencies, source and clock for shapes, layers, tracked plates, Baku, typography or a manual route. | Route suggestions describe an editing approach. A source's provenance remains unverified. |
@@ -57,7 +59,7 @@ The reference can ask a [video model](https://github.com/JuneYaooo/rea-video/blo
 | `remake-run` | Estimate storage, render shots in isolated native processes, reuse checked work, resume or ingest approved replacements. | Hosts use local CPU and GPU resources. Keep caches private. |
 | `assemble` | Validate the section manifest and join the original exposure intervals with included sound. | Reject retimed or incompatible parts. No frame fabrication to cover an absent result. |
 | `remake` | Import a local source, author the scene, recover detail and verify a lossless master. | Exactness refers to decoded samples and presentation intervals. Optional `--copy-aac` preserves a supported AAC track’s packets. Pixels cannot recover the original video bitstream, hidden geometry or production history. |
-| `eval` | Score labeled takes and report misses by split. `benchmark` imports each source and independently verifies delivery. | Fixtures demonstrate specific behaviors. A single creator or a small sample cannot establish universal performance. |
+| `eval` | Score existing takes against labels by split. `benchmark` imports each source and checks delivery. Both write offline HTML, Markdown and JSON. | Label quality, coverage and independence matter. The test suite cannot establish universal performance. |
 
 ## Where to invest next
 

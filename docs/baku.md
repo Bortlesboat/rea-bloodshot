@@ -1,6 +1,6 @@
 # Authoring 3D with Baku and Bloodshot
 
-Rea builds the native [Baku Blood host](https://github.com/anomalyco/baku/tree/2334f84cc8db348f18654f1c3ccdcdec9f6e7e75/blood) and includes its SDK in both the application and direct films. Use Baku for scene geometry, motion, deformation and camera studies. Keep the final clock, composition, rendering and pixel checks in Bloodshot.
+Rea builds the native [Baku Blood host](https://github.com/anomalyco/baku/tree/cb5f5b730f49598cbdf38acc45c0702b3e728755/blood) and includes its SDK in both the application and direct films. Use Baku for scene geometry, motion, deformation and camera studies. Keep the final clock, composition, rendering and pixel checks in Bloodshot.
 
 ## Install once
 
@@ -14,9 +14,9 @@ Run the commands in a Linux x86-64 checkout. The first build downloads toolchain
 
 | Component | Pin and role |
 | --- | --- |
-| [Blood](https://github.com/anomalyco/blood) | [0.0.25](../scripts/BLOOD_VERSION) runs Rea, direct films, the Baku SDK inside them and the renderer. |
-| [Bloodshot](https://github.com/anomalyco/bloodshot) | [Exact revision](../scripts/BLOODSHOT_REV) supplies the renderer, project engine and matching packages. [The compatibility patch](../scripts/blood-0.0.25.patch) applies to a build copy. |
-| [Baku](https://github.com/anomalyco/baku) | [Exact revision](../baku/revision) supplies its Blood CLI, daemon, scene SDK and native library. The standalone scene compiler is the [0.0.23 release required by Baku](https://github.com/anomalyco/baku/blob/2334f84cc8db348f18654f1c3ccdcdec9f6e7e75/tools/blood-toolchain.toml). |
+| [Blood](https://github.com/anomalyco/blood) | [0.0.26](../scripts/BLOOD_VERSION) runs Rea, direct films, the Baku SDK inside them and the renderer. |
+| [Bloodshot](https://github.com/anomalyco/bloodshot) | [Exact revision](../scripts/BLOODSHOT_REV) supplies the renderer, project engine and matching packages. [The compatibility patch](../scripts/blood-0.0.26.patch) applies to a build copy. |
+| [Baku](https://github.com/anomalyco/baku) | [Exact revision](../baku/revision) supplies its Blood CLI, daemon, scene SDK and native library. The standalone scene compiler is the [0.0.23 release required by Baku](https://github.com/anomalyco/baku/blob/cb5f5b730f49598cbdf38acc45c0702b3e728755/tools/blood-toolchain.toml). |
 
 `./rea stack` verifies both compilers and standard stores, the prepared renderer identity and the Baku install manifest. Then it seeks an animated triangle to the end, start and middle and checks the geometry returned to Bloodshot. A matching version string alone cannot demonstrate that the evaluator or the package link works.
 
