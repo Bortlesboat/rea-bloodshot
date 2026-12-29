@@ -91,6 +91,24 @@ pub fn Clock.ns(clock: Clock, frame: u64) -> u64 requires frame <= clock.pts.len
     clock_ns(ticks, clock.num, clock.den) ?? std.u64.MAX
 }
 
+// Keep Clock's wire format stable. It participates in the take digest.
+// Only the CLI handoff gets the explicit units and converted duration.
+priv fn probe_record(c:Clock) -> Map<str,std.json.Value> fails {bloodshot.Error} {
+    let out=std.json.decode<Map<str,std.json.Value>>(std.json.encode(c)) catch {
+        e=>fail invalid_batch("cannot serialize the display clock")
+    }
+    let ns=c.ns(c.pts.len())
+    out.insert("schema_version",as_field("rea.probe.v1")?)
+    out.insert("time_base",as_field("${c.num}/${c.den}")?)
+    out.insert("pts_unit",as_field("ticks")?)
+    out.insert("duration_unit",as_field("ticks")?)
+    out.insert("duration_ticks",as_field(c.duration)?)
+    out.insert("duration_ns",as_field(ns)?)
+    out.insert("duration_s",as_field(ns.to_f64()/1000000000.0)?)
+    out.insert("frames",as_field(c.pts.len())?)
+    move out
+}
+
 priv fn clock_duration(stream: ClockStream, pts: Vec<i64>, frame: ClockFrame, num: u64, den: u64)
     -> i64 fails { ClockError, std.Overflow } {
     let avg = clock_ratio(stream.avg_frame_rate, true)?

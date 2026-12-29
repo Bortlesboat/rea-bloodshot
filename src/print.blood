@@ -5,7 +5,7 @@ priv fn print_shot(mut p:PrintPage,s:Beat,b:Shot,key:u64,dir:str,dpi:u64,row:Map
     let c=p.c
     let fallback=if b.label.is_empty() {s.role_hint.clone()} else {b.label.clone()}
     let label=string_field(row,"label") ?? fallback
-    let role=string_field(row,"role") ?? "Suggested role   /   ${s.role_hint}"
+    let role=chosen_role(row) ?? "Suggested role   /   ${s.role_hint}"
     print_heading(mut p,label)?
     let range="${stamp(s.start_ns)}    –    ${stamp(s.end_ns)}     ·     ${s.end-s.start} frames"
     line_at(c,range,43.0,p.top,213.0,PrintType {size:9.1,bold:true,rgb:PAGE_BLUE})?

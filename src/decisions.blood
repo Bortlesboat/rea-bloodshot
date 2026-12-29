@@ -90,6 +90,12 @@ priv fn string_field(fields:Map<str,std.json.Value>,name:str) -> Option<str> {
     .None
 }
 
+// Empty form fields clear a role. Never turn them into a reviewed blank.
+priv fn chosen_role(fields:Map<str,std.json.Value>) -> Option<str> {
+    let value=string_field(fields,"role") ?? ""
+    if value.trim().is_empty() {.None} else {.Some(value.trim())}
+}
+
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 priv struct NamedFrame {frame:u64,action:str}
@@ -301,7 +307,7 @@ priv fn review_route(root:str,b:Breakdown,book:Production,path:str,prefs:Map<str
         let row=r.ledger.decisions.get(id) ?? Map.new()
         directions.shots.insert(id.clone(),Direction {
             route:string_field(row,"route"),title:string_field(row,"label"),action:string_field(row,"action"),
-            cast:selected_cast(row)?
+            role:chosen_role(row),cast:selected_cast(row)?
         })
     }
     move directions

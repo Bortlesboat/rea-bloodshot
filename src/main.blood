@@ -244,7 +244,7 @@ priv fn command_help(cmd:str) -> Option<str> {
         "remake"=>"Import, render and verify a lossless master. Include authorized audio with --sound, or retain aligned AAC packets with --copy-aac. Output must be a new directory."
         "decompose"=>"Recover a project without rendering the master. --measure-only measures display corrections and discards recovery data. Reimport the original to build an exact master."
         "survey"=>"Read cut and motion evidence. Use --marks-only for timing alone or --scrub to review every frame in cuts.html. Supply one of --cuts, --threshold, --review or --shot-map."
-        "probe"=>"Print the display size, aspect ratio, sample format and presentation clock for a local video."
+        "probe"=>"Presentation clock and display geometry. pts and duration are ticks in time_base. Use duration_s for seconds and duration_ns for nanoseconds."
         "summary"=>"Report editability, uncorrected exact frames and recovery storage for a take."
         "diagnose"=>"Rank changes, inspect crops and check sync. --track requires --project. --spacing sets the minimum distance between selected frames. --standalone embeds the pictures in report.html. Keep the JSON and original media for verification."
         "compare"=>"Compare decoded frames and timing. --ink adds color bounds. Use verify to check the final master."
@@ -318,7 +318,7 @@ pub fn run(args: Vec<str>) -> u8
             if args.len() != 2 { fail usage("probe needs a single input video") }
             let c = probe(local_file(args[1])?)?
             checked_clock(c)?
-            bloodshot.measure_stdout("${std.json.encode(c)}\n")?
+            bloodshot.measure_stdout("${std.json.encode(probe_record(c)?)}\n")?
         }
         "render" | "frame" | "section" => export_video(args)?
         "reframe" => {

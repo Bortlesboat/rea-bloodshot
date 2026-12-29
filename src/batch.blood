@@ -152,6 +152,8 @@ priv struct ShotJob {
     out_ns:u64
     route:str
     route_source:str
+    role:str=""
+    role_source:str="unspecified"
     title:Option<str>
     action:Option<str>
     cast:Map<str,str>
@@ -182,6 +184,7 @@ priv struct Recipe {
 @std.Json(deny_unknown_fields)
 priv struct Direction {
     route:Option<str>=.None
+    role:Option<str>=.None
     title:Option<str>=.None
     action:Option<str>=.None
     cast:Map<str,str>=Map.new()
@@ -306,12 +309,14 @@ priv fn plan_body(root:str,p:Project,b:Breakdown,args:BatchArgs) -> Recipe
         let brief=notes.shots.get(s.id) ?? Direction {}
         let origin=if brief.route.is_some() {"review"} else if notes.preferred_route.is_some() {"preference"} else {"inferred"}
         let route=brief.route ?? (notes.preferred_route ?? s.route.clone())
+        if brief.role is .Some(role) {book_text(role,512,true)?}
         let (plates,rolls,count)=resources(p,s.start,s.end)
         let tracks:Vec<str>=[]
         for t in s.tracks {tracks.push(t.id.clone())}
         jobs.push(ShotJob {
             id:s.id.clone(),start:s.start,end:s.end,in_ns:s.start_ns,out_ns:s.end_ns,
             route:route.clone(),route_source:origin,title:brief.title.clone(),action:brief.action.clone(),cast:brief.cast.clone(),
+            role:(brief.role ?? s.role_hint).clone(),role_source:if brief.role.is_some() {"reviewed"} else {"candidate"},
             tracks:move tracks,plate_indices:move plates,roll_indices:move rolls,regions:count,
             caption_ids:s.captions.clone(),onset_ns:s.onset_ns.clone(),approval_notes:s.review.clone(),
             changed_fraction:s.changed_fraction,base_exact:s.base_exact,overlays:[]
@@ -334,10 +339,11 @@ priv fn plan_percent(n:f64) -> str {
 priv fn plan_table(plan:Recipe,n:u64) -> str {
     let body="# Shot plan\n\n$n pictures across ${plan.jobs.len()} shots · ${plan.options.mode} · local execution\n\n"
     body.push("Each job renders the current Bloodshot scene. The route describes the suggested technique. Supply a finished silent shot for an independently authored sequence.\n\n")
-    body.push("| ID | Frames | Suggested route | Objects | Base match | Corrected area |\n")
-    body.push("| --- | --- | --- | ---: | ---: | ---: |\n")
+    body.push("| ID | Frames | Story role | Suggested route | Objects | Base match | Corrected area |\n")
+    body.push("| --- | --- | --- | --- | ---: | ---: | ---: |\n")
     for j in plan.jobs {
-        body.push("| ${j.id} | ${j.start}–${j.end-1} | ${j.route} | ${j.tracks.len()} | ${j.base_exact} | ${plan_percent(j.changed_fraction)} |\n")
+        let role=safe_caption(j.role).replace("|","&#124;")
+        body.push("| ${j.id} | ${j.start}–${j.end-1} | $role (${j.role_source}) | ${j.route} | ${j.tracks.len()} | ${j.base_exact} | ${plan_percent(j.changed_fraction)} |\n")
     }
     move body
 }

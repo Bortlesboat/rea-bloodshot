@@ -11,6 +11,7 @@ pub struct Beat {
     pub start_ns: u64
     pub end_ns: u64
     pub role_hint: str
+    pub reviewed_role: Option<str> = .None
     pub boundary_hint: str
     pub medium_hint: str
     pub route: str
@@ -220,6 +221,12 @@ priv fn copy_picks(root:str,dst:str,b:Breakdown,marks:Review)
 pub fn index_take(dir:str,out:str,marks:str)
     needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
     fails {bloodshot.Error} {
+    index_with_roles(dir,out,marks,Map.new())?
+}
+
+priv fn index_with_roles(dir:str,out:str,marks:str,roles:Map<str,str>)
+    needs {std.tasks.Tasks,std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env,bloodshot.Host,bloodshot.TextHost,ui.WindowHost}
+    fails {bloodshot.Error} {
     let p=load_project(dir)?
     let b=load_breakdown(dir)?
     check_pair(p,b)?
@@ -249,6 +256,7 @@ pub fn index_take(dir:str,out:str,marks:str)
         for j in 0..b.shots.len() {b.shots[j].key=b.review.shots[j].key ?? b.shots[j].key}
     }
     let data=production(p,b)
+    for shot in mut data.shots {shot.reviewed_role=roles.get_cloned(shot.id)}
     bloodshot.write_text_file("$dst/production.json",std.json.encode(data))?
     bloodshot.write_text_file("$dst/review.json",std.json.encode_pretty(b.review))?
     write_package(dst,b.source,b.source_sha256,b.shots,data.shots,b.cues) catch {

@@ -71,6 +71,11 @@ priv fn timeline_field(mut line: str, key: str, value: str) {
     if !clean.is_empty() { line.push(" | $key $clean") }
 }
 
+priv fn story_line(beat:Beat) -> str {
+    if beat.reviewed_role is .Some(role) {return "reviewed: ${safe_caption(role)}"}
+    "candidate: ${beat.role_hint}"
+}
+
 priv fn review_lines(shot: Shot) -> str {
     let text = ""
     for field in [shot.label.clone(), shot.note.clone()] {
@@ -147,7 +152,7 @@ priv fn write_book(dir:str,filename:str,sha256:str,shots:Vec<Shot>,beats:Vec<Bea
         timeline.push("#$id $start-$end")
         if beats.len()==count {
             let beat = beats[i]
-            timeline_field(mut timeline, "story", "candidate: ${beat.role_hint}")
+            timeline_field(mut timeline, "story", story_line(beat))
             timeline_field(mut timeline, "seen", shot.motion)
             timeline_field(mut timeline, "layers", "${beat.tracks.len()} paths")
             if beat.tracking is .Some(m) {
@@ -174,7 +179,7 @@ priv fn write_book(dir:str,filename:str,sha256:str,shots:Vec<Shot>,beats:Vec<Bea
         }
         if beats.len()==count {
             let beat=beats[i]
-            body.push("\n## Review candidates\n\n${beat.role_hint} · strongest internal change at frame ${beat.peak}. ${beat.base_exact} of ${shot.end-shot.start} display frames already match.\n")
+            body.push("\n## Review candidates\n\n${story_line(beat)} · strongest internal change at frame ${beat.peak}. ${beat.base_exact} of ${shot.end-shot.start} display frames already match.\n")
             for flag in beat.review { body.push("\n- $flag") }
             body.push("\n")
         }
@@ -261,7 +266,7 @@ priv fn topic_files(dir:str,shots:Vec<Shot>,beats:Vec<Beat>,cues:Vec<Cue>) -> st
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let index = ""
     let cast = "# Tracked shapes\n\nThese are visual tracks. Confirm identity before binding across cuts.\n\n"
-    let story = "# Story and speech\n\nRoles are structural suggestions. Check the meaning against the key pictures.\n\n"
+    let story = "# Story and speech\n\nReviewed roles come from the editor. Check candidate roles against the key pictures.\n\n"
     let rhythm = "# Rhythm\n\nFrame intervals exclude the end. Holds are repetitions of the previous picture.\n\n"
     let sound = "# Sound\n\nAttacks are measured on the video clock. A transient alone does not identify its source.\n\n"
     let events = "# Review moments\n\nThe largest internal visual change is a review point. Check for a reveal, action or edit.\n\n"
@@ -273,7 +278,7 @@ priv fn topic_files(dir:str,shots:Vec<Shot>,beats:Vec<Beat>,cues:Vec<Cue>) -> st
         let s = shots[j]
         let range = "${b.id} · ${video_seconds(b.start_ns)}–${video_seconds(b.end_ns)} s"
         rhythm.push("- $range · frames [${b.start}, ${b.end}) · ${b.boundary_hint} · ${b.holds} holds\n")
-        story.push("- $range · ${b.role_hint} · key frame ${b.key}\n")
+        story.push("- $range · ${story_line(b)} · key frame ${b.key}\n")
         if !s.label.is_empty() || !s.note.is_empty() { story.push(review_lines(s)) }
         for k in b.captions { story.push("  - Cue ${k+1} · ${safe_caption(cues[k].text)}\n") }
         if b.peak_change>0.0 {

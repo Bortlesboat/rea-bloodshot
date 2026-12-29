@@ -11,6 +11,13 @@ test "clock normalizes negative timestamps and preserves VFR" {
     assert c.ns(1) == 40000000
     assert c.ns(2) == 90000000
     assert c.ns(3) == 120000000
+    let info=probe_record(c)?
+    assert string_field(info,"time_base")==.Some("1/1000")
+    assert string_field(info,"duration_unit")==.Some("ticks")
+    assert read_fields<i64>(info.get("duration_ticks")?)?==120
+    assert read_fields<f64>(info.get("duration_s")?)?==0.12
+    assert read_fields<u64>(info.get("duration_ns")?)?==120000000
+    assert read_fields<Vec<i64>>(info.get("pts")?)?==c.pts
     assert !(try audit_rate(c)).is_ok()
 }
 

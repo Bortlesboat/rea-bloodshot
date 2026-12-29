@@ -22,6 +22,24 @@ priv struct BookCheck {
     shots:u64
     frames:u64
     validator:str="Rea local index"
+    native_index_checked:bool=true
+    format_checked:bool=false
+}
+
+priv fn validate_portable(dir:str) needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
+    let validator=local_file("${install_root()?}/target/studio/bin/videomd") catch {
+        e=>fail usage("install the external VideoMD validator with ./rea setup-tools")
+    }
+    let _=member(dir,"VIDEO.md")?
+    // This validator returns its conformance diagnostics on standard output.
+    let cmd=std.sys.command(validator)
+    cmd.args=["check",dir.clone()]
+    let result=std.sys.run_bytes(cmd,1048576) catch {e=>fail invalid_batch("cannot run the VIDEO.md validator")}
+    if result.truncated {fail invalid_batch("VIDEO.md validator exceeded the output limit")}
+    if !(result.status is .Code {code:0u8}) || result.spawn.is_some() {
+        let message=std.text.from_utf8(if result.stderr.is_empty() {result.stdout} else {result.stderr}) ?? ""
+        fail invalid_batch("VIDEO.md validation failed. ${message.trim()}")
+    }
 }
 
 priv fn validate_index(path:str,external:bool) -> BookCheck needs {std.sys.Fs,std.sys.Process} fails {bloodshot.Error} {
@@ -62,11 +80,9 @@ priv fn validate_index(path:str,external:bool) -> BookCheck needs {std.sys.Fs,st
     if next!=data.frames || ns!=data.duration_ns {fail usage("last shot does not reach the end of the source")}
     let record=BookCheck {shots:data.shots.len(),frames:next}
     if external {
-        let validator=local_file("${install_root()?}/target/studio/bin/videomd") catch {
-            e=>fail usage("install the external VideoMD validator with ./rea setup-tools")
-        }
-        let _=tool(validator,["check",dir.clone()],1048576)?
+        validate_portable(dir)?
         record.validator="videomd 1.2.0 and Rea local index"
+        record.format_checked=true
     }
     move record
 }

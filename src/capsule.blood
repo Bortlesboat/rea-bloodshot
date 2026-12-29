@@ -1,5 +1,20 @@
 namespace rea
 
+priv const LITERAL_NOTICE:str="This JSON preview forbids literal reuse. If the importer requires it, review a VIDEO.md package instead."
+
+// A private label must never become a reusable instruction. Export only
+// fixed vocabulary unless source text was expressly included.
+priv fn reusable_role(role:Option<str>) -> Option<str> {
+    let .Some(name)=role else {return .None}
+    let normalized=std.text.ascii_lower_str(name.trim())
+    for item in ["hook","question","opening","setup","problem","example","experiment","prediction",
+        "reveal","proof","explanation","demonstration","payoff","resolution","recap","ending","cta",
+        "hold","pause","change","development","single action","single shot","transition","loop"] {
+        if normalized==item {return .Some(item.clone())}
+    }
+    .None
+}
+
 // Data-only Capsule Cinema previews. A reusable draft must not carry over
 // dialogue, shot labels, delivery paths, or examples from the source episode.
 @derive(std.Json)
@@ -75,6 +90,7 @@ priv fn episode(book:Production,b:Breakdown,r:Revisions,include:bool) -> Episode
     profile.insert("target_platform","")
     profile.insert("primary_audience","")
     let segments:Vec<CapsuleSegment>=[]
+    let order:Vec<str>=[]
     for i in 0..book.shots.len() {
         let s=book.shots[i]
         let row=r.ledger.decisions.get(s.id) ?? Map.new()
@@ -92,7 +108,9 @@ priv fn episode(book:Production,b:Breakdown,r:Revisions,include:bool) -> Episode
         // Compute the public role from numeric evidence. An editor can
         // modify the take's text fields, even outside the review workflow.
         let role=story_hint(i,book.shots.len(),question,s.peak_change,s.holds+1==s.end-s.start)
-        let beat=if include {string_field(row,"role") ?? role.clone()} else {role.clone()}
+        let review=chosen_role(row)
+        let beat=if include {review ?? role.clone()} else {reusable_role(review) ?? role.clone()}
+        if order.is_empty() || order[order.len()-1]!=beat {order.push(beat.clone())}
         segments.push(CapsuleSegment {start_time:segment_clock(s.start_ns),end_time:segment_clock(s.end_ns),
             beat:move beat,visuals:if include {string_field(row,"action") ?? ""} else {"{new_scene}"},
             material:route.clone(),motion:"$timing, ${s.holds} held pictures",copy:std.text.join(words," "),
@@ -102,10 +120,12 @@ priv fn episode(book:Production,b:Breakdown,r:Revisions,include:bool) -> Episode
     output.insert("aspect_ratio",move ratio)
     let n=segments.len()
     let runtime=bloodshot.measure.fmt_f(b.duration_ns.to_f64()/1000000000.0,3)
+    let sequence=std.text.join(order," → ")
     let rules=EpisodeRules {
         when_to_use:["Reuse the ordered visual beats with an original script."],
         when_not_to_use:["Independent editable layers are required but only flattened plates exist."],
-        structure_rules:["Use $n intervals in the order given. Review every transition."],
+        structure_rules:["Use $n intervals in the order given. Review every transition.",
+            "Follow this story order across the shots — $sequence."],
         copy_rules:["Write original dialogue for {topic}."],
         visual_rules:["Use approved artwork for {cast} and preserve legible silhouettes."],
         motion_rules:["Animate on the presentation clock and review all holds."],
@@ -126,7 +146,7 @@ priv fn episode(book:Production,b:Breakdown,r:Revisions,include:bool) -> Episode
              "deterministic_steps":["plan","render","verify"],"parameterized_inputs":["topic","cast"],
              "episode_specific_values":[],"evidence":{"cross_topic_verified":false,"successful_runs":0}}
             """)?,
-        warnings:["Preview only. A suggested route does not establish the original production method."],
+        warnings:["Preview only. A suggested route does not establish the original production method.",LITERAL_NOTICE],
         rea_video:capsule_constant("{\"verdict\":\"unknown\",\"production_mix\":[],\"confidence\":0.0}")?
     }
 }
@@ -154,6 +174,7 @@ priv fn draft_metadata(doc:Episode,name:str) -> Map<str,std.json.Value> fails {b
     meta.insert("source_summary",as_field(doc.summary)?)
     meta.insert("segment_count",as_field(doc.segments.len())?)
     meta.insert("content_scope_declared",as_field(true)?)
+    meta.insert("compatibility_notice",as_field(LITERAL_NOTICE)?)
     item.insert("name",as_field(name)?)
     item.insert("display_name",as_field(capsule_label(name)?)?)
     item.insert("summary",as_field(doc.summary)?)
@@ -174,6 +195,7 @@ priv fn capsule_export(root:str,book:Production,b:Breakdown,r:Revisions,o:BookAr
     let doc=episode(book,b,r,o.keep_text)?
     let count=doc.segments.len()
     let include=o.keep_text
+    std.sys.Stdio.eprintln(LITERAL_NOTICE)
     if o.command=="capsule" {
         output_record(doc,o.out)?
         bloodshot.measure_stdout("{\"segments\":$count,\"source_text\":$include}\n")?
@@ -190,6 +212,8 @@ priv fn capsule_export(root:str,book:Production,b:Breakdown,r:Revisions,o:BookAr
 }
 
 test "capsule clocks round at a millisecond and names stay simple" {
+    assert reusable_role(.Some(" PROOF "))==.Some("proof")
+    assert reusable_role(.Some("proof from client")).is_none()
     assert segment_clock(59999999000)=="01:00.000"
     assert segment_clock(22500000)=="00:00.022" && segment_clock(23500000)=="00:00.024"
     assert capsule_label("rea-bloodshot")?=="Rea Bloodshot"

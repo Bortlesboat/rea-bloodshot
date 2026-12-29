@@ -130,8 +130,9 @@ priv fn moment_package(root:str,out:str,b:Breakdown,c:Clock,book:Production,r:Re
         let s=book.shots[j]
         let row=r.ledger.decisions.get(s.id) ?? Map.new()
         let events=shot_events(c,b,s,row,spoken[j])?
-        let entry=StoryRow {id:s.id.clone(),title:string_field(row,"label"),role:string_field(row,"role") ?? s.role_hint.clone(),
-            interpretation:if row.contains("role") {"reviewed"} else {"candidate"},action:string_field(row,"action"),
+        let role=chosen_role(row)
+        let entry=StoryRow {id:s.id.clone(),title:string_field(row,"label"),role:(role ?? s.role_hint).clone(),
+            interpretation:if role.is_some() {"reviewed"} else {"candidate"},action:string_field(row,"action"),
             events:event_fields(events)?}
         count+=entry.events.len()
         if pictures {

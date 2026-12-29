@@ -37,6 +37,7 @@ if [[ ${REA_TEST_NATIVE_ASR:-0} == 1 ]]; then
     ./tests/speech
 fi
 ./rea setup-tools
+./tests/handoff
 ./tests/help
 REA_VALIDATE_VIDEOMD=1 ./tests/notebook
 ./rea setup-ocr

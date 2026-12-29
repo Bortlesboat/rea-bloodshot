@@ -417,6 +417,20 @@ This version reads the previous sparse and dense files. Keep the matching execut
 
 ## Exchange and evaluate
 
+Use `./rea probe clip.mp4` to inspect the clock before sending times to another tool. In `rea.probe.v1`, `pts` are absolute ticks and `duration` is the span in ticks. `duration_ticks` names that span explicitly. Each tick lasts `num / den` seconds. Use `duration_s` when another program expects seconds. `duration_ns` is rounded once from the tick count. To time frame `i` from the beginning use `(pts[i] - pts[0]) * num / den`. This preserves variable exposure lengths and nonzero starts.
+
+Choose the check for the package in hand. Both validation paths are local.
+
+```sh
+./rea videomd imported --check-format    # Portable VIDEO.md, after ./rea setup-tools
+./rea videomd reviewed --check-index     # Rea source, shot boundaries, keys and required files
+./rea videomd reviewed --check           # Both checks
+```
+
+Pass `--reviewed reviewed` to `study`, `plan`, `moments`, `videomd` or `capsule-draft`. The editor’s selected role is carried into the timeline and plan. The original suggestion stays in `role_hint`. If a role is cleared, the suggestion becomes active again. The default reusable draft retains common story vocabulary such as hook, proof and payoff. Adjacent identical beats share a single instruction while each shot keeps its own clock. Arbitrary notes and labels remain private unless you explicitly include source evidence.
+
+The Capsule JSON preview keeps `current_run_input_may_reuse_literal` false. Some consumers require true. Keep the policy and use a reviewed `VIDEO.md` with such a consumer. Inspect its stills, captions, decisions and notes before any transfer. A successful format check alone says nothing about reuse permission or agreement with source pixels.
+
 ```sh
 ./rea capsule take -o analysis.json
 ./rea capsule-draft take --name trial -o draft

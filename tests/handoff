@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# A four-shot review must survive a fresh export and a compact recipe.
+set -Eeuo pipefail
+umask 077
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+. "$root/scripts/environment"
+rea="$root/rea"
+tmp="$(mktemp -d "$root/target/handoff.XXXXXXXX")"
+trap 'rm -r -- "$tmp"' EXIT
+cd "$tmp"
+accept() { jq -e "$2" "$1" >/dev/null; }
+reject() {
+    if "$rea" "$@" >unexpected 2>diagnostic; then
+        echo "Unexpected success for $*" >&2
+        exit 1
+    fi
+    grep -q '^rea: ' diagnostic || { cat diagnostic >&2; exit 1; }
+}
+ffmpeg -nostdin -v error -n -xerror -filter_threads 1 -threads 1 -f lavfi \
+    -i 'testsrc2=s=160x96:r=6:d=4' -c:v png -pix_fmt rgb24 -threads:v 1 -video_track_timescale 12000 sample.mov
+"$rea" probe sample.mov >probe
+accept probe '.schema_version=="rea.probe.v1" and .duration==48000 and .duration==.duration_ticks and
+  .duration_unit=="ticks" and .pts_unit=="ticks" and .duration_s==4 and .duration_ns==4000000000 and
+  .time_base=="1/12000" and .frames==24 and .pts[6]==12000'
+"$rea" decompose sample.mov --cuts 0,6,12,18 -o take >summary
+"$rea" review take --reader text -o ask >summary
+jq '.answers[0].changes={"role":"hook","label":"Private title"} |
+    .answers[1].changes={"role":"proof","action":"Sensitive action"} |
+    .answers[2].changes={"role":"proof"} | .answers[3].changes={"role":"payoff"}' ask/review_answers.json >response
+"$rea" apply-review take response -o approved >summary
+"$rea" study take --reviewed approved --no-pdf -o book >summary
+accept book/production.json '[.shots[].reviewed_role]==["hook","proof","proof","payoff"] and .shots[0].role_hint=="opening"'
+accept book/story/moments.json '[.shots[].role]==["hook","proof","proof","payoff"] and all(.shots[]; .interpretation=="reviewed")'
+accept book/plan/plan.json '[.jobs[].role]==["hook","proof","proof","payoff"] and all(.jobs[]; .role_source=="reviewed")'
+grep -Fq 'story reviewed: hook' book/video/timeline.md
+test "$(grep -Fc 'story reviewed: proof' book/video/timeline.md)" = 2
+grep -Fq 'story reviewed: payoff' book/video/timeline.md
+grep -Fq 'proof (reviewed)' book/plan/plan.md
+"$rea" remake-run take book/plan --dry-run >summary
+accept summary '.render_frames==24'
+"$rea" capsule-draft take --reviewed approved -o draft >summary 2>notice
+grep -Fq 'VIDEO.md' notice
+accept draft/video_breakdown.json '[.segments[].beat]==["hook","proof","proof","payoff"] and
+    .content_scope.policies.current_run_input_may_reuse_literal==false'
+accept draft/capsule_draft.json '.recipes.structure[1]|contains("hook → proof → payoff")'
+"$rea" correct take s6 --reviewed approved --set "role=Confidential detail" -o revised >summary
+"$rea" capsule-draft take --reviewed revised -o safe >summary 2>notice
+if grep -Fqr -e 'Private title' -e 'Sensitive action' -e 'Confidential detail' safe draft book/proof; then exit 1; fi
+"$rea" capsule take --keep-source-text --reviewed revised -o opted.json >summary 2>notice
+accept opted.json '.segments[1].beat=="Confidential detail"'
+"$rea" survey sample.mov --cuts 0,6,12,18 -o survey >summary
+"$rea" videomd book --check-index >local
+accept local '.conforms and .native_index_checked and (.format_checked|not)'
+mkdir portable
+cp -R book/{VIDEO.md,video,frames} portable/
+# The portable card must only advertise files we actually supplied.
+sed -i '/^production\.json |/d' portable/VIDEO.md
+reject videomd portable --check-index
+reject videomd portable --check
+reject videomd portable --check-format --check-index
+for package in book survey portable; do
+    "$rea" videomd "$package" --check-format >portable-check
+    accept portable-check '.conforms and .format_checked and (.native_index_checked|not)'
+    if [[ "$package" != portable ]]; then
+        "$rea" videomd "$package" --check >both
+        accept both '.conforms and .format_checked and .native_index_checked'
+    fi
+    mv "$package/video/timeline.md" "$package/removed.md"
+    reject videomd "$package" --check-format
+done
+echo 'PASS  clock units, four reviewed roles, three reusable beats, privacy, portable and native validation'
