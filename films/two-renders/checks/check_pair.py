@@ -95,6 +95,12 @@ def check_similarity(files, series):
                  f"{key} structural score changed at frame {j}")
 
 
+def same_probe(current, recorded):
+    # FFprobe 6 omits stream_groups on these single-track clips. Version
+    # 8 writes an empty array. Preserve every other field and real groups.
+    return {"stream_groups": [], **current} == {"stream_groups": [], **recorded}
+
+
 def verify(folder, pixels):
     files = {k: folder / (k + ".mp4") for k in ("source", *sides)}
     names = sorted(["clocks.json", "film.json", "runs.json"] + [p.name for p in files.values()]
@@ -118,7 +124,7 @@ def verify(folder, pixels):
         need(hashes[path.name] == sha, key + " wrong recording")
         need(key == "source" or film[key]["bytes"] == path.stat().st_size, key + " size changed")
         clock, details = reader["video_clock"](path)
-        need(clock == (w, h, count, film["rate"]) and details == clocks[key], key + " clock changed")
+        need(clock == (w, h, count, film["rate"]) and same_probe(details, clocks[key]), key + " clock changed")
     # Rea's color_matches field tests transfer and primaries. The raw
     # matrix and range tags remain available separately in clocks.json.
     for key in sides:

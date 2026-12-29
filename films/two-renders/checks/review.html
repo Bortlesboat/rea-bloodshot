@@ -30,6 +30,9 @@ h2{font-size:19px;font-weight:550;letter-spacing:-.025em}
 small,.note{font-size:13px;color:var(--dim)}
 .a{color:var(--a)}.b{color:var(--b)}
 #mode{color:var(--ink)}
+#clips:not([hidden]){display:flex;flex-wrap:wrap;gap:5px}
+#clips button{min-height:32px;padding:4px 12px;font-size:13px;letter-spacing:normal;overflow-wrap:anywhere}
+@media(max-width:860px){#clips:not([hidden]){order:3;flex-basis:100%}#clips button{flex:1 1 auto;min-height:40px}dd{text-wrap:balance}}
 .hero{align-items:flex-end;margin:16px 0 23px}
 #meta{margin-top:9px;font:13px/1.5 var(--mono);color:var(--dim)}
 #meta span{display:inline-block}
@@ -105,7 +108,7 @@ table{font-size:12px}th,td{font-size:12px;padding:10px 2px}.jump{padding:2px 0}#
 <body>
 <main>
 <header>
-<div class="row eyebrow"><div class="mark"><svg viewBox="0 0 70 30" aria-hidden="true"><g fill="none" stroke-width="1.9"><ellipse stroke="#ffbd78" cx="24" cy="15" rx="20" ry="8" transform="rotate(-19 24 15)"/><ellipse stroke="#69d6ff" cx="46" cy="15" rx="20" ry="8" transform="rotate(19 46 15)"/></g></svg>Bloop Labs &nbsp;/&nbsp; Frame review</div><span id="mode"></span></div>
+<div class="row eyebrow"><div class="mark"><svg viewBox="0 0 70 30" aria-hidden="true"><g fill="none" stroke-width="1.9"><ellipse stroke="#ffbd78" cx="24" cy="15" rx="20" ry="8" transform="rotate(-19 24 15)"/><ellipse stroke="#69d6ff" cx="46" cy="15" rx="20" ry="8" transform="rotate(19 46 15)"/></g></svg>Bloop Labs &nbsp;/&nbsp; Frame review</div><nav id="clips" aria-label="Recordings" hidden></nav><span id="mode"></span></div>
 <div class="row hero"><div><h1>Two renders</h1><p id="meta"></p></div>
 <nav aria-label="Comparison mode" class="segment">
 <button data-mode="all" aria-pressed="true">All three</button>
@@ -132,7 +135,7 @@ table{font-size:12px}th,td{font-size:12px;padding:10px 2px}.jump{padding:2px 0}#
 <div class="row summary"><h2 id="summaryTitle">Measured results</h2><small>Select a worst frame to inspect it</small></div>
 <table><thead><tr><th>Tool</th><th>Time to MP4</th><th class="wide">Range</th><th>MAE</th><th class="wide">YUV SSIM</th><th>Worst frame</th></tr></thead><tbody id="rows"></tbody></table>
 <p id="methods"></p>
-<details><summary>Trials, revisions and recording hashes</summary>
+<details><summary>Trials, file details and revisions</summary>
 <div id="log"></div><dl id="history"></dl></details>
 <p id="foot">Use ← and → to step by one frame or Shift with an arrow to move by 12. In a two-picture view, drag the vertical divider to compare. Preview images are 640 × 360 per view. Scores cover the full-resolution recordings. MAE is mean absolute error on BGRA bytes, including opaque alpha. SSIM measures structural similarity on YUV frames. A score of 1 is an exact structural match. Both use the MP4s as delivered. Setup, warmups and review are excluded from the times.</p>
 </section>
@@ -142,56 +145,103 @@ table{font-size:12px}th,td{font-size:12px;padding:10px 2px}.jump{padding:2px 0}#
 <script>
 'use strict'
 const $=id=>document.getElementById(id)
-const {film:f,strips,steps,probe_s}=JSON.parse($('data').textContent)
+const info=JSON.parse($('data').textContent)
+const recordings=Array.isArray(info)?info:[info]
 $('data').remove()
 const sides=['video','bloodshot'], names=['Source','Rea Video','Rea for Bloodshot'], colors=['','#ffbd78','#69d6ff'], codes=['','a','b']
-const canvas=$('picture'),pen=canvas.getContext('2d',{alpha:false}), limit=f.frames-1
+const canvas=$('picture'),pen=canvas.getContext('2d',{alpha:false}), limit=recordings[0].film.frames-1
 // Match the Blood title formatter, including medians on a half-centisecond.
 const fixed=n=>(Math.round(n*100+1e-9)/100).toFixed(2)
 const getTime=n=>fixed(n)+' s', id=n=>String(n).padStart(3,'0')
 const cleanName=(tag,value,cls='')=>{const el=document.createElement(tag);el.textContent=value;el.className=cls;return el}
 const narrow=matchMedia('(max-width:600px)')
 let mode=narrow.matches?'b':'all', indexes=[], pos=0, token=0, origin=0, ready=false, views=[]
-const shots=strips.map(data=>{const im=new Image();im.src=data;return im})
-$('mode').textContent=f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
-$('meta').textContent=f.width+' × '+f.height+' / 24 fps / 96 frames '
-$('meta').append(cleanName('span',f.assisted?'Manual label on Rea Video':'Automatic routes'))
-$('summaryTitle').textContent=f.rehearsal?'Rehearsal results':'Median time and picture scores'
-$('methods').textContent=(f.assisted?'Rea Video declined the first pass ('+getTime(probe_s)+'). Its assisted time includes relabeling and excludes that pass. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' The first exports use source imagery. Rea for Bloodshot fits motion to source pixels and checks the MP4 before its timer stops. Stored corrections are excluded.'
-if(!f.video.color_matches || !f.bloodshot.color_matches) $('methods').textContent+=' Color metadata differs from the input.'
-for(const [i,side] of sides.entries()){
-    const m=f[side], tr=document.createElement('tr')
-    const th=cleanName('th',names[i+1],codes[i+1])
-    th.scope='row'
-    tr.append(th,cleanName('td',getTime(m.median_s)),cleanName('td',f.runs>1?fixed(Math.min(...m.times))+'–'+getTime(Math.max(...m.times)):'—','wide'),cleanName('td',fixed(m.mae)),cleanName('td',m.ssim.toFixed(4),'wide'))
-    const jump=cleanName('button',id(m.worst_frame)+' ↗','jump '+codes[i+1])
-    jump.setAttribute('aria-label',names[i+1]+' worst frame '+m.worst_frame)
-    jump.onclick=()=>{pause();pos=m.worst_frame;switchMode(codes[i+1]);$('view').scrollIntoView({block:'nearest'})}
-    const end=document.createElement('td');end.append(jump);tr.append(end);$('rows').append(tr)
-    const section=document.createElement('div')
-    section.append(cleanName('strong',names[i+1],codes[i+1]))
-    steps[side].forEach((p,j)=>section.append(cleanName('div','Run '+(j+1)+' · Import '+getTime(p.decompose)+(p.correct!==undefined?' · Label '+getTime(p.correct):'')+' · Render '+getTime(p['code-remake'])+' · Total '+getTime(m.times[j]),'mono')))
-    section.style.margin='14px 0';$('log').append(section)
-}
-function note(label,value){$('history').append(cleanName('dt',label),cleanName('dd',value))}
-note('Rea Video routing probe',getTime(probe_s)+' · '+(f.assisted?'declined':'completed')+' · excluded from timed runs')
-note('Processor',f.cpu_model+' · CPUs '+f.cpus);note('Bloodshot revision',f.engine);note('Input SHA-256',f.input_sha256)
-sides.forEach((side,i)=>{note(names[i+1],f[side].revision);note('Output SHA-256',f[side].sha256)})
-const ceil=5*Math.max(1,Math.ceil(Math.max(...f.video.errors,...f.bloodshot.errors)/5))
+let f, cursor, dots, shots=[], generation=0, current=-1
+const ceil=5*Math.max(1,...recordings.map(({film})=>Math.ceil(Math.max(...film.video.errors,...film.bloodshot.errors)/5)))
 const value=(x)=>72-x*68/ceil
 function path(tag,attrs){
     const el=document.createElementNS('http://www.w3.org/2000/svg',tag)
     for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v)
     $('chart').append(el);return el
 }
-for(let y of [4,38,72])path('line',{x1:0,x2:950,y1:y,y2:y,stroke:'#34404b','stroke-width':1})
-sides.forEach((s,j)=>{
-    const coords=f[s].errors.map((e,i)=>i*10+','+value(e)).join(' ')
-    path('polygon',{points:'0,72 '+coords+' 950,72',fill:colors[j+1],opacity:.07})
-    path('polyline',{points:coords,fill:'none',stroke:colors[j+1],'stroke-width':2,'vector-effect':'non-scaling-stroke'})
-})
-const cursor=path('line',{x1:0,x2:0,y1:-2,y2:78,stroke:'#f6f4ee','stroke-width':1.4})
-const dots=sides.map((_,j)=>path('circle',{r:4,stroke:'#0e1115',fill:colors[j+1]}))
+
+function readings({steps,probe_s,tags}){
+    for(const key of ['rows','log','history','chart'])$(key).replaceChildren()
+    $('mode').textContent=f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
+    $('meta').textContent=f.width+' × '+f.height+' / 24 fps / 96 frames '
+    $('meta').append(cleanName('span',f.assisted?'Manual label on Rea Video':'Automatic routes'))
+    $('summaryTitle').textContent=f.rehearsal?'Rehearsal results':'Median time and picture scores'
+    $('methods').textContent=(f.assisted?'Rea Video declined the first pass ('+getTime(probe_s)+'). Its assisted time includes relabeling and excludes that pass. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' The first exports use source imagery. Rea for Bloodshot fits motion to source pixels and checks the MP4 before its timer stops. Stored corrections are excluded.'
+    if(tags.slice(1).some(row=>row.some((v,k)=>v!==tags[0][k]))) $('methods').textContent+=' Color metadata differs from the input.'
+    for(const [i,side] of sides.entries()){
+        const m=f[side], tr=document.createElement('tr')
+        const th=cleanName('th',names[i+1],codes[i+1])
+        th.scope='row'
+        tr.append(th,cleanName('td',getTime(m.median_s)),cleanName('td',f.runs>1?fixed(Math.min(...m.times))+'–'+getTime(Math.max(...m.times)):'—','wide'),cleanName('td',fixed(m.mae)),cleanName('td',m.ssim.toFixed(4),'wide'))
+        const jump=cleanName('button',id(m.worst_frame)+' ↗','jump '+codes[i+1])
+        jump.setAttribute('aria-label',names[i+1]+' worst frame '+m.worst_frame)
+        jump.onclick=()=>{pause();pos=m.worst_frame;switchMode(codes[i+1]);$('view').scrollIntoView({block:'nearest'})}
+        const end=document.createElement('td');end.append(jump);tr.append(end);$('rows').append(tr)
+        const section=document.createElement('div')
+        section.append(cleanName('strong',names[i+1],codes[i+1]))
+        steps[side].forEach((p,j)=>section.append(cleanName('div','Run '+(j+1)+' · Import '+getTime(p.decompose)+(p.correct!==undefined?' · Label '+getTime(p.correct):'')+' · Render '+getTime(p['code-remake'])+' · Total '+getTime(m.times[j]),'mono')))
+        section.style.margin='14px 0';$('log').append(section)
+    }
+    function note(label,value){$('history').append(cleanName('dt',label),cleanName('dd',value))}
+    note('Rea Video routing probe',getTime(probe_s)+' · '+(f.assisted?'declined':'completed')+' · excluded from timed runs')
+    const vs=f.video.errors, bs=f.bloodshot.errors
+    const wins=(a,b)=>a.filter((v,i)=>v<b[i]).length
+    const left=wins(vs,bs), right=wins(bs,vs)
+    note('Frames with lower MAE',names[1]+' '+left+' · '+names[2]+' '+right+' · Tied '+(f.frames-left-right))
+    sides.forEach((s,i)=>{
+        const m=f[s]
+        note(names[i+1],fixed(m.peak_rss_kib/1024)+' MiB peak RSS · '+m.bytes.toLocaleString('en-US')+' bytes · '+m.exact_after_encode+'/'+f.frames+' exact after encoding')
+    })
+    note('Color tags','Primaries / Transfer / Matrix / Range')
+    tags.forEach((row,i)=>note(names[i],row.some(Boolean)?row.map(v=>v||'—').join(' / '):'Unspecified'))
+    note('Processor',f.cpu_model+' · CPUs '+f.cpus);note('Bloodshot revision',f.engine);note('Input SHA-256',f.input_sha256)
+    sides.forEach((side,i)=>{note(names[i+1],f[side].revision);note('Output SHA-256',f[side].sha256)})
+    for(let y of [4,38,72])path('line',{x1:0,x2:950,y1:y,y2:y,stroke:'#34404b','stroke-width':1})
+    sides.forEach((s,j)=>{
+        const coords=f[s].errors.map((e,i)=>i*10+','+value(e)).join(' ')
+        path('polygon',{points:'0,72 '+coords+' 950,72',fill:colors[j+1],opacity:.07})
+        path('polyline',{points:coords,fill:'none',stroke:colors[j+1],'stroke-width':2,'vector-effect':'non-scaling-stroke'})
+    })
+    cursor=path('line',{x1:0,x2:0,y1:-2,y2:78,stroke:'#f6f4ee','stroke-width':1.4})
+    dots=sides.map((_,j)=>path('circle',{r:4,stroke:'#0e1115',fill:colors[j+1]}))
+}
+function selectRecording(i){
+    if(i===current)return
+    pause()
+    current=i
+    const ticket=++generation
+    ready=false
+    const data=recordings[i]
+    f=data.film
+    Array.from($('clips').children).forEach((tab,j)=>tab.setAttribute('aria-pressed',String(j===i)))
+    $('play').disabled=true
+    $('play').textContent='Loading'
+    $('read').className='note'
+    $('read').textContent='MAE scale 0–'+ceil+' · Lower is closer to the source'
+    $('slider').disabled=$('seam').disabled=true
+    document.title='Two renders · '+(data.label||'Frame review')
+    readings(data)
+    switchMode(mode)
+    for(const img of shots)img.removeAttribute('src')
+    // Decode only the selected set. Rapid switching must never let a
+    // previous decode populate the current source, results or graph.
+    shots=data.strips.map(src=>{const im=new Image();im.src=src;return im})
+    Promise.all(shots.map(img=>img.decode())).then(()=>{
+        if(ticket!==generation)return
+        if(shots.length!==f.frames||!shots.every(img=>img.naturalWidth===1920&&img.naturalHeight===360))throw Error('row')
+        ready=true;$('play').disabled=$('slider').disabled=$('seam').disabled=false
+        pause();draw()
+    }).catch(()=>{
+        if(ticket!==generation)return
+        $('play').textContent='Unavailable';$('read').className='error'
+        $('read').textContent='A picture is missing. Rebuild the checked review.'
+    })
+}
 function draw(){
     if(!ready)return
     pos=Math.max(0,Math.min(limit,Math.round(pos)))
@@ -253,11 +303,15 @@ document.addEventListener('keydown',e=>{
     if(target!==undefined){e.preventDefault();step(target)}
 })
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
-switchMode(mode)
-Promise.all(shots.map(img=>img.decode())).then(()=>{
-    if(!shots.every(img=>img.naturalWidth===1920&&img.naturalHeight===360))throw Error('row')
-    ready=true;$('play').disabled=false;pause();draw()
-}).catch(()=>{$('play').textContent='Unavailable';$('read').className='error';$('read').textContent='A picture is missing. Rebuild the checked review.'})
+if(recordings.length>1){
+    $('clips').hidden=false
+    recordings.forEach((record,i)=>{
+        const b=cleanName('button',record.label)
+        b.onclick=()=>selectRecording(i)
+        $('clips').append(b)
+    })
+}
+selectRecording(0)
 </script>
 </body>
 </html>

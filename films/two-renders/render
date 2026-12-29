@@ -12,7 +12,7 @@ Usage:
   films/two-renders/render study NEW_DIRECTORY
   films/two-renders/render input MOVIE.mp4
   films/two-renders/render pixels PAIR
-  films/two-renders/render review PAIR NEW_FILE.html
+  films/two-renders/render review PAIR NEW_FILE.html [--label NAME] [--add NAME OTHER_PAIR]
   films/two-renders/render delivery PAIR EXPORT_DIRECTORY
   films/two-renders/render control PAIR NEW_DIRECTORY
   films/two-renders/render pack PAIR EXPORT_DIRECTORY CONTROL NEW_DIRECTORY
@@ -129,8 +129,8 @@ case "$mode" in
     pixels|review|delivery|control|pack)
         if [[ $mode == pixels && $# == 2 ]]; then
             inspect=("$base/checks/check_pair.py" --pixels "$2")
-        elif [[ $mode == review && $# == 3 ]]; then
-            inspect=("$base/checks/review.py" "$2" "$3")
+        elif [[ $mode == review && $# -ge 3 ]]; then
+            inspect=("$base/checks/review.py" "${@:2}")
         elif [[ $mode == control && $# == 3 || $mode == pack && $# == 5 ]]; then
             inspect=("$base/checks/handoff.py" "$@")
         elif [[ $mode == delivery && $# == 3 ]]; then

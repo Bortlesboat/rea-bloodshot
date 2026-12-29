@@ -57,9 +57,11 @@ films/two-renders/render pixels "$pair"
 films/two-renders/render review "$pair" target/transit-review.html
 ```
 
-Open `target/transit-review.html` locally. Scrub frames 48–71 for the moving disc behind the grille. Both tools chose their own routes on our 640 × 360 input. This exercise uses one trial per tool. For a timed comparison use `all` in a fresh directory. Transit informed development, so interpret it as a known example. The branded edit and its sound effects belong to [Seed](../README.md#production).
+Open `target/transit-review.html` locally. You can also [switch between multiple recordings](../README.md#compare-several-recordings) on a common scale. Scrub frames 48–71 for the moving disc behind the grille. Both tools chose their own routes on our 640 × 360 input. This exercise uses one trial per tool. For a timed comparison use `all` in a fresh directory. Transit informed development, so interpret it as a known example. The branded edit and its sound effects belong to [Seed](../README.md#production).
 
 ## Run
+
+Keep the import and the checked replay as separate commands for this comparison. The [optional preview during import](../../../docs/production.md#review-an-uncorrected-mp4) avoids a second render. It answers a different timing question and is excluded from these measurements.
 
 Use a flattened, authorized, silent, square-pixel H.264 YUV420P clip with even dimensions and a uniform frame duration. Use the same free CPU set for both tools. This command needs a new output directory.
 
@@ -88,7 +90,7 @@ The `rehearsal` phase of `tests/paired-run` runs only the automatic routing prob
 
 ## Verify a handoff
 
-From the Rea for Bloodshot checkout, run the following commands on a `pair` directory. The reference virtual environment supplies NumPy for the independent pixel count. No code from either renderer runs during that count. Use the staged FFmpeg version so the clock metadata and color conversions agree.
+From the Rea for Bloodshot checkout, run the following commands on a `pair` directory. The reference virtual environment supplies NumPy for the independent pixel count. No code from either renderer runs during that count. Use the staged FFmpeg version so the clock metadata and color conversions agree. The checker treats a missing stream group list in FFprobe 6 and an empty list in FFprobe 8 as equivalent. A real group, timestamp or color metadata change still fails.
 
 ```sh
 pair=target/trials/pair
@@ -97,7 +99,7 @@ films/two-renders/render pixels "$pair"
 
 [The checker](check_pair.py) verifies all eight file digests, aligns the three streams, checks the routing record, recomputes the median, range inputs, frame selection and both score summaries, then decodes the three MP4s one picture at a time. Its independent pixel pass checks the mean and maximum absolute BGRA error and the count of changed pixels in every frame. The checker also repeats the FFmpeg YUV structural similarity measurement for each frame. Both passes use the same decoder. This catches arithmetic and reporting mistakes. It does not test decoder agreement across different FFmpeg versions.
 
-For a 96-frame, 16:9 clip at 24 fps, run `films/two-renders/render review "$pair" target/review.html` to run the same pixel checks and export a [self-contained viewer](../README.md#compare-every-frame). Pick a new filename. The viewer includes downsampled images and results for every exposure, including all trial times and the recording hashes. It has no external scripts or network dependencies. The color indicator compares transfer and primaries. Read the separate matrix and range tags in `clocks.json`.
+For a 96-frame, 16:9 clip at 24 fps, run `films/two-renders/render review "$pair" target/review.html` to run the same pixel checks and export a [self-contained viewer](../README.md#compare-every-frame). Pick a new filename. The viewer includes downsampled images and results for every exposure, including all trial times and the recording hashes. It has no external scripts or network dependencies. Expand **Trials, file details and revisions** to inspect memory use, output bytes, the count of frames with lower error and all four color tags. The page flags a difference in primaries, transfer, matrix or range. The original `color_matches` value only tests primaries and transfer. The stream tags come from `clocks.json`.
 
 The [negative tests](reject.py) change copies of the receipts and edit data in memory. Each altered record must fail. Hashes can detect an accidental change within a handoff. For distribution, keep the agreed SHA-256 of the exported package separately so a reviewer can also verify the handoff itself.
 

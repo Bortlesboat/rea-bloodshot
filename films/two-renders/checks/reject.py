@@ -9,6 +9,24 @@ root = Path(__file__).resolve().parents[3]
 verify = runpy.run_path(str(root / "films/two-renders/checks/check_pair.py"))
 validate = verify["reader"]["validate"]
 folder = Path(sys.argv[1])
+same_probe = verify["same_probe"]
+current = json.loads((folder / "clocks.json").read_text())["source"]
+old = {k: v for k, v in current.items() if k != "stream_groups"}
+new = {**old, "stream_groups": []}
+if not same_probe(old, new) or not same_probe(new, old):
+    raise SystemExit("an omitted empty group list is equivalent")
+for section in ("frames", "streams", "stream_groups"):
+    changed = copy.deepcopy(new)
+    if section == "frames":
+        changed[section][0]["pts"] += 1
+    elif section == "streams":
+        changed[section][0]["color_space"] = "different"
+    else:
+        changed[section].append({"id": 1})
+    if same_probe(old, changed) or same_probe(changed, new):
+        raise SystemExit("accepted altered " + section)
+print("PASS  FFprobe groups, exposure times and stream tags")
+
 records = json.loads((folder / "runs.json").read_text())
 film = json.loads((folder / "film.json").read_text())
 sha = film["input_sha256"]

@@ -77,6 +77,17 @@ Open the generated HTML file locally in a browser. It includes all 96 frames of 
 
 The viewer fits 640 × 360 preview images to the window. The chart and table report **full-resolution** measurements. Expand the trial details to see command times, revision IDs and recording hashes. Use the three original MP4s for pixel-level inspection. To check what recovery adds, [run a separate control](checks/README.md#run-a-separate-recovery-control). Keep the HTML as private as the source.
 
+#### Compare several recordings
+
+Pass a short display name with `--label` and repeat `--add NAME PAIR` for additional comparisons. The example below assumes you have the HD and 4K pairs in separate directories. Each pair needs its own set of receipts. All inputs must be 96 frames at 24 fps and 16:9. The viewer embeds the names you choose, so leave out project paths and private information.
+
+```sh
+films/two-renders/render review target/uhd-trials/pair target/review-both.html \
+    --label "Seed 4K" --add "Seed HD" target/trials/pair
+```
+
+Switching recordings pauses playback and keeps the frame, view and divider position. The chart keeps a common error scale. Only the selected recording is decoded for display. The file contains all recordings, so its size grows with the number of comparisons. The original-scale measurements stay attached to their own recording. The [Transit exercise](checks/README.md#try-both-on-transit) can supply another example.
+
 ### 3. Export the film
 
 ```sh
