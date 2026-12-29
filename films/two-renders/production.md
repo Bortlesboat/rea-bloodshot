@@ -17,7 +17,7 @@ Use [Kit Langton’s Bloodshot launch film](https://x.com/kitlangton/status/2136
 | Time | Picture | Sound |
 | --- | --- | --- |
 | 0–4 s | Begin inside a single Rex command. Pull back to two legible sessions. Identify both repositories in full. | One close key switch, a short relay response and a widening movement of air. |
-| 4–8 s | Show the input at normal speed. Establish one memorable moment that reveals a mismatch later. | A soft physical impact, a short spinning mechanism and a release tied to the action. |
+| 4–8 s | Show the input at normal speed. Establish one memorable moment that reveals a mismatch later. | A switch releases the mechanism. Bearing noise follows the angular speed of the two rings. Match the seating impact to frame 74 of the source. |
 | 8–12 s | Follow the two decompose and redraw steps. Label any compressed or reconstructed session view. | Separate left and right keyboard textures and one end stop. |
 | 12–20 s | Give each output the same time, scale, background and crop at normal speed. Leave any visible defects in place. | Repeat the same foley at the same level, aligned to the reference clock. |
 | 20–24 s | Run both together, locked to one clock. Keep names beside their own pictures. | A single centered pass, avoiding doubled transients. |

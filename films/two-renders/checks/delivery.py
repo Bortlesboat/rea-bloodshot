@@ -29,7 +29,29 @@ def samples(movie):
     return a
 
 
-def sound(master, effects):
+def playbacks(samples):
+    # Source, A, B, then the split. Check the actual mix, including any
+    # spill across edits. Each clip shares the seat at exposure 74.
+    rows = []
+    reference = samples[4*48000:8*48000].astype("f8")
+    for start in (4, 12, 16, 20):
+        clip = samples[start*48000:(start+4)*48000].astype("f8")
+        power = (clip * clip).mean()
+        need(power > 0, f"silent playback at {start} s")
+        level = float(10 * np.log10(power))
+        corr = float((clip * reference).mean() / np.sqrt(power * (reference * reference).mean()))
+        need(corr > 0.97, f"different effects under playback at {start} s")
+        # A 1 ms energy window locates the main impact among the sub-hits.
+        landing = clip[2950*48:3220*48].reshape(-1, 48, 2)
+        peak = 2950 + int((landing * landing).sum(axis=(1, 2)).argmax())
+        need(abs(peak - 74000/24) <= 1000/60, f"late or early housing impact at {start} s")
+        rows.append({"start_s": start, "rms_dbfs": level, "peak_ms": peak, "correlation": corr})
+    levels = [row["rms_dbfs"] for row in rows]
+    need(max(levels) - min(levels) < 0.2, "unequal playback levels")
+    return rows
+
+
+def sound(master, effects, production=False):
     original, actual = samples(effects), samples(master)
     extra = len(actual) - SAMPLES
     need(len(original) == SAMPLES and 0 <= extra < 1024, "mix duration or AAC padding changed")
@@ -43,7 +65,11 @@ def sound(master, effects):
         swapped = correlation(b[:, ::-1])
         need(float(same.min()) > 0.95 and same.mean() > swapped.mean(), f"effects mismatch at {start} s")
         segs.append({"start_s": start, "left": float(same[0]), "right": float(same[1])})
-    return {"samples": SAMPLES, "decoded_padding": extra, "correlations": segs}
+    result = {"samples": SAMPLES, "decoded_padding": extra, "correlations": segs}
+    # Early rehearsals used a different motion and a longer entrance sting.
+    if production:
+        result["playbacks"] = playbacks(actual)
+    return result
 
 
 def clock(movie, expected):
@@ -193,7 +219,7 @@ def delivery(pair, folder):
         need(still(folder/"cover.png").std() > 5, "blank cover")
     proof = {"schema": "two-renders.delivery.v1", "master_sha256": hashes[master.name],
              "pair_manifest_sha256": digest(pair / "SHA256SUMS"), "resolution": resolution,
-             "frames": clock(master, resolution), "audio": sound(master, effects),
+             "frames": clock(master, resolution), "audio": sound(master, effects, not film["rehearsal"]),
              "picture": pictures(pair, master, folder),
              "flash_warnings": audit["picture"]["flash_warnings"]}
     need(hashes[master.name] == digest(master), "master changed during inspection")

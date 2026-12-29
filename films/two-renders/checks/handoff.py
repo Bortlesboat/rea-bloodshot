@@ -196,6 +196,17 @@ def report(f, runs, proof, qa, kind, draft, audits):
     )
     track = proof["audio"]
     correlation = min(min(r["left"], r["right"]) for r in track["correlations"])
+    motion = []
+    if not draft:
+        levels = [row["rms_dbfs"] for row in track["playbacks"]]
+        peaks = [row["peak_ms"] for row in track["playbacks"]]
+        position = f"at {peaks[0]} ms" if len(set(peaks)) == 1 else f"between {min(peaks)} and {max(peaks)} ms"
+        motion = [
+            f"The four playback levels spanned {max(levels) - min(levels):.3f} dB. "
+            f"The housing impact peaked {position} into each pass. "
+            "The intended contact was at frame 74 of the original shot.",
+            "",
+        ]
     timing = "Time" if draft else "Median"
     values = [
         f"# Two renders · {kind}",
@@ -271,6 +282,7 @@ def report(f, runs, proof, qa, kind, draft, audits):
         f"The lowest channel correlation against the original effects in any section was {correlation:.4f}. "
         f"The decoded AAC stream had {track['decoded_padding']} trailing samples beyond the 38-second presentation clock.",
         "",
+        *motion,
         f"Bloodshot reported {qa['picture']['flash_violations']} flash violations and {qa['picture']['flash_warnings']} localized advisories. "
         "Inspect `master/audit.json` and `delivery.json` for details. These are technical checks, with no guarantee of accessibility for every viewer.",
         "",
