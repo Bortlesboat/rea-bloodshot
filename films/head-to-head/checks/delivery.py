@@ -81,6 +81,9 @@ def index(folder):
         media = folder / (name + ".mp4")
         audit = read(name + ".audit")
         picture, sound = audit["picture"], audit["audio"]
+        ebu = read(name + ".ebur128")
+        need(ebu["true_peak_dbtp"] <= -1.0 and abs(ebu["integrated_lufs"] - sound["integrated_lufs"]) < 0.5,
+             f"inconsistent decoded loudness or insufficient headroom in {name}")
         checksum = sha(media)
         need(checksum == audit["source_sha256"] and (not expected or checksum == expected), "unverified bytes")
         need(audit["passed"] and picture["frames"] == count and sound["passed"] and
@@ -90,7 +93,8 @@ def index(folder):
                                  frames=count, duration_s=count / picture["fps"], flash_warnings=picture["flash_warnings"],
                                  flash_violations=picture["flash_violations"], lufs=sound["integrated_lufs"],
                                  true_peak_dbtp=sound["true_peak_dbtp"], clicks=sound["click_count"],
-                                 clipped=sound["clipped_samples"])
+                                 clipped=sound["clipped_samples"], ebur128=ebu,
+                                 low_motion=picture["frozen_spans"])
     for name in ("Cover.png", "Results.png", "Flight.svg", "First-Renders.zip", "Cels-Project.zip", "Compare.html"):
         files[name] = dict(sha256=sha(folder / name), bytes=(folder / name).stat().st_size)
     data = {k: table[k] for k in ("input_sha256", "harness", "engine", "stock", "speed_ratio")}
@@ -103,6 +107,7 @@ def build(folder):
     checks = folder / "Verification"
     (checks / "delivery.json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
     contents = {file.name: file.read_bytes() for file in sorted(checks.glob("*.json"))}
+    (checks / "frames.csv").write_bytes(scores)
     contents["frames.csv"] = scores
     for name, buf in contents.items():
         need(not re.search(rb"/(home|tmp|mnt|Users)/", buf), f"local path in {name}")

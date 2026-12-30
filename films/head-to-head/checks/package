@@ -14,12 +14,24 @@ checks="$delivery/Verification"
 mkdir "$checks"
 ff=(ffmpeg -nostdin -v error -xerror -n)
 copy_video() {
-    local movie=$1 audio=$2 output=$3
+    local movie=$1 audio=$2 output=$3 bitrate=${4:-256k}
     "${ff[@]}" -i "$movie" -i "$audio" -map 0:v:0 -map 1:a:0 -map_metadata -1 \
-        -c:v copy -c:a aac -b:a 256k -ar 48000 -ac 2 -movflags +faststart \
+        -c:v copy -c:a aac -b:a "$bitrate" -ar 48000 -ac 2 -movflags +faststart \
         -video_track_timescale 48000 -movie_timescale 48000 "$output"
     cmp <("${ff[@]}" -i "$movie" -map 0:v:0 -c copy -f streamhash -hash SHA256 -) \
         <("${ff[@]}" -i "$output" -map 0:v:0 -c copy -f streamhash -hash SHA256 -)
+}
+audio_peaks() {
+    # Measure the final AAC after decoding, independently of the native mixer.
+    LC_ALL=C ffmpeg -nostdin -nostats -hide_banner -v info -xerror -protocol_whitelist file \
+        -i "$1" -map 0:a:0 -af ebur128=peak=true:framelog=verbose -f null - 2>&1 |
+        awk '($1=="I:" && $3=="LUFS") || ($1=="Peak:" && $3=="dBFS") {print $2}' |
+        jq -es 'select(length==2 and all(.[]; type=="number" and isfinite)) |
+            {integrated_lufs:.[0],true_peak_dbtp:.[1]}' >"$2" || return 1
+    jq -e '.true_peak_dbtp <= -1.0' "$2" >/dev/null || {
+        echo "Insufficient AAC headroom in $1" >&2
+        return 1
+    }
 }
 check() {
     local path=$1 size=$2 fps=$3 count=$4
@@ -40,6 +52,7 @@ check() {
         jq -e --argjson n "$count" --argjson r "$fps" '
             (.packets|sort_by(.pts)) as $p | ($p|length)==$n and
             all(range($n); . as $i | $p[$i].pts*$r==$i*48000 and $p[$i].duration*$r==48000)' >/dev/null
+    audio_peaks "$path" "$checks/$name.ebur128.json"
     "$root/rea" audit "$path" --sound >"$checks/$name.audit.json"
     jq -e --argjson n "$count" '.passed and .picture.frames==$n and .audio.passed and
         .audio.clipped_samples==0 and .audio.click_count==0' "$checks/$name.audit.json" >/dev/null
@@ -68,7 +81,9 @@ film="$delivery/The-Jump-Test-4K.mp4"
 hd="$delivery/The-Jump-Test-1080p.mp4"
 proof="$delivery/Uncut-Comparison-4K.mp4"
 clip="$delivery/Rea-Bloodshot-Cels-4K.mp4"
-copy_video image.mp4 foley.wav "$film"
+# Preserve the clock impacts. At 256 kbps AAC the decoded peak reached
+# -0.6 dBTP. The 384 kbps mix retains the WAV peak of -1.9 dBTP.
+copy_video image.mp4 foley.wav "$film" 384k
 copy_video ../proof/image.mp4 ../proof/foley.wav "$proof"
 copy_video cels.mp4 lamps.wav "$clip"
 options=(--feature "$film" --hd "$hd")
@@ -98,5 +113,5 @@ sha256sum --check --quiet sealed.sha256
 uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
     "$here/delivery.py" "$delivery"
 cd "$delivery"
-sha256sum -- *.mp4 *.png *.svg *.html *.zip Verification/*.json >SHA256SUMS
+sha256sum -- *.mp4 *.png *.svg *.html *.zip Verification/*.json Verification/frames.csv >SHA256SUMS
 sha256sum --check --quiet SHA256SUMS
