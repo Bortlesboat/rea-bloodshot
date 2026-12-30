@@ -77,8 +77,20 @@ priv fn dial(mut g:Glass,r:Titles,i:u64,t:f64) {
     g.text(r.mono,"ROUND  ${two(i+1)}",x,y+202.0,26.0,2.1,0.5,PAPER,0.76)
     g.alpha=1.0
 }
+// As the indicators come to rest, their reflection crosses the glass.
+// It travels with the stereo sweep and carries the eye into the next cut.
+priv fn reflection(mut g:Glass,t:f64,back:bool) {
+    let u=phase(t,2.65,4.10)
+    if u==0.0 {return}
+    let x=blend(-430.0,2350.0,if back {1.0-u} else {u})
+    let y=if back {559.0} else {518.0}
+    let tint=if back {0xffd29eu32} else {0x90e2ffu32}
+    g.glow(x,y,414.0,846.0,tint,0.124)
+    g.glow(x,y,102.0,680.0,PAPER,0.066)
+}
 priv fn order(mut g:Glass,r:Titles,t:f64) {
     air(mut g,4.0+t,0.74)
+    reflection(mut g,t,false)
     let d=phase(t,0.0,4.0)
     g.cam=Camera {zoom:0.923+0.119*d,y:542.0-9.0*d,yaw:0.042*(1.0-d),roll: -0.013*(1.0-d)}
     nameplate(mut g,r,t,"01    /    RUN ORDER", "Who finishes first?")
@@ -133,6 +145,7 @@ priv fn strip(mut g:Glass,r:Titles,t:f64,side:u64) {
 }
 priv fn align(mut g:Glass,r:Titles,t:f64) {
     air(mut g,8.0+t,0.73)
+    reflection(mut g,t,true)
     let d=phase(t,0.0,4.0)
     g.cam=Camera {zoom:1.039-0.124*d,x:975.0-26.0*d,pitch: -0.076*(1.0-d)}
     nameplate(mut g,r,t,"02    /    FRAME ACCURACY","Which looks closer?")
