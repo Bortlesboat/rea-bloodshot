@@ -3,7 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 
 def sha(data):
@@ -14,8 +14,8 @@ def archive(dest, entries):
     checks = "".join(f"{sha(v)}  {k}\n" for k, v in entries.items())
     with ZipFile(dest, "x") as z:
         for name, data in entries.items():
-            z.writestr(name, data)
-        z.writestr("SHA256SUMS", checks)
+            z.writestr(ZipInfo(name), data)
+        z.writestr(ZipInfo("SHA256SUMS"), checks)
     with ZipFile(dest) as z:
         for name, data in entries.items():
             with z.open(name) as stream:
@@ -50,11 +50,22 @@ def main():
     ).encode()
     archive(args.output / "First-Renders.zip", previews)
 
-    data = (args.take / "fills.bin").read_bytes()
-    sheet = (args.take / "sheet.json").read_bytes()
+    receipt = attempts["cels-1"]
+    if any(table[k] != receipt[k] for k in ("harness", "engine", "input_sha256")):
+        raise ValueError("project belongs to a different series")
+    project(args.take, receipt, args.output / "Cels-Project.zip")
+
+
+def project(take, receipt, dest):
+    """Only the two measured drawing files and replay instructions are needed."""
+    if (receipt["tool"] != "cels" or receipt["status"] != "complete" or not receipt["clean"]
+            or receipt["evidence"]["frames"] != 766 or receipt["evidence"]["mode"] != "cels"):
+        raise ValueError("invalid project receipt")
+    data = (take / "fills.bin").read_bytes()
+    sheet = (take / "sheet.json").read_bytes()
     plan = json.loads(sheet)
-    evidence = attempts["cels-1"]["evidence"]
-    if (evidence["edits"] or plan["source_sha256"] != table["input_sha256"] or
+    evidence = receipt["evidence"]
+    if (evidence["edits"] or plan["source_sha256"] != receipt["input_sha256"] or
             plan["exposures"] != [1] * 766 or plan["inks"] or
             sha(data) != plan["geometry_sha256"] or sha(data) != evidence["geometry_sha256"]):
         raise ValueError("the take differs from the timed original")
@@ -62,14 +73,14 @@ def main():
         "The Jump Test  /  Editable 4K drawing\n\n"
         "Keep these two project files together inside take/. No movie required.\n"
         "Unpack next to a checkout of https://github.com/blooplabs-ai/rea-bloodshot\n"
-        f"Tested at {table['harness']} with Bloodshot {table['engine']}.\n\n"
+        f"Tested at {receipt['harness']} with Bloodshot {receipt['engine']}.\n\n"
         "From that checkout after ./rea setup, use a new destination for each render.\n"
         "./rea draw-cels ../take -o proof\n"
         "./rea cel-svg ../take 213 -o flight.svg\n\n"
         "Open proof/drawing.mp4. The timed movie has no soundtrack.\n"
         "Edit inks or exposures in take/sheet.json. See docs/cels.md.\n"
     )
-    archive(args.output / "Cels-Project.zip", {
+    archive(dest, {
         "take/sheet.json": sheet, "take/fills.bin": data, "README.txt": guide.encode(),
     })
 

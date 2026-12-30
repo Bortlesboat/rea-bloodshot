@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Optional independent replay on Ubuntu. Bind individual project files, never
+# the directory that holds the measured inputs or any of the first renders.
+set -Eeuo pipefail
+umask 077
+if [[ $# != 2 && $# != 3 ]]; then
+    echo 'Usage: films/head-to-head/checks/replay TRIALS/cels-1 NEW_DIR [BUILD_ROOT]' >&2
+    exit 2
+fi
+root=$(cd -P -- "$(dirname -- "$0")/../../.." && pwd)
+if [[ $# == 3 ]]; then root=$(realpath -e -- "$3"); fi
+. "$root/scripts/environment"
+command -v bwrap >/dev/null || { echo 'This optional check uses bubblewrap.' >&2; exit 2; }
+run=$(realpath -e -- "$1")
+receipt="$run/receipt.json"
+sha() { sha256sum <"$1" |cut -d' ' -f1; }
+test "$(sha "$root/target/rea")" = "$(jq -er .rea_binary "$receipt")"
+test "$(sha "$native/ffmpeg/bin/ffmpeg")" = "$(jq -er .ffmpeg "$receipt")"
+test "$(sha "$run/take/fills.bin")" = "$(jq -er .evidence.geometry_sha256 "$receipt")"
+test "$(sha "$run/project/drawing.mp4")" = "$(jq -er .picture_sha256 "$receipt")"
+jq -e '.clean and .status=="complete" and .tool=="cels" and .evidence.edits==0' "$receipt" >/dev/null
+for f in sheet.json fills.bin; do
+    [[ -f $run/take/$f && ! -L $run/take/$f ]]
+done
+mkdir -- "$2"
+output=$(realpath -e -- "$2")
+bwrap --die-with-parent --unshare-all --new-session --clearenv \
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    --proc /proc --dev /dev --tmpfs /tmp \
+    --ro-bind "$root/target/rea" /rea --ro-bind "$native" /runtime \
+    --ro-bind "$run/take/sheet.json" /take/sheet.json --ro-bind "$run/take/fills.bin" /take/fills.bin \
+    --bind "$output" /output --chdir /output --setenv HOME /tmp \
+    --setenv PATH /runtime/ffmpeg/bin:/runtime/host/usr/bin:/usr/bin \
+    --setenv LD_LIBRARY_PATH /runtime/gpu/wgpu-29.0.1.1/lib:/runtime/host/usr/lib/x86_64-linux-gnu:/runtime/host/usr/lib/llvm-20/lib:/runtime/ffmpeg/lib:/runtime/gpu/ubuntu/usr/lib/x86_64-linux-gnu \
+    /bin/sh -eu -c '
+        test ! -e /home && test ! -e /mnt
+        test "$(ls -A /take |wc -l)" -eq 2
+        test -z "$(ls -A /output)"
+        exec /rea draw-cels /take -o replay
+    '
+cmp "$run/project/drawing.mp4" "$output/replay/drawing.mp4"
+jq -n --arg picture "$(sha "$output/replay/drawing.mp4")" \
+    --arg sheet "$(sha "$run/take/sheet.json")" --arg fills "$(sha "$run/take/fills.bin")" \
+    --arg runtime "$(sha "$root/target/rea")" --arg codec "$(sha "$native/ffmpeg/bin/ffmpeg")" \
+    --argjson frames "$(jq -er .evidence.frames "$receipt")" \
+    '{network:false,user_home:false,source_movie:false,project_files:2,frames:$frames,
+      rea_sha256:$runtime,ffmpeg_sha256:$codec,sheet_sha256:$sheet,geometry_sha256:$fills,
+      picture_sha256:$picture,byte_identical:true}' > "$output/replay.json"
+echo "PASS  Two-file replay matches the measured MP4 byte for byte"

@@ -82,6 +82,16 @@ Open `Verification.zip` for the time receipts, `frames.csv`, encoded panel compa
 
 The optional `short` command renders the vertical edit. Packaging includes it when a sealed vertical render exists. `Cover.png` shows the actual jump. `Results.png` is a media-free Bloodshot still using the same medians and error scores as the film.
 
+## Rebuild without access to the reference
+
+Use [the isolated replay check](checks/replay) on the Linux build that produced the trials. It needs `bwrap` from the optional `bubblewrap` package. Normal drawing and movie packaging work without it.
+
+```sh
+films/head-to-head/checks/replay target/lamp-trials/cels-1 target/isolated
+```
+
+The check validates the drawing, encoder and Rea binary against the first measured receipt. It runs `draw-cels` in a fresh mount and network namespace with the runtime, two read-only project files and an empty output directory. The reference movie and the user’s home directory are absent. After rendering, the parent compares the new MP4 with the measured one byte for byte. A separate build directory can be given as the third argument.
+
 ## Editing the film
 
 - [Timeline and input checks](source/main.blood) own the beat positions and validate the medians, frame errors, motion counts and picture clocks.
