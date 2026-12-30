@@ -71,7 +71,7 @@ clip="$delivery/Rea-Bloodshot-Cels-4K.mp4"
 copy_video image.mp4 foley.wav "$film"
 copy_video ../proof/image.mp4 ../proof/foley.wav "$proof"
 copy_video cels.mp4 lamps.wav "$clip"
-options=(--feature "$film")
+options=(--feature "$film" --hd "$hd")
 if [[ -f "$checks/short.render.json" ]]; then
     short="$delivery/The-Jump-Test-Vertical.mp4"
     copy_video ../short/image.mp4 ../short/foley.wav "$short"

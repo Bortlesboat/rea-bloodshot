@@ -1,5 +1,6 @@
 """Link inspected MP4 bytes to the trial receipts and make a portable report."""
 import argparse
+import base64
 import csv
 import hashlib
 import io
@@ -20,6 +21,20 @@ def need(condition, reason):
         raise ValueError(reason)
 
 
+def inspector(page, expected):
+    marker = '<script type="application/json" id="report">'
+    need(page.count(marker) == 1, "missing viewer data")
+    embedded = json.loads(page.partition(marker)[2].partition("</script>")[0])
+    for run in embedded["runs"]:
+        previews = run.pop("frames")
+        need(len(previews) == 766, "incomplete viewer")
+        for preview in previews:
+            buf = base64.b64decode(preview, validate=True)
+            need(buf[:4] == b"RIFF" and buf[8:12] == b"WEBP" and
+                 int.from_bytes(buf[4:8], "little") + 8 == len(buf), "invalid WebP preview")
+    need(embedded == expected and len(embedded["runs"]) == 2, "stale comparison data")
+
+
 def index(folder):
     path = folder / "Verification"
 
@@ -27,7 +42,11 @@ def index(folder):
         return json.loads((path / f"{name}.json").read_bytes())
 
     table, panels, attempts = (read(k) for k in ("comparison", "panels", "runs"))
-    need(panels["passed"] and panels["feature"]["passed"], "panel mismatch")
+    need(panels["passed"], "panel mismatch")
+    for version in ("feature", "hd"):
+        need(panels[version]["passed"] and panels[version]["frames_with_pictures"] == 612,
+             "incomplete panel check")
+    inspector((folder / "Compare.html").read_text(), read("race"))
     tracks = {}
     for k in ("video", "cels"):
         group = [attempts[f"{k}-{j}"] for j in range(1, 5)]
@@ -47,12 +66,15 @@ def index(folder):
 
     verify = {
         "The-Jump-Test-4K": (1860, panels["feature"]["sha256"]),
-        "The-Jump-Test-1080p": (1860, None),
+        "The-Jump-Test-1080p": (1860, panels["hd"]["sha256"]),
         "Uncut-Comparison-4K": (766, panels["proof_sha256"]),
         "Rea-Bloodshot-Cels-4K": (766, None),
     }
+    need(("short" in panels) == (folder / "The-Jump-Test-Vertical.mp4").exists(),
+         "vertical clip and panel report must be delivered together")
     if "short" in panels:
-        need(panels["short"]["passed"], "phone panel mismatch")
+        need(panels["short"]["passed"] and panels["short"]["frames_with_pictures"] == 432,
+             "phone panel mismatch")
         verify["The-Jump-Test-Vertical"] = (720, panels["short"]["sha256"])
     files = {}
     for name, (count, expected) in verify.items():

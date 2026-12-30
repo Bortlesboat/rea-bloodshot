@@ -126,18 +126,27 @@ def feature_panel(movie, ref, scene, tool):
             "motion_required": dynamic}
 
 
-def feature(film, path, ref, portrait=False):
+def reference(film, ref, tool, cache):
+    """Decode each verified 4K original once for all screen sizes in this run."""
+    path = film / (tool + ".mp4")
+    sha = ref["input_sha256"] if tool == "source" else ref["runs"][tool]["sha256"]
+    key = (path, sha)
+    if key not in cache:
+        if digest(path) != sha:
+            raise ValueError("unexpected film input")
+        cache[key] = luma(path)
+    return cache[key]
+
+
+def feature(film, path, ref, portrait=False, cache=None):
+    cache = {} if cache is None else cache
     scenes = PHONE if portrait else SCENES
     movie = luma(path, count=720 if portrait else 1860, portrait=portrait)
     results = {}
     for tool in ("video", "cels", "source"):
         if portrait and tool == "source":
             continue
-        file = film / (tool + ".mp4")
-        sha = ref["input_sha256"] if tool == "source" else ref["runs"][tool]["sha256"]
-        if digest(file) != sha:
-            raise ValueError("unexpected film input")
-        video = luma(file)
+        video = reference(film, ref, tool, cache)
         for scene, (_, _, _, screens) in scenes.items():
             if tool in screens:
                 results[f"{scene}/{tool}"] = feature_panel(movie, video, scene, tool)
@@ -153,6 +162,7 @@ def main():
     parser.add_argument("film", type=Path)
     parser.add_argument("proof", type=Path)
     parser.add_argument("--feature", type=Path)
+    parser.add_argument("--hd", type=Path)
     parser.add_argument("--short", type=Path)
     args = parser.parse_args()
     ref = json.loads((args.film / "comparison.json").read_text())
@@ -163,21 +173,18 @@ def main():
         "metric": "Mean absolute luma difference after area downsampling. Offsets in frames, tested on frames 2 through 763.",
         "panels": {},
     }
+    cache = {}
     for i, tool in enumerate(("video", "cels")):
-        path = args.film / (tool + ".mp4")
-        sha = digest(path)
-        if sha != ref["runs"][tool]["sha256"]:
-            raise ValueError("wrong first render")
-        data = score(screen[:, :, i*W:(i+1)*W], luma(path))
-        result["panels"][tool] = {"sha256": sha, **data}
+        data = score(screen[:, :, i*W:(i+1)*W], reference(args.film, ref, tool, cache))
+        result["panels"][tool] = {"sha256": ref["runs"][tool]["sha256"], **data}
+    del screen
     ok = all(d["preferred_offset"] == 0 and d["mean_abs_luma"] < 3 and d["max_frame_mean_abs_luma"] < 6
              for d in result["panels"].values())
-    if args.feature:
-        result["feature"] = feature(args.film, args.feature, ref)
-        ok = ok and result["feature"]["passed"]
-    if args.short:
-        result["short"] = feature(args.film, args.short, ref, portrait=True)
-        ok = ok and result["short"]["passed"]
+    for name in ("feature", "hd", "short"):
+        path = getattr(args, name)
+        if path:
+            result[name] = feature(args.film, path, ref, portrait=name == "short", cache=cache)
+            ok = ok and result[name]["passed"]
     print(json.dumps({"passed": ok, **result}, indent=2, allow_nan=False))
     if not ok:
         raise ValueError("inspect the proof for drift or color mismatch")
