@@ -17,7 +17,16 @@ for i in 0 12 24; do
     test "$(ffprobe -v error -show_entries stream=width,height -of csv=p=0 "proof/f$i.png")" = 320,180
 done
 if cmp -s proof/f0.png proof/f24.png; then echo 'Fold never moved' >&2; exit 1; fi
-for manifest in "$root/target/workspace/workspace.blood" "$root/target/direct/workspace.blood"; do
-    grep -q '"src"' "$manifest"
+# Both build roots must contain the selected Bloodshot code. The only
+# membership change for a regular build is the application entry point.
+for role in rea film; do
+    work="$root/target/workspace"
+    if [[ $role == film ]]; then work="$root/target/direct"; fi
+    test "$(cat "$work/.engine")" = "$workspace_key"
+    member="\"$role\","
+    sed "s/\"tools\",/$member/" "$engine/workspace.blood" | cmp - "$work/workspace.blood"
+    grep -qF "$member" "$work/workspace.blood"
+    for tree in src pkg; do diff --brief --recursive "$engine/$tree" "$work/$tree"; done
 done
+echo 'PASS  CLI and film use the same pinned Bloodshot workspace and sources'
 echo 'PASS  Native mesh, 25 exposures, reverse seek and deterministic stills'

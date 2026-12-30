@@ -15,6 +15,12 @@ The doctor can run before installation. Setup verifies the compiler and standard
 
 Use a current Ubuntu 24.04 x86-64 machine with a working Vulkan driver or software Vulkan. See [dependencies and environment variables](commands.md#host-and-packages) for details. Keep `target/` disposable. Store source recordings and irreplaceable output elsewhere. Warm installs with the same package versions can build and run offline. Nothing changes a system compiler.
 
+## Check what renders the movie
+
+The [CLI builder](../scripts/build) and the [film builder](../scripts/direct) copy the selected Bloodshot source and packages into separate build directories. The [geometry test](../tests/geometry) checks each copy against the pinned engine and rejects extra workspace members. The ordinary film workspace replaces the upstream tools entry with `film`. The CLI workspace uses `rea`.
+
+The [Cels path](cels.md) reads frames through Bloodshot and paints the drawing into [Bloodshot’s encoder](../src/cel_replay.blood). The [authored lamp film](../films/friendship/) builds its rigs from native meshes. Neither path launches a separate geometry process. Bloodshot uses codec libraries and FFmpeg for media I/O. Rea also uses FFmpeg for independent readback and Pango/Cairo for [PDF reports](../src/paper.blood).
+
 ## Author a mesh
 
 [Fold](../examples/fold/main.blood) uses one rounded slab twice. A time-indexed transform rotates each leaf about its spine. A separate pin, two lights, a camera and a curved floor complete the scene. The geometry belongs to the scene and survives out-of-order reads.
