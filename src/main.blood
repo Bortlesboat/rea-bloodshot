@@ -44,7 +44,7 @@ priv const HELP: str = """
       rea probe VIDEO
       rea provenance VIDEO [-o REPORT.json]
       rea clean-paths PROJECT -o DIRECTORY
-      rea audit VIDEO [--loop] [--strict] [--sound] [--reference VIDEO]
+      rea audit VIDEO [--loop] [--strict] [--delivery] [--sound] [--reference VIDEO]
       rea render PROJECT -o MASTER.mov [--edit [--patch VIDEO] [--burn-captions] | --base] [--silent]
       rea film PROJECT -o MASTER.mov [--edit [--patch VIDEO] [--burn-captions] | --base] [--silent]
       rea frame PROJECT INDEX -o STILL.png [--edit [--patch VIDEO] [--burn-captions] | --base]
@@ -112,6 +112,8 @@ priv const HELP: str = """
     --base shows the Bloodshot scene. --edit applies overlays after restoring detail.
     --patch takes a straight RGBA video matching every frame of a decomposed take.
     verify --patch checks source-over pixels without later captions or overlays.
+    audit --delivery rejects every picture warning. Add --sound to check both audio
+    endpoints, decoded true peak and agreement between Bloodshot and the EBU meter.
     audit --reference reports which flagged frames overlap on the same picture clock.
     Only film and direct compile user code. Run them on trusted Blood sources.
     --sound includes your supplied speech or effects. The default output is silent.
@@ -275,7 +277,7 @@ priv fn command_help(cmd:str) -> Option<str> {
         "diagnose"=>"Rank changes, inspect crops and check sync. --track requires --project. --spacing sets the minimum distance between selected frames. --standalone embeds the pictures in report.html. Keep the JSON and original media for verification."
         "compare"=>"Compare decoded frames and timing. --ink adds color bounds. Use verify to check the final master."
         "report"=>"Recheck representative pictures against the stored evidence and write a self-contained comparison. --frame adds an exact frame index. Use verify to check every frame."
-        "audit"=>"Check flashes, holds, cadence and optional sound. --strict treats black edges, low light and frozen frames as errors."
+        "audit"=>"Check flashes, holds, cadence and optional sound. --strict rejects black edges, low light and frozen frames. --delivery rejects every picture warning. Add --sound to check audio timing and decoded levels with two meters."
         "index"=>"Export VIDEO.md and full-size stills. Use --review FILE to change keys and labels within the existing cuts. Add --source ORIGINAL for new pictures from a measurement-only take."
         "render"=>"Render the verified master. --base shows the uncorrected scene. --edit allows deliberate changes. Use a new destination."
         "verify"=>"Check every presentation interval and decoded frame. Use --sound for sample timing and PCM, --aac for retained AAC packets or --patch to verify a source-over edit."

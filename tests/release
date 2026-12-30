@@ -27,6 +27,7 @@ uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB f
 ./tests/sticker
 ./tests/diagnose
 ./tests/picture-clock
+./tests/delivery
 ./tests/direct-input
 ./tests/print-roll
 ./tests/native-stream

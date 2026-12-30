@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Decode only. Never preview or retain the synthetic flash fixture.
+set -Eeuo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/environment"
+rea="$root/target/rea"
+work=$(mktemp -d "$root/target/delivery.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+ff() { ffmpeg -nostdin -v error -xerror -n -filter_threads 1 "$@"; }
+bad() {
+    local status=$1
+    shift
+    if "$rea" audit "$@" >failure.json 2>error; then
+        echo "Accepted a defective delivery" >&2
+        exit 1
+    else
+        test "$?" = "$status"
+    fi
+}
+ff -f lavfi -i "nullsrc=s=128x96:r=24:d=2,geq=lum='110+18*sin((X+N*4)/21)':cb=128:cr=128" \
+    -c:v libx264 -crf 12 -threads:v 1 -pix_fmt yuv420p silent.mp4
+"$rea" audit silent.mp4 --delivery --loop >silent.json
+jq -e '.passed and .picture.frames==48 and .delivery.picture_clean and .delivery.meter==null and
+    .join_frame==24 and .loop.warning_count==0' silent.json >/dev/null
+bad 2 silent.mp4 --delivery --delivery
+bad 1 silent.mp4 --delivery --sound
+
+# A timed diagnostic tone. AAC padding extends the decode beyond the picture,
+# so the first and last samples on the movie clock must decide synchronization.
+for n in 2 1.75; do
+    ff -i silent.mp4 -f lavfi -i "sine=f=933:r=48000:d=$n" -af 'volume=1.85,afade=t=in:st=0.08:d=0.08,areverse,afade=t=in:st=0.08:d=0.08,areverse' \
+        -map 0:v:0 -map 1:a:0 -c:v copy -ac 2 -c:a aac -b:a 192k -movie_timescale 48000 -video_track_timescale 48000 "$n seconds.mp4"
+done
+"$rea" audit "2 seconds.mp4" --delivery --sound --reference silent.mp4 >good.json
+jq -e '.passed and .reference.picture.frames==48 and .audio.passed and .audio.frames>=96000 and
+    .delivery.passed and .delivery.picture_clean and (.delivery.meter |
+    .headroom_ok and .levels_agree and .timing_ok and .true_peak_dbtp <= -1 and
+    .loudness_delta_lu<0.5 and .start_delta_ms==0 and .end_delta_ms==0)' good.json >/dev/null
+"$rea" audit "1.75 seconds.mp4" --strict --sound >ordinary.json
+jq -e '.passed and (has("delivery")|not)' ordinary.json >/dev/null
+bad 1 "1.75 seconds.mp4" --delivery --sound
+jq -e '(.passed|not) and .audio.passed and .delivery.picture_clean and
+    (.delivery.meter|(.timing_ok|not) and .end_delta_ms== -250)' failure.json >/dev/null
+ff -i silent.mp4 -itsoffset 0.125 -i "1.75 seconds.mp4" -map 0:v:0 -map 1:a:0 -c copy \
+    -movie_timescale 48000 -video_track_timescale 48000 shifted.mp4
+bad 1 shifted.mp4 --delivery --sound
+jq -e '(.passed|not) and (.delivery.meter|(.timing_ok|not) and .start_delta_ms>90)' failure.json >/dev/null
+echo 'PASS  Decoded levels, silent film, loop, AAC padding, late start and shortened soundtrack'
+
+# The independent meter fails closed on corrupt, missing or duplicate fields.
+mkdir bin
+export REAL_FF="$(command -v ffmpeg)"
+cat >bin/ffmpeg <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do
+    if [[ "$arg" == ebur128=* ]]; then
+        "$REAL_FF" "$@" || exit 1
+        echo '    Peak: -2.0 dBFS' >&2
+        exit 0
+    fi
+done
+exec "$REAL_FF" "$@"
+SH
+chmod 700 bin/ffmpeg
+PATH="$work/bin:$PATH" bad 1 "2 seconds.mp4" --delivery --sound
+grep -q 'duplicate EBU peak' error
+
+ff -f lavfi -i "nullsrc=s=128x96:r=24:d=1,geq=lum='if(between(X,56,63)*between(Y,40,47),if(mod(N,2),235,16),110)':cb=128:cr=128" \
+    -c:v ffv1 -threads:v 1 patch.mov
+"$rea" audit patch.mov --strict >warning.json
+jq -e '.passed and .picture.flash_violations==0 and .picture.flash_warnings>0' warning.json >/dev/null
+bad 1 patch.mov --delivery --reference patch.mov
+jq -e '(.passed|not) and (.delivery.picture_clean|not) and .picture.flash_warnings>0 and
+    .flash_frames.both.frames==0 and .flash_warning_frames.both.frames>0' failure.json >/dev/null
+echo 'PASS  Delivery rejects duplicate meter values and advisory flashes even with matching source flags'

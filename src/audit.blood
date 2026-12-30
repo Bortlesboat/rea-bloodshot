@@ -74,19 +74,22 @@ pub fn audit(args: Vec<str>) -> u8
     let wrap = false
     let sound = false
     let strict = false
+    let delivery = false
     let other = ""
     let i = 2u64
     while i < args.len() {
         if args[i]=="--loop" && !wrap { wrap = true }
         else if args[i]=="--sound" && !sound { sound = true }
         else if args[i]=="--strict" && !strict { strict = true }
+        else if args[i]=="--delivery" && !delivery { delivery = true }
         else if args[i]=="--reference" && other.is_empty() && i+1 < args.len() && !args[i+1].is_empty() {
             other = args[i+1].clone()
             i += 1
         }
-        else { fail bloodshot.err(.Cli, "audit accepts --loop, --strict, --sound and --reference VIDEO once each") }
+        else { fail bloodshot.err(.Cli, "audit accepts --loop, --strict, --delivery, --sound and --reference VIDEO once each") }
         i += 1
     }
+    strict = strict || delivery
     let path = local_file(args[1])?
     let c = probe(path)?
     checked_clock(c)?
@@ -105,17 +108,33 @@ pub fn audit(args: Vec<str>) -> u8
         if file_digest(ref_path)? != before_hash { fail bloodshot.err(.Verify,"reference changed during audit") }
         let flags = compare_flash_flags(pic.frames, before.flash_spans, pic.flash_spans)
         additional = ",\"reference\":{\"source_sha256\":\"$before_hash\",\"picture\":${before.to_json()}},\"flash_frames\":${std.json.encode(flags)}"
+        if delivery {
+            let notices = compare_flash_notices(pic.frames, before.flash_spans, pic.flash_spans)
+            additional = "${additional},\"flash_warning_frames\":${std.json.encode(notices)}"
+        }
     }
     let ok = pic.passed
     let seam = "null"
     if looped is .Some(j) { seam = j.to_json(); ok = ok && j.passed }
     let audio = "null"
+    let meter = "null"
+    let clean = pic.warning_count==0 && pic.passed
+    if looped is .Some(j) { clean = clean && j.warning_count==0 && j.passed }
+    if delivery { ok = ok && clean }
     if sound {
         let dir = scratch(std.sys.Env.var("TMPDIR") ?? "/tmp")?
         defer { std.sys.Fs.remove_tree(dir) ?? () }
         let a = audit_sound(path,dir)?
         audio = a.to_json()
         ok = ok && a.passed
+        if delivery {
+            let m = finish_meter(path,c,a.qa.integrated_lufs.to_f64())?
+            meter = std.json.encode(m)
+            ok = ok && a.finite && a.qa.click_count==0 && a.qa.clipped_samples==0 && m.passed
+        }
+    }
+    if delivery {
+        additional = "${additional},\"delivery\":{\"picture_clean\":$clean,\"meter\":$meter,\"passed\":$ok}"
     }
     if file_digest(path)? != hash { fail bloodshot.err(.Verify,"source changed during audit") }
     bloodshot.measure_stdout("{\"passed\":$ok,\"source_sha256\":\"$hash\",\"picture\":${pic.to_json()},\"join_frame\":$split,\"loop\":$seam,\"audio\":$audio${additional}}\n")?

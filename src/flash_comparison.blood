@@ -21,9 +21,9 @@ pub struct FlashComparison {
     pub candidate_only: FlaggedFrames = FlaggedFrames {}
 }
 
-priv fn mark_spans(mut mask: Vec<u8>, spans: Vec<bloodshot.FlashSpan>, bit: u8) {
+priv fn mark_spans(mut mask: Vec<u8>, spans: Vec<bloodshot.FlashSpan>, bit: u8, warning: bool) {
     for span in spans {
-        if span.warning { continue }
+        if span.warning!=warning { continue }
         for i in span.start_frame..=span.end_frame { mask[i] = mask[i] | bit }
     }
 }
@@ -35,9 +35,19 @@ priv fn record_flagged(mut group: FlaggedFrames, start: u64, end: u64) {
 
 pub fn compare_flash_flags(frames: u64, reference_spans: Vec<bloodshot.FlashSpan>,
     candidate_spans: Vec<bloodshot.FlashSpan>) -> FlashComparison {
+    compare_spans(frames,reference_spans,candidate_spans,false)
+}
+
+pub fn compare_flash_notices(frames: u64, reference_spans: Vec<bloodshot.FlashSpan>,
+    candidate_spans: Vec<bloodshot.FlashSpan>) -> FlashComparison {
+    compare_spans(frames,reference_spans,candidate_spans,true)
+}
+
+priv fn compare_spans(frames: u64, reference_spans: Vec<bloodshot.FlashSpan>,
+    candidate_spans: Vec<bloodshot.FlashSpan>, warning:bool) -> FlashComparison {
     let mask = Vec.filled(frames, 0u8)
-    mark_spans(mut mask, reference_spans, 1u8)
-    mark_spans(mut mask, candidate_spans, 2u8)
+    mark_spans(mut mask, reference_spans, 1u8, warning)
+    mark_spans(mut mask, candidate_spans, 2u8, warning)
     let result = FlashComparison {}
     let i = 0u64
     while i < frames {
@@ -66,4 +76,6 @@ test "flash comparison counts each position once and keeps small warnings separa
     assert r.candidate_only.frames == 2 && r.candidate_only.intervals.len() == 2
     assert r.candidate_only.intervals[1].start_frame == 9 && r.candidate_only.intervals[1].end_frame == 9
     assert compare_flash_flags(10,[soft],[]).reference_only.frames == 0
+    assert compare_flash_notices(10,[a,soft],[soft,c]).both.frames == 4
+    assert compare_flash_notices(10,[a],[soft,soft]).candidate_only.frames == 4
 }

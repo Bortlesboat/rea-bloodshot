@@ -1,0 +1,112 @@
+namespace rea
+
+// Re-read the encoded file independently of Bloodshot's 48 kHz stereo
+// monitor. AAC decoder padding can extend the WAV past the presentation.
+// Use the container's first audio stream for the two timeline endpoints.
+@derive(std.Json)
+priv struct SoundSpan { start_time:str = "", duration:str = "" }
+
+@derive(std.Json)
+priv struct SoundSpans { streams:Vec<SoundSpan> }
+
+@derive(Copy, std.Json)
+pub struct FinishMeter {
+    pub integrated_lufs:f64
+    pub true_peak_dbtp:f64
+    pub loudness_delta_lu:f64
+    pub start_delta_ms:f64
+    pub end_delta_ms:f64
+    pub tolerance_ms:f64
+    pub levels_agree:bool
+    pub headroom_ok:bool
+    pub timing_ok:bool
+    pub passed:bool
+}
+
+priv fn finite_reading(s:str) -> f64 fails {bloodshot.Error} {
+    let n=std.num.parse_f64(s) ?? std.f64.MAX
+    if !std.f64.is_finite(n) || n.abs()>1000000000.0 {
+        fail bloodshot.err(.Audio,"delivery needs a finite EBU summary and a timed first audio stream")
+    }
+    n
+}
+
+priv fn ebu_summary(log:str) -> (f64,f64) fails {bloodshot.Error} {
+    let active=false
+    let level=""
+    let peak=""
+    for line in log.lines() {
+        if line.starts_with("[Parsed_ebur128_") && line.ends_with("] Summary:") {
+            if active {fail bloodshot.err(.Audio,"ambiguous EBU summary")}
+            active=true
+        } else if active {
+            let s=line.trim()
+            if s.starts_with("I:") && s.ends_with(" LUFS") {
+                if !level.is_empty() {fail bloodshot.err(.Audio,"duplicate EBU loudness")}
+                level=s[2..s.len()-5].trim().clone()
+            } else if s.starts_with("Peak:") && s.ends_with(" dBFS") {
+                if !peak.is_empty() {fail bloodshot.err(.Audio,"duplicate EBU peak")}
+                peak=s[5..s.len()-5].trim().clone()
+            }
+        }
+    }
+    if level.is_empty() || peak.is_empty() {fail bloodshot.err(.Audio,"missing final EBU loudness or true peak")}
+    (finite_reading(level)?,finite_reading(peak)?)
+}
+
+priv fn assess_meter(level:f64,peak:f64,native:f64,start_ms:f64,end_ms:f64,period_ms:f64) -> FinishMeter {
+    let gate=bloodshot.AudioGateConfig.default()
+    let margin=period_ms*0.5
+    let delta=(level-native).abs()
+    let timing=start_ms.abs()<=margin && end_ms.abs()<=margin
+    let agree=delta<0.5
+    let room=peak<=gate.max_true_peak_dbtp.to_f64()
+    FinishMeter {integrated_lufs:level,true_peak_dbtp:peak,loudness_delta_lu:delta,
+        start_delta_ms:start_ms,end_delta_ms:end_ms,tolerance_ms:margin,
+        levels_agree:agree,headroom_ok:room,timing_ok:timing,passed:agree && room && timing}
+}
+
+pub fn finish_meter(path:str,c:Clock,native:f64) -> FinishMeter
+    needs {std.sys.Process} fails {bloodshot.Error} {
+    let buf=tool("ffprobe",["-v","error","-protocol_whitelist","file","-select_streams","a:0",
+        "-show_entries","stream=start_time,duration","-of","json","-i",path.clone()],1048576)?
+    let input=std.json.decode_bytes<SoundSpans>(buf) catch {e=>fail bloodshot.err(.Audio,"cannot inspect audio times")}
+    if input.streams.len()!=1 {fail bloodshot.err(.Audio,"delivery needs an audio stream for --sound")}
+    let a=input.streams[0]
+    let start=finite_reading(a.start_time)?
+    let duration=finite_reading(a.duration)?
+    if duration<=0.0 {fail bloodshot.err(.Audio,"missing audio duration")}
+    let cmd=std.sys.command("ffmpeg")
+    cmd.args=["-nostdin","-hide_banner","-nostats","-v","info","-xerror","-protocol_whitelist","file",
+        "-i",path.clone(),"-map","0:a:0","-map_metadata","-1","-af","ebur128=peak=true:framelog=verbose",
+        "-f","null","-"]
+    let result=std.sys.run_bytes(cmd,1048576) catch {e=>fail bloodshot.err(.Io,"cannot run delivery meter")}
+    if result.truncated || result.spawn.is_some() || !(result.status is .Code {code:0u8}) {
+        fail bloodshot.err(.Audio,"incomplete independent audio decode")
+    }
+    let log=std.text.from_utf8(result.stderr) catch {e=>fail bloodshot.err(.Audio,"unreadable EBU summary")}
+    let (lufs,peak)=ebu_summary(log)?
+    let origin=c.pts[0].to_f64()*c.num.to_f64()/c.den.to_f64()
+    let picture_ms=c.ns(c.pts.len()).to_f64()*0.000001
+    let begin_ms=(start-origin)*1000.0
+    assess_meter(lufs,peak,native,begin_ms,begin_ms+duration*1000.0-picture_ms,picture_ms/c.pts.len().to_f64())
+}
+
+test "delivery checks both audio endpoints, meter agreement and true peak" {
+    assert assess_meter(-16.6,-1.0,-16.7,0.0,-8.0,16.6).passed
+    assert !assess_meter(-16.6,-0.9,-16.7,0.0,0.0,16.6).passed
+    assert !assess_meter(-16.6,-1.1,-17.1,0.0,0.0,16.6).passed
+    assert !assess_meter(-16.6,-1.1,-16.7,-8.4,0.0,16.6).passed
+    assert !assess_meter(-16.6,-1.1,-16.7,0.0,8.4,16.6).passed
+}
+
+test "delivery reads the EBU summary once and ignores container metadata" {
+    let log="I: 0.0 LUFS\n[Parsed_ebur128_0 @ 0x1] Summary:\n  I:  -16.7 LUFS\n  Peak:   -1.4 dBFS\n"
+    let (v,p)=ebu_summary(log) ?? (0.0,0.0)
+    assert v== -16.7 && p== -1.4
+    for bad in ["I: 1.0 LUFS\nPeak: -3.0 dBFS\n","$log$log","${log}Peak: -2.0 dBFS\n",
+                "[Parsed_ebur128_0 @ 0x1] Summary:\nI: -16.7 LUFS\nPeak: -inf dBFS\n"] {
+        let (value,_)=ebu_summary(bad) ?? (999.0,0.0)
+        assert value==999.0
+    }
+}

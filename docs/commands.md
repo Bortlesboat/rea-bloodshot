@@ -185,14 +185,34 @@ On the tested Linux host, `setup-ocr` uses an existing Tesseract installation wi
 For a moving replacement, run the [recast benchmark](timed-patch.md#record-a-benchmark) before adding titles or additional effects. Its report separates unexpected edits, unchanged pixels and problems that also occurred in the source. A clean pixel comparison alone cannot establish that a gesture looks convincing or a hidden surface was reconstructed well.
 
 ```sh
-./rea audit delivery.mp4 --loop --strict --sound > audit.json
+./rea audit delivery.mp4 --delivery --sound > audit.json
 ./rea verify input.mp4 take/master.mov --sound
 ./rea verify input.mp4 from-bloodshot.mov --bgra --sound
 ```
 
-Use the sound checks for a take imported with `--sound`. `verify` checks the audio’s decoded PCM24 hash, sample rate, channels and timing against the source. `audit` checks one delivery on its own. It streams decoded RGB through Bloodshot’s picture scanner, with frame spans and positions for flashes, black edges, low luminance and freezes. Small-patch flash notices stay advisory. `--strict` makes picture-health warnings fatal. `--loop` adds a separate tail-to-head scan without changing the frame count in the main result. The scanner expects constant-rate video from 1 to 240 fps and allows timestamp rounding. Reconstruction and comparison still support variable timing.
+Use the sound checks for a take imported with `--sound`. `verify` checks the audio’s decoded PCM24 hash, sample rate, channels and timing against the source. `audit` checks one delivery on its own. It streams decoded RGB through Bloodshot’s picture scanner, with frame spans and positions for flashes, black edges, low luminance and freezes. The default mode and `--strict` report small-patch flash notices as advisories. `--strict` also rejects black edges, low light and holds that reach the scanner thresholds. `--loop` adds a separate tail-to-head scan without changing the frame count in the main result. The scanner expects constant-rate video from 1 to 240 fps and allows timestamp rounding. Reconstruction and comparison still support variable timing.
 
 For delivery audio, `audit --sound` analyzes up to 256 MiB of decoded stereo at 48 kHz with the engine’s loudness, clipping, DC, seam, stereo and noise checks. Inspect both the report and the actual footage. Automated checks cannot judge the script, casting, permissions or whether every person will find a moving pattern comfortable.
+
+### Check a final export
+
+| Mode | Fails the check when |
+| --- | --- |
+| `audit` | The scanner reports a flash violation or the picture clock is invalid. |
+| `audit --strict` | Any of the above, plus a black head or tail, crushed light or near-frozen stretch at the scanner thresholds. |
+| `audit --delivery` | Any of the above, plus any warning, including small-patch flashes and warnings at a requested loop boundary. |
+| `audit --delivery --sound` | Any of the above, a missing or unmeasurable first audio stream, a failed Bloodshot audio check, any click or clipped sample, or a failed independent measurement. |
+
+Use the last mode on a finished MP4 or MOV with a timed soundtrack. For a silent export, omit `--sound`. The [independent meter](../src/finish_meter.blood) decodes the encoded track again with FFmpeg’s EBU R128 filter. The measured true peak must be at or below −1 dBTP, and integrated loudness must differ from Bloodshot’s reading by **less than 0.5 LU**. A source WAV can pass and its AAC encode can still exceed the ceiling. Check each final file.
+
+The first audio stream needs a declared start and duration. Its start and end must each be within half a video frame of the first and last **presentation boundaries**. This uses the container clock so padded samples at the end of decoded AAC do not count as extra running time. Endpoint checks cannot detect a slip in the middle of a track. Check impacts and speech against the picture at several points.
+
+```sh
+./rea audit delivery.mp4 --delivery --sound --reference original.mp4 > comparison.json
+jq '{passed, delivery, flash_frames, flash_warning_frames}' comparison.json
+```
+
+Use a reference with the same frame geometry and clock. The two sets of ranges separate violations from advisories. Each records frames flagged only in the reference, only in the candidate, or in both. A shared flag never removes a failure. Read the **top-level** `passed` value and the process status. The nested scanner verdict keeps its original severity. A missing meter or unreadable input can stop the command before it emits JSON.
 
 ## Installation and limits
 
