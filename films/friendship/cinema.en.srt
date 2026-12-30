@@ -1,0 +1,219 @@
+1
+00:00:00,050 --> 00:00:02,000
+[Light metal taps, then four quick stomps]
+
+2
+00:00:02,100 --> 00:00:02,990
+[A swoop and a heavy thud]
+
+3
+00:00:03,067 --> 00:00:04,840
+[A switch clicks. Air rushes past.]
+
+4
+00:00:04,900 --> 00:00:06,400
+[Two bursts of typing]
+
+5
+00:00:07,000 --> 00:00:10,550
+[Eight alternating knocks]
+
+6
+00:00:10,600 --> 00:00:12,800
+[A whirr rises over rapid ticking.]
+
+7
+00:00:12,900 --> 00:00:14,400
+[The mechanism clacks to a stop.]
+
+8
+00:00:15,050 --> 00:00:17,000
+[Springs creak between four landings.]
+
+9
+00:00:17,100 --> 00:00:17,990
+[A heavy thud]
+
+10
+00:00:18,010 --> 00:00:20,900
+[A switch clicks. A soft scrape follows.]
+
+11
+00:00:21,520 --> 00:00:24,450
+[A row of small, even taps]
+
+12
+00:00:24,500 --> 00:00:26,320
+[A rattle ends in a low knock.]
+
+13
+00:00:29,500 --> 00:00:31,320
+[A sliding clack and a low knock]
+
+14
+00:00:33,500 --> 00:00:35,320
+[The same clack from the other side]
+
+15
+00:00:37,200 --> 00:00:39,090
+[A descending whoosh and a wooden knock]
+
+16
+00:00:40,810 --> 00:00:43,020
+[A latch clicks. The lamp bounces.]
+
+17
+00:00:43,100 --> 00:00:44,670
+[A hard landing and a hinge squeak]
+
+18
+00:00:44,895 --> 00:00:46,350
+[A ratchet clicks and lands with a wooden knock.]
+
+19
+00:00:46,595 --> 00:00:47,500
+[Blades slide shut. A switch clicks.]
+
+20
+00:00:47,973 --> 00:00:50,373
+[Six springy steps cross the room.]
+
+21
+00:00:50,373 --> 00:00:52,123
+[Several short hinge squeaks]
+
+22
+00:00:52,363 --> 00:00:54,533
+[Four increasingly heavy stomps]
+
+23
+00:00:54,553 --> 00:00:55,643
+[A high swoop and a deep thud]
+
+24
+00:00:55,653 --> 00:00:58,033
+[A hinge creaks, then clicks.]
+
+25
+00:00:59,043 --> 00:01:01,583
+[Overlapping hops from both sides]
+
+26
+00:01:01,593 --> 00:01:05,763
+[A flurry of creaks and little clicks]
+
+27
+00:01:05,783 --> 00:01:09,583
+[A faint electrical hiss]
+
+28
+00:01:09,643 --> 00:01:10,923
+[A relay clicks. The hiss dies away.]
+
+29
+00:01:11,103 --> 00:01:12,493
+[A final switch snaps shut.]
+
+30
+00:01:12,562 --> 00:01:14,017
+[A ratchet clicks and lands with a wooden knock.]
+
+31
+00:01:14,262 --> 00:01:15,167
+[Blades slide shut. A switch clicks.]
+
+32
+00:01:15,640 --> 00:01:18,040
+[Six springy steps cross the room.]
+
+33
+00:01:18,040 --> 00:01:19,790
+[Several short hinge squeaks]
+
+34
+00:01:20,030 --> 00:01:22,200
+[Four increasingly heavy stomps]
+
+35
+00:01:22,220 --> 00:01:23,310
+[A high swoop and a deep thud]
+
+36
+00:01:23,320 --> 00:01:25,700
+[A hinge creaks, then clicks.]
+
+37
+00:01:26,710 --> 00:01:29,250
+[Overlapping hops from both sides]
+
+38
+00:01:29,260 --> 00:01:33,430
+[A flurry of creaks and little clicks]
+
+39
+00:01:33,450 --> 00:01:37,250
+[A faint electrical hiss]
+
+40
+00:01:37,310 --> 00:01:38,590
+[A relay clicks. The hiss dies away.]
+
+41
+00:01:38,770 --> 00:01:40,160
+[A final switch snaps shut.]
+
+42
+00:01:40,228 --> 00:01:41,683
+[A ratchet clicks and lands with a wooden knock.]
+
+43
+00:01:41,928 --> 00:01:42,833
+[Blades slide shut. A switch clicks.]
+
+44
+00:01:43,307 --> 00:01:45,707
+[Six springy steps cross the room.]
+
+45
+00:01:45,707 --> 00:01:47,457
+[Several short hinge squeaks]
+
+46
+00:01:47,697 --> 00:01:49,867
+[Four increasingly heavy stomps]
+
+47
+00:01:49,887 --> 00:01:50,977
+[A high swoop and a deep thud]
+
+48
+00:01:50,987 --> 00:01:53,367
+[A hinge creaks, then clicks.]
+
+49
+00:01:54,377 --> 00:01:56,917
+[Overlapping hops from both sides]
+
+50
+00:01:56,927 --> 00:02:01,097
+[A flurry of creaks and little clicks]
+
+51
+00:02:01,117 --> 00:02:04,917
+[A faint electrical hiss]
+
+52
+00:02:04,977 --> 00:02:06,257
+[A relay clicks. The hiss dies away.]
+
+53
+00:02:06,437 --> 00:02:07,827
+[A final switch snaps shut.]
+
+54
+00:02:08,000 --> 00:02:09,847
+[A mechanical rattle and a low knock]
+
+55
+00:02:13,001 --> 00:02:14,937
+[Air swirls. A metallic ring fades.]

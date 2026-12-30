@@ -1,0 +1,543 @@
+{
+  "cinema": {
+    "width": 3840,
+    "frames": 4050,
+    "chapters": 15,
+    "captions": 55,
+    "matched_reel_frames": 2298,
+    "samples": 6480000,
+    "shared_pictures": 2326,
+    "audio_packets": 6330,
+    "copies": {
+      "Two-Renders-Cinema-1080p.mp4": "e13753e84c9bbd2bc830dd8254e7058f203debcdd96b0ce11c23cb50a7aa57d3",
+      "Two-Renders-Cinema-720p.mp4": "913c41004d85129c317b33ecf5d7932f9d50a198b27bcfa9e20e6e3ff26e5550",
+      "Two-Renders-Cinema-4K-Stream.mp4": "efcede10f5e3d8442b0414aef04dbbfbcf8a19afd6ca0b3f99061f9233839c7f"
+    },
+    "sha256": "8ce2567e2e73bf87e4026ab4ed5f41977c2d0599a17f21555c76455e58f29ea2"
+  },
+  "split": {
+    "frames": 766,
+    "panes": [
+      "A",
+      "B",
+      "detail A",
+      "source",
+      "detail B"
+    ],
+    "mean": [
+      1.0776,
+      1.1382,
+      1.1217,
+      1.1001,
+      1.0987
+    ],
+    "peak": [
+      1.8811,
+      1.7808,
+      1.8311,
+      1.6938,
+      1.6976
+    ],
+    "peak_frame": [
+      686,
+      699,
+      687,
+      14,
+      687
+    ],
+    "detail_mae": 1.110238352402718,
+    "reversed_mae": 3.489773395094541,
+    "changing_pairs": 724,
+    "possible_leads": 0,
+    "possible_lags": 0,
+    "leads": [],
+    "lags": []
+  },
+  "short_cut_inserts": {
+    "video": {
+      "first": 25,
+      "last": 144,
+      "frames": 120,
+      "mean_luma_ssim": 0.9991220416666666,
+      "minimum": 0.999014,
+      "worst_ordinal": 68
+    },
+    "bloodshot": {
+      "first": 357,
+      "last": 476,
+      "frames": 120,
+      "mean_luma_ssim": 0.9986105083333333,
+      "minimum": 0.998253,
+      "worst_ordinal": 394
+    }
+  },
+  "held_draws": {
+    "rea_video": {
+      "frames": 766,
+      "holds": 130,
+      "mae_yuv": 0.009007022637438352,
+      "worst_mae": 0.03248119212962963,
+      "worst": 419,
+      "psnr_db": 67.87424303730403
+    },
+    "rea_bloodshot": {
+      "frames": 766,
+      "holds": 130,
+      "mae_yuv": 0.008311388929181575,
+      "worst_mae": 0.028114551183127574,
+      "worst": 539,
+      "psnr_db": 68.23135001020748
+    }
+  },
+  "viewing_copy_ssim": {
+    "Two-Renders-Cinema-4K-Stream.mp4": {
+      "frames": 4050,
+      "mean": 0.9977171083950618,
+      "minimum": 0.984564,
+      "worst": 319
+    },
+    "Two-Renders-Cinema-1080p.mp4": {
+      "frames": 4050,
+      "mean": 0.9986375750617283,
+      "minimum": 0.995115,
+      "worst": 328
+    },
+    "Two-Renders-Cinema-720p.mp4": {
+      "frames": 4050,
+      "mean": 0.9952822071604939,
+      "minimum": 0.974058,
+      "worst": 329
+    },
+    "Two-Renders-Friendship-Day-4K-Stream.mp4": {
+      "frames": 2566,
+      "mean": 0.9978248277474668,
+      "minimum": 0.989804,
+      "worst": 319
+    },
+    "Two-Renders-Friendship-Day-1080p.mp4": {
+      "frames": 2566,
+      "mean": 0.9981286009353079,
+      "minimum": 0.995115,
+      "worst": 328
+    },
+    "Two-Renders-Friendship-Day-720p.mp4": {
+      "frames": 2566,
+      "mean": 0.9952441523772408,
+      "minimum": 0.981765,
+      "worst": 329
+    }
+  },
+  "audits": {
+    "Two-Renders-Cinema-4K.mp4": {
+      "source_sha256": "8ce2567e2e73bf87e4026ab4ed5f41977c2d0599a17f21555c76455e58f29ea2",
+      "passed": true,
+      "picture": {
+        "width": 3840,
+        "height": 2160,
+        "frames": 4050,
+        "flash_violations": 0,
+        "flash_warnings": 6,
+        "black_head_frames": 0,
+        "black_tail_frames": 0,
+        "warning_count": 29,
+        "low_luma_spans": 4,
+        "low_motion_spans": 19
+      },
+      "sound": {
+        "integrated_lufs": -17.01,
+        "true_peak_dbtp": -1.25,
+        "click_count": 0,
+        "clipped_samples": 0,
+        "stereo_correlation": 0.8311,
+        "frames": 6480896,
+        "sample_rate": 48000
+      }
+    },
+    "Two-Renders-Friendship-Day-4K.mp4": {
+      "source_sha256": "f9dadb478cae28b9719f0c637aad4fafd8c1ae8acce1eddb11c457dcb547ba64",
+      "passed": true,
+      "picture": {
+        "width": 3840,
+        "height": 2160,
+        "frames": 2566,
+        "flash_violations": 0,
+        "flash_warnings": 6,
+        "black_head_frames": 0,
+        "black_tail_frames": 0,
+        "warning_count": 14,
+        "low_luma_spans": 0,
+        "low_motion_spans": 8
+      },
+      "sound": {
+        "integrated_lufs": -17.00,
+        "true_peak_dbtp": -1.69,
+        "click_count": 0,
+        "clipped_samples": 0,
+        "stereo_correlation": 0.8575,
+        "frames": 4106240,
+        "sample_rate": 48000
+      }
+    },
+    "Friendship-Day-Side-by-Side-4K.mp4": {
+      "source_sha256": "c0311ca1177bd995fbea735685e81555a0f4f15b20edf6cd1010b45363644ede",
+      "passed": true,
+      "picture": {
+        "width": 3840,
+        "height": 2160,
+        "frames": 766,
+        "flash_violations": 0,
+        "flash_warnings": 5,
+        "black_head_frames": 0,
+        "black_tail_frames": 0,
+        "warning_count": 8,
+        "low_luma_spans": 0,
+        "low_motion_spans": 3
+      },
+      "sound": {
+        "integrated_lufs": -18.43,
+        "true_peak_dbtp": -1.92,
+        "click_count": 0,
+        "clipped_samples": 0,
+        "stereo_correlation": 0.8164,
+        "frames": 1225728,
+        "sample_rate": 48000
+      }
+    },
+    "Friendship-Day-Rea-Video-4K-Release.mp4": {
+      "source_sha256": "198c4e0def11d873270f1d8d7ef92f75ef3d4b87e199043d99d95efa46c8ac76",
+      "passed": true,
+      "picture": {
+        "width": 3840,
+        "height": 2160,
+        "frames": 766,
+        "flash_violations": 0,
+        "flash_warnings": 0,
+        "black_head_frames": 4,
+        "black_tail_frames": 43,
+        "warning_count": 6,
+        "low_luma_spans": 1,
+        "low_motion_spans": 4
+      },
+      "sound": {
+        "integrated_lufs": -18.43,
+        "true_peak_dbtp": -1.92,
+        "click_count": 0,
+        "clipped_samples": 0,
+        "stereo_correlation": 0.8164,
+        "frames": 1225728,
+        "sample_rate": 48000
+      }
+    },
+    "Friendship-Day-Bloodshot-4K-Release.mp4": {
+      "source_sha256": "aa79ecb3176d050eec780ce8a9282afecc988f6f3f3233764d2eecc5e1c730de",
+      "passed": true,
+      "picture": {
+        "width": 3840,
+        "height": 2160,
+        "frames": 766,
+        "flash_violations": 0,
+        "flash_warnings": 0,
+        "black_head_frames": 4,
+        "black_tail_frames": 43,
+        "warning_count": 7,
+        "low_luma_spans": 1,
+        "low_motion_spans": 5
+      },
+      "sound": {
+        "integrated_lufs": -18.43,
+        "true_peak_dbtp": -1.92,
+        "click_count": 0,
+        "clipped_samples": 0,
+        "stereo_correlation": 0.8164,
+        "frames": 1225728,
+        "sample_rate": 48000
+      }
+    },
+    "Two-Renders-Cinema-1080p.mp4": {
+      "source_sha256": "e13753e84c9bbd2bc830dd8254e7058f203debcdd96b0ce11c23cb50a7aa57d3",
+      "passed": true,
+      "picture": {
+        "width": 1920,
+        "height": 1080,
+        "frames": 4050,
+        "flash_violations": 0,
+        "flash_warnings": 6,
+        "black_head_frames": 0,
+        "black_tail_frames": 0,
+        "warning_count": 29,
+        "low_luma_spans": 4,
+        "low_motion_spans": 19
+      },
+      "sound": {
+        "integrated_lufs": -17.01,
+        "true_peak_dbtp": -1.25,
+        "click_count": 0,
+        "clipped_samples": 0,
+        "stereo_correlation": 0.8311,
+        "frames": 6480896,
+        "sample_rate": 48000
+      }
+    },
+    "Two-Renders-Friendship-Day-1080p.mp4": {
+      "source_sha256": "ca78ba71c38355db8dbb38947f7af390cd87cd1aaa0395bf147d57c4b8bf74d8",
+      "passed": true,
+      "picture": {
+        "width": 1920,
+        "height": 1080,
+        "frames": 2566,
+        "flash_violations": 0,
+        "flash_warnings": 6,
+        "black_head_frames": 0,
+        "black_tail_frames": 0,
+        "warning_count": 14,
+        "low_luma_spans": 0,
+        "low_motion_spans": 8
+      },
+      "sound": {
+        "integrated_lufs": -17.00,
+        "true_peak_dbtp": -1.69,
+        "click_count": 0,
+        "clipped_samples": 0,
+        "stereo_correlation": 0.8575,
+        "frames": 4106240,
+        "sample_rate": 48000
+      }
+    }
+  },
+  "cinema_review": {
+    "flash_spans": [
+      {
+        "kind": "general",
+        "scope": "small_patch",
+        "start_frame": 1299,
+        "end_frame": 1299,
+        "peak_flashes_per_s": 6,
+        "peak_area_frac": 0.0238,
+        "bbox": {
+          "x": 900,
+          "y": 1035,
+          "w": 180,
+          "h": 540
+        },
+        "warning": true
+      },
+      {
+        "kind": "general",
+        "scope": "small_patch",
+        "start_frame": 3156,
+        "end_frame": 3163,
+        "peak_flashes_per_s": 6,
+        "peak_area_frac": 0.0238,
+        "bbox": {
+          "x": 1860,
+          "y": 1575,
+          "w": 1260,
+          "h": 360
+        },
+        "warning": true
+      },
+      {
+        "kind": "general",
+        "scope": "small_patch",
+        "start_frame": 3167,
+        "end_frame": 3167,
+        "peak_flashes_per_s": 6,
+        "peak_area_frac": 0.0208,
+        "bbox": {
+          "x": 600,
+          "y": 1530,
+          "w": 1260,
+          "h": 360
+        },
+        "warning": true
+      },
+      {
+        "kind": "general",
+        "scope": "small_patch",
+        "start_frame": 3169,
+        "end_frame": 3169,
+        "peak_flashes_per_s": 6,
+        "peak_area_frac": 0.0208,
+        "bbox": {
+          "x": 960,
+          "y": 1530,
+          "w": 1260,
+          "h": 360
+        },
+        "warning": true
+      },
+      {
+        "kind": "general",
+        "scope": "small_patch",
+        "start_frame": 3281,
+        "end_frame": 3298,
+        "peak_flashes_per_s": 6,
+        "peak_area_frac": 0.0268,
+        "bbox": {
+          "x": 1800,
+          "y": 1530,
+          "w": 1020,
+          "h": 450
+        },
+        "warning": true
+      },
+      {
+        "kind": "general",
+        "scope": "small_patch",
+        "start_frame": 3318,
+        "end_frame": 3318,
+        "peak_flashes_per_s": 6,
+        "peak_area_frac": 0.0208,
+        "bbox": {
+          "x": 720,
+          "y": 1530,
+          "w": 1260,
+          "h": 360
+        },
+        "warning": true
+      }
+    ],
+    "low_luma_spans": [
+      {
+        "start_frame": 1411,
+        "end_frame": 1420,
+        "frames": 10,
+        "mean_luma": 0.00267
+      },
+      {
+        "start_frame": 2136,
+        "end_frame": 2179,
+        "frames": 44,
+        "mean_luma": 0.00000
+      },
+      {
+        "start_frame": 2241,
+        "end_frame": 2250,
+        "frames": 10,
+        "mean_luma": 0.00278
+      },
+      {
+        "start_frame": 2966,
+        "end_frame": 3009,
+        "frames": 44,
+        "mean_luma": 0.00000
+      }
+    ],
+    "frozen_spans": [
+      {
+        "start_frame": 667,
+        "end_frame": 734,
+        "frames": 68,
+        "max_mad": 0.00044
+      },
+      {
+        "start_frame": 751,
+        "end_frame": 884,
+        "frames": 134,
+        "max_mad": 0.00042
+      },
+      {
+        "start_frame": 1125,
+        "end_frame": 1229,
+        "frames": 105,
+        "max_mad": 0.00016
+      },
+      {
+        "start_frame": 1360,
+        "end_frame": 1403,
+        "frames": 44,
+        "max_mad": 0.00046
+      },
+      {
+        "start_frame": 1694,
+        "end_frame": 1723,
+        "frames": 30,
+        "max_mad": 0.00042
+      },
+      {
+        "start_frame": 1729,
+        "end_frame": 1773,
+        "frames": 45,
+        "max_mad": 0.00027
+      },
+      {
+        "start_frame": 1967,
+        "end_frame": 2087,
+        "frames": 121,
+        "max_mad": 0.00039
+      },
+      {
+        "start_frame": 2136,
+        "end_frame": 2179,
+        "frames": 44,
+        "max_mad": 0.00018
+      },
+      {
+        "start_frame": 2190,
+        "end_frame": 2233,
+        "frames": 44,
+        "max_mad": 0.00047
+      },
+      {
+        "start_frame": 2374,
+        "end_frame": 2403,
+        "frames": 30,
+        "max_mad": 0.00042
+      },
+      {
+        "start_frame": 2524,
+        "end_frame": 2553,
+        "frames": 30,
+        "max_mad": 0.00035
+      },
+      {
+        "start_frame": 2559,
+        "end_frame": 2603,
+        "frames": 45,
+        "max_mad": 0.00027
+      },
+      {
+        "start_frame": 2798,
+        "end_frame": 2917,
+        "frames": 120,
+        "max_mad": 0.00034
+      },
+      {
+        "start_frame": 2966,
+        "end_frame": 3009,
+        "frames": 44,
+        "max_mad": 0.00018
+      },
+      {
+        "start_frame": 3021,
+        "end_frame": 3062,
+        "frames": 42,
+        "max_mad": 0.00044
+      },
+      {
+        "start_frame": 3392,
+        "end_frame": 3436,
+        "frames": 45,
+        "max_mad": 0.00047
+      },
+      {
+        "start_frame": 3628,
+        "end_frame": 3747,
+        "frames": 120,
+        "max_mad": 0.00035
+      },
+      {
+        "start_frame": 3796,
+        "end_frame": 3839,
+        "frames": 44,
+        "max_mad": 0.00023
+      },
+      {
+        "start_frame": 3856,
+        "end_frame": 3989,
+        "frames": 134,
+        "max_mad": 0.00043
+      }
+    ]
+  }
+}
