@@ -22,10 +22,11 @@ pub struct Premiere {
     pub mono:Type
     pub clips:Vec<Stock>
     pub readings:Vec<PanelData>
+    pub pairs:Vec<Record>
     pub panel:str
 }
 
-priv fn precise(x:f64)->str {
+pub fn precise(x:f64)->str {
     let n=(x*10000.0).round().to_u64()
     "${n/10000}.${two(n/100%100)}${two(n%100)}"
 }
@@ -109,6 +110,7 @@ impl bloodshot.Painter for Premiere {
             g.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
             if r.panel=="solo" {solo(mut g,r,std.num.min(sample.frame,239u64))}
             else if r.panel=="poster" {lamp_cover(mut g,r,sample.frame)}
+            else if r.panel=="scores" {lamp_scores(mut g,r)}
             else {spreadsheet(mut g,r,sample.frame.to_f64()/30.0)}
             if g.data.len()>32768 {stage.record_dropped(1)}
             stage.tris=std.mem.take(mut g.data)
@@ -130,20 +132,37 @@ pub fn premiere(mode:str,panel:str)->u8
     defer {for s in move handles {s.close()}}
     let clips:Vec<Stock>=[]
     let readings:Vec<PanelData>=[]
+    let pairs:Vec<Record>=[]
     if panel=="solo" || panel=="poster" {
         for path in ["directed-video.mp4","directed-bloodshot.mp4"] {clips.push(open_lamp(path,mut handles)?)}
     } else {
-        if panel!="stages" && panel!="retake" {fail bloodshot.err(.Verify,"unknown chapter")}
+        if panel!="stages" && panel!="retake" && panel!="scores" {fail bloodshot.err(.Verify,"unknown chapter")}
         let raw=bloodshot.read_text_file("measurements.json")?
         let d=std.json.decode<PanelData>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
         if !d.checked || d.stage_s.len()!=2 || d.draw_s.len()!=2 || d.peak.len()!=2 ||
             d.error.len()!=2 || d.similarity.len()!=2 || d.automatic.len()!=2 || d.keyed.len()!=2 ||
             d.original>89 {fail bloodshot.err(.Verify,"unverified measurements")}
         readings.push(move d)
+        if panel=="scores" {
+            let scores=bloodshot.read_text_file("film.json")?
+            let record=std.json.decode<Record>(scores) catch {e=>fail bloodshot.err(.Cli,e.format())}
+            if record.frames!=766 || record.runs!=4 || record.assisted || record.rehearsal ||
+                record.width!=3840 || record.height!=2160 || record.rate!="30" ||
+                record.schema!="two-renders.v1" || record.bloodshot.evidence.verified!=766 {
+                fail bloodshot.err(.Verify,"use the measured 4K pair")
+            }
+            let _=check_reading(record.video,4,766)?
+            let _=check_reading(record.bloodshot,4,766)?
+            pairs.push(move record)
+            for file in ["source.mp4","automatic-video.mp4","automatic-bloodshot.mp4",
+                "directed-video.mp4","directed-bloodshot.mp4"] {
+                clips.push(open_lamp(file,mut handles)?)
+            }
+        }
     }
-    let size=if panel=="solo" {240u64} else if panel=="poster" {2u64} else {150u64}
+    let size=if panel=="solo" {240u64} else if panel=="poster" || panel=="scores" {2u64} else {150u64}
     let style=Premiere {roman:Type.load("Roman.ttf",17u8)?,body:Type.load("Body600.ttf",16u8)?,
-        mono:Type.load("Mono.ttf",18u8)?,clips:move clips,readings:move readings,panel:panel.clone()}
+        mono:Type.load("Mono.ttf",18u8)?,clips:move clips,readings:move readings,pairs:move pairs,panel:panel.clone()}
     let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
         scale:.OneX,fps:bloodshot.Fps(30u32),shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(135u16)}
     let timeline=bloodshot.Seq.new()

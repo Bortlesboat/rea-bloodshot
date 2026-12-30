@@ -29,6 +29,12 @@ def report(directory):
         f"{fixed(duration)} times as long and had {fixed(lower)}% lower mean absolute error. "
         "Both missed the jump. The largest part of the picture is a stationary blue wall.",
         "",
+        f"Import accounts for the speed gap. Rea for Bloodshot took **{fixed(data['stage_s'][1])} s** to "
+        f"analyze the clip at the median, compared with **{fixed(data['stage_s'][0])} s** for Rea Video. "
+        f"Once that was done, drawing and encoding took **{fixed(data['draw_s'][1])} s** in the Bloodshot "
+        f"workflow and **{fixed(data['draw_s'][0])} s** in Rea Video. This points to import as a useful "
+        "place to start profiling this workload.",
+        "",
         "## Automatic exports",
         "",
         "The input was the same silent, 3840 × 2160 recording in both Rex sessions. The uploaded AV1 video "

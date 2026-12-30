@@ -96,7 +96,7 @@ priv fn stock(file:str,record:Record,grid:FilmClock,mut handles:Vec<bloodshot.Vi
     }
     Stock {plate,dates:move pts}
 }
-priv fn check_reading(m:Run,n:u64,count:u64)->f64 fails {bloodshot.Error} {
+pub fn check_reading(m:Run,n:u64,count:u64)->f64 fails {bloodshot.Error} {
     if m.revision.len!=40 || m.sha256.len!=64 || m.errors.len()!=count || m.worst_frame>=count ||
         m.times.len()!=n || m.median_s<=0.0 || m.ssim< -1.0 || m.ssim>1.0 {
         fail bloodshot.err(.Verify,"missing run evidence")

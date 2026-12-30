@@ -62,7 +62,7 @@ def index(records):
     chapters = []
     for i, name in zip(starts[:-1], labels, strict=True):
         mm, ss = divmod(i/30, 60)
-        clock = f"{int(mm):02d}:{int(ss):02d}" + (".5" if i % 30 == 15 else "")
+        clock = f"{int(mm):02d}:{ss:05.2f}".rstrip("0").rstrip(".")
         chapters.append(f'<a data-frame="{i}" href="Premiere.mp4#t={i/30:.6f}"><time>{clock}</time>{name}</a>')
 
     def table(name, entries):
@@ -125,11 +125,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("show", "viewer", "movie", "cover", "output"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument("--board", type=Path, help="optional five-picture 4K result card")
     a = parser.parse_args()
     records = a.show / "records"
     need(read(a.show / "plan.json") == starts and not a.output.exists(), "bad chapter plan or output")
     need(read(a.show / "measurements.json") == facts["facts"](records), "scoreboard drift")
-    need(a.cover.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "cover image missing")
+    signature = b"\x89PNG\r\n\x1a\n"
+    def check_picture(path):
+        with path.open("rb") as stream:
+            info = stream.read(24)
+            need(info[:8] == signature and info[12:16] == b"IHDR" and
+                 int.from_bytes(info[16:20], "big") == 3840 and
+                 int.from_bytes(info[20:24], "big") == 2160, "expected a 4K PNG")
+
+    check_picture(a.cover)
     movie = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
                                                 "-show_streams", "-of", "json", a.movie]))
     v, s = movie["streams"]
@@ -138,7 +147,12 @@ def main():
          and s["duration_ts"] == 4105600 and s["sample_rate"] == "48000", "expected a complete 1080p show")
     with tempfile.TemporaryDirectory(dir=a.output.parent) as tmp:
         folder = Path(tmp)
-        (folder / "Index.html").write_text(index(records))
+        page = index(records)
+        if a.board:
+            check_picture(a.board)
+            shutil.copyfile(a.board, folder / "Results.png")
+            page = page.replace('<a href="Method.txt">', '<a href="Results.png">4K scorecard</a><a href="Method.txt">')
+        (folder / "Index.html").write_text(page)
         method = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", report["report"](records))
         method = method.partition("The run receipts")[0].replace("**", "").replace("`", "")
         method = re.sub(r"^#{1,3} ", "", method, flags=re.M)

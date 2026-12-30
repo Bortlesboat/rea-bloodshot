@@ -2,7 +2,7 @@
 
 Turn a local video into an editable [Bloodshot](https://github.com/anomalyco/bloodshot) project. See which frames the first drawing got right, inspect the differences and verify the recovered master against the source. You can also [author an original film](#make-an-original-film) with [Blood](https://github.com/anomalyco/blood) and the [Baku 3D SDK](docs/baku.md).
 
-[First render](#first-render) · [Friendship Day](films/friendship/) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
+[First render](#first-render) · [Friendship Day](films/friendship/) · [Lamp benchmark](films/friendship/results.md) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
 
 [![Four shots from Transit. An orbit, a moving set of bars, a disc behind a grille and a red closing frame.](docs/transit.png)](examples/transit.blood)
 
@@ -64,6 +64,7 @@ Use `./rea help COMMAND` for command options. The [command guide](docs/commands.
 
 | Test | Result and scope |
 | --- | --- |
+| [Friendship Day](films/friendship/results.md) | On one 766-frame 4K shot, Rea Video took 153.88 s and Rea for Bloodshot took 971.25 s at the median. Both automatic drafts missed the jump. [Two hand-keyed versions](films/friendship/#second-directed-render-and-sound) restored the timing. |
 | [First exports](films/two-renders/results.md) | On the four-second 4K shot, Rea Video finished in 32.49 s. Rea for Bloodshot took 132.46 s with 83.7% lower mean BGRA error. On the smaller Transit animation, Rea for Bloodshot finished first. [See both tools’ largest misses](films/two-renders/results.md#inspect-both-misses). |
 | [Cut detection](docs/verification.md#nine-production-films) | On nine films, Rea found 94 of 97 labeled cuts on the exact frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |
 | [Gradual edits](docs/verification.md#gradual-edits-and-shot-boundaries-29-december-2026) | Rea located 22 of 22 gradual edits within one frame of their midpoint on a 66-clip development set. |

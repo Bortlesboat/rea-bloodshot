@@ -20,6 +20,8 @@ The drawing space measures 1600 by 900 with its origin at top left. Keep the yaw
 
 ## How to read the results
 
+See the [eight timed runs, per-frame measurements and jump test](results.md) or [rebuild the extended film](#extended-premiere).
+
 The four-trial benchmark measures both unmodified automatic workflows on the same silent picture. Directed remakes use these additional pose measurements. Keep the directed movies separate from the two automatic previews and never present the timing or score of one as the other's.
 
 ## Preserve the time base
@@ -252,3 +254,18 @@ uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
 ```
 
 The optional [English effects track](effects.en.srt) describes the 34 sound cues and can be enabled from the player’s caption menu. The builder compares the edit plan, measurements and every CSV field with the receipts. It reads back each ZIP entry against its SHA-256 before making the archive available. Run `sha256sum --check SHA256SUMS.txt` inside the extracted folder to check it again. Keep the package private because the frame inspector includes reference imagery.
+
+### The five-film scorecard
+
+Build a 4K PNG showing frame 231 beside the performance and fidelity figures from the measured run. All five crops use the same window. Run from the 4K gate after assembling the extended film.
+
+```sh
+cd "$GATE"
+sha256sum --check --status inputs.sha256
+cmp film.json "$SHOW/records/film.json"
+(cd "$SHOW" && sha256sum --check --status numbers.sha256)
+cp "$SHOW/measurements.json" .
+REA_LAMP_PREMIERE=scores "$SHOW/extras" --size 3840x2160 --shutter-samples 8 --stills scoreboard --at f0
+```
+
+Pass `--board "$GATE/scoreboard/f0.png"` to `checks/pack.py` to include the scorecard in the ZIP. The 4K scorecard and the frame viewer contain reference imagery. Distribute them only with the private review.

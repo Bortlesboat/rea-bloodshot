@@ -1,0 +1,12 @@
+{
+  "scope": "directed",
+  "side": "bloodshot",
+  "sha256": "581f9324dfb51d602d0067ddce04f540fe748f352599ef40721339da010cc666",
+  "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+  "pictures": 766,
+  "mae": 1.6266398646329436,
+  "ssim": 0.9816818002610966,
+  "exact_after_encode": 0,
+  "color_matches": true,
+  "worst_frame": 700
+}
