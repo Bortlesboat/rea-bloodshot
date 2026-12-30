@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 source_dir="$(cd -- "$(dirname -- "$0")/../source" && pwd -P)"
-rea="${REA:-$HOME/.agents/skills/rea/scripts/rea}"
+rea="${REA:-$HOME/.agents/skills/rea-bloodshot/scripts/rea}"
 if [[ $# != 1 || ! -x "$rea" || -e "$1" || "$1" != *.png ]]; then
     echo 'Set REA to an executable launcher and pass a new .png output path.' >&2
     exit 2

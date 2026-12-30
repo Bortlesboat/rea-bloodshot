@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rea Bloodshot"
+  short_description: "Rebuild, animate and verify video with Bloodshot"
+  default_prompt: "Use $rea-bloodshot to turn my reference clip into an editable Bloodshot project and verify the render frame by frame."

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+url=https://github.com/anomalyco/bloodshot.git
+[[ $(<"$root/scripts/BLOODSHOT_URL") == "$url" ]]
+git init -q "$tmp"
+cd "$tmp"
+git remote add origin https://github.com/blooplabs-ai/rea-bloodshot.git
+mkdir -p 'source archive/scripts'
+cp "$root/scripts/"{link-upstream,BLOODSHOT_URL} 'source archive/scripts/'
+cd 'source archive'
+./scripts/link-upstream --auto
+if ./scripts/link-upstream 2>/dev/null; then exit 1; fi
+[[ $(git remote) == origin ]]
+git init -q .
+git remote add origin https://example.org/a/fork
+./scripts/link-upstream --auto
+[[ $(git remote) == origin ]]
+./scripts/link-upstream > /dev/null
+[[ $(git remote get-url upstream) == "$url" ]]
+git remote remove upstream
+for origin in https://github.com/blooplabs-ai/rea-bloodshot.git git@github.com:blooplabs-ai/rea-bloodshot ssh://git@github.com/blooplabs-ai/rea-bloodshot.git; do
+    git remote set-url origin "$origin"
+    ./scripts/link-upstream --auto > /dev/null
+    cp .git/config "$tmp/config"
+    ./scripts/link-upstream
+    ./scripts/link-upstream --auto
+    cmp .git/config "$tmp/config"
+    [[ $(git remote get-url origin) == "$origin" && $(git remote get-url upstream) == "$url" ]]
+    [[ $(git remote get-url --push upstream) == no-push://anomalyco/bloodshot ]]
+    [[ $(git config --get-all remote.upstream.fetch) == +refs/heads/dev:refs/remotes/upstream/dev ]]
+    [[ $(git config --get remote.upstream.tagopt) == --no-tags ]]
+    git remote remove upstream
+done
+git remote add upstream https://example.org/our/upstream.git
+cp .git/config "$tmp/config"
+./scripts/link-upstream --auto 2>/dev/null
+if ./scripts/link-upstream 2>/dev/null; then exit 1; fi
+cmp .git/config "$tmp/config"
+echo 'PASS  Bloodshot upstream, HTTPS, SSH, fork opt-in, archive and custom remote'

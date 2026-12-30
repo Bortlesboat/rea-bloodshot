@@ -29,7 +29,7 @@ if [[ -n "$BLOODSHOT_ROOT" ]]; then source_dir="$BLOODSHOT_ROOT"; fi
 if [[ ! -d "$source_dir" ]]; then
     [[ -z "$BLOODSHOT_ROOT" ]] || { echo 'Missing BLOODSHOT_ROOT' >&2; exit 1; }
     git init -q "$source_dir"
-    git -C "$source_dir" remote add origin https://github.com/anomalyco/bloodshot.git
+    git -C "$source_dir" remote add origin "$(<"$root/scripts/BLOODSHOT_URL")"
 fi
 if [[ "$(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null || :)" != "$revision" ]]; then
     [[ -z "$BLOODSHOT_ROOT" ]] || { echo "Bloodshot revision must be $revision" >&2; exit 1; }

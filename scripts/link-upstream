@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Track engine development separately from the immutable build and the Rea branch.
+set -Eeuo pipefail
+case "$#" in
+    0) auto=no ;;
+    1) case "$1" in
+        --auto) auto=yes ;;
+        -h|--help) echo 'Usage: ./scripts/link-upstream [--auto]'; exit 0 ;;
+        *) exit 2 ;;
+    esac ;;
+    *) exit 2 ;;
+esac
+root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+cd "$root"
+url=$(<scripts/BLOODSHOT_URL)
+skip() {
+    if [[ "$auto" == yes ]]; then exit 0; fi
+    echo "$1" >&2
+    exit 1
+}
+# An archive unpacked inside another repository must never change its remotes.
+[[ -e .git && $(git rev-parse --show-toplevel 2>/dev/null || :) == "$root" ]] ||
+    skip 'Run this from a Git checkout of Rea Bloodshot.'
+if [[ "$auto" == yes ]]; then
+    origin=$(git config --get remote.origin.url || :)
+    case "${origin%.git}" in
+        https://github.com/blooplabs-ai/rea-bloodshot|git@github.com:blooplabs-ai/rea-bloodshot|ssh://git@github.com/blooplabs-ai/rea-bloodshot) ;;
+        *) exit 0 ;;
+    esac
+fi
+if git remote | grep -Fxq upstream; then
+    current=$(git config --get-all remote.upstream.url || :)
+    case "${current%.git}" in
+        "${url%.git}"|git@github.com:anomalyco/bloodshot|ssh://git@github.com/anomalyco/bloodshot) exit 0 ;;
+    esac
+    echo 'The existing upstream differs from anomalyco/bloodshot. Its configuration was preserved.' >&2
+    [[ "$auto" == yes ]] && exit 0
+    exit 1
+fi
+git remote add --no-tags -t dev upstream "$url"
+git remote set-url --push upstream no-push://anomalyco/bloodshot
+printf 'Linked Bloodshot upstream for fetching from %s\n' "$url"

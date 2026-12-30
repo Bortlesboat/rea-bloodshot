@@ -10,9 +10,21 @@
 *.pcm
 *.zst
 
-# Original production recordings and effects for this editable example.
-!/films/llm/audio/*.wav
-!/films/llm/endings/*.wav
+# The reviewed lesson recordings are already tracked. Ignore new captures.
+*.m4a
+*.aac
+*.flac
+*.mp3
+*.m4v
+*.avi
+*.mov.tmp
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.DS_Store
+/.ruff_cache/
 
 __pycache__/
 *.pyc

@@ -39,18 +39,20 @@ impl bloodshot.Painter for Jar {
         let ns = sample.t_ns
         let n = landed(ns)
         let recap = bloodshot.ease_at(.QuadInOut, bloodshot.ramp(ns, time(LAST), time(53)))
-        let raise = 124.0*recap
+        // Keep both rows visible during the count by fives. Moving the tray
+        // by less than a bead radius keeps the bright edges in separate bands.
+        let raise = 18.0*recap
         let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x10122d, 1.0)) })
         v.stack("root", ui.Box { style: paper, w: .Fill, h: .Fill }) { mut v =>
             bloodshot.draw_text(mut v, mut stage, "question", "How many landed?",
                 bloodshot.TextSpec { x: 46.0, y: 64.0, size_pt: 27.0, face: ui.FACE_BOLD, ink: ui.Color.from_rgb(0xfff3dd, 1.0) })
-            capsule(mut v, "tray", 26.0, 364.0-raise, 308.0, 123.0, 0x303469)
+            capsule(mut v, "tray", 26.0, 319.0-raise, 308.0, 123.0, 0x303469)
             for i in 0..COUNT {
                 let release = TURN + STEP*i
                 let f = bloodshot.ramp(ns, time(release), time(release+FALL)-time(release))
                 let x = 76.0 + (i%5).to_f32()*52.0
                 let home = 143.0 + (1-i/5).to_f32()*59.0
-                let y = home - lift(ns, release) + (253.0-5.0*(1-i/5).to_f32())*f*f - raise
+                let y = home - lift(ns, release) + (208.0-5.0*(1-i/5).to_f32())*f*f - raise
                 let ink = if i<n { 0x32e4c3u32 } else { 0xffbb3bu32 }
                 capsule(mut v, "shadow$i", x-21.0, y-17.0, 42.0, 42.0, 0x171740)
                 capsule(mut v, "bead$i", x-21.0, y-21.0, 42.0, 42.0, ink)
@@ -62,11 +64,11 @@ impl bloodshot.Painter for Jar {
                 let w = 5.0 + 247.0*bloodshot.ease_at(.QuadInOut, u)
                 let a = bloodshot.ease_at(.QuadInOut, std.num.min<f32>(1.0, u*4.0))
                 let _ = bloodshot.draw_panel(mut v, "underline$row",
-                    ui.Rect.new(54.0,476.0-row.to_f32()*56.0-raise,w,5.0),
+                    ui.Rect.new(54.0,431.0-row.to_f32()*56.0-raise,w,5.0),
                     bloodshot.PanelSpec { radius: 2.5, fill: ui.Color.from_rgb(0x97ffea, a) })
             }
             bloodshot.draw_text(mut v, mut stage, "total", "$n / $COUNT",
-                bloodshot.TextSpec { x: 108.0, y: 521.0-raise, size_pt: 42.0, face: ui.FACE_BOLD, ink: ui.Color.from_rgb(0x97ffea, 1.0) })
+                bloodshot.TextSpec { x: 108.0, y: 482.0, size_pt: 42.0, face: ui.FACE_BOLD, ink: ui.Color.from_rgb(0x97ffea, 1.0) })
         }
     }
 }

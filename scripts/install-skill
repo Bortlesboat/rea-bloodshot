@@ -1,10 +1,27 @@
 #!/usr/bin/env bash
-set -euo pipefail
-root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
-base="${1:-$HOME/.agents/skills}"
-mkdir -p "$base"
-if [[ ! "$base/rea" -ef "$root/skills/rea" ]]; then
-    if [[ -L "$base/rea" || -e "$base/rea" ]]; then echo "Skill already exists: $base/rea" >&2; exit 1; fi
-    ln -s "$root/skills/rea" "$base/rea"
+# Link one checkout. A pre-rename link may dangle immediately after git pull.
+set -Eeuo pipefail
+umask 077
+if [[ $# -gt 1 || ${1:-} == -* ]]; then
+    echo 'Usage: ./scripts/install-skill [SKILLS_DIRECTORY]'
+    if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then exit 0; fi
+    exit 2
 fi
-printf '%s\n' "$base/rea/SKILL.md"
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+src="$root/skills/rea-bloodshot"
+base=${1:-$HOME/.agents/skills}
+dest="$base/rea-bloodshot"
+old="$base/rea"
+test -s "$src/SKILL.md" && test -x "$src/scripts/rea" || exit 1
+mkdir -p -- "$base"
+if [[ ! "$dest" -ef "$src" ]]; then
+    if [[ -e "$dest" || -L "$dest" ]]; then echo "Skill already exists: $dest" >&2; exit 1; fi
+    ln -sT -- "$src" "$dest"
+fi
+# Never delete a regular file, a real directory or a link to another project.
+if [[ -L "$old" ]]; then
+    case "$(realpath -m -- "$old")" in
+        "$root/skills/rea"|"$src") unlink -- "$old" ;;
+    esac
+fi
+printf '%s\n' "$dest/SKILL.md"

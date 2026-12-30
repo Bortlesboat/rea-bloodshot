@@ -1,6 +1,6 @@
 # Working in Rea
 
-Use this repository's `./rea` and [the Rea skill](skills/rea/SKILL.md) for video. Read the installed Blood guide for the language. Keep one stack for new work.
+Use this repository's `./rea` and [the /rea-bloodshot skill](skills/rea-bloodshot/SKILL.md) for video. Read the installed Blood guide for the language. Keep one stack for new work.
 
 - Write scenes, motion and production logic in [Blood](https://github.com/anomalyco/blood).
 - Model 3D with Bloodshot's Geometry3D, Mesh3D, Transform3D and Scene3D. Keep motion a function of scene time and verify reverse seeks. [Fold](examples/fold/) is the minimal 3D film.

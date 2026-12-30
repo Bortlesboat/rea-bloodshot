@@ -62,15 +62,18 @@ To evaluate results from your own labeled clips, open the [evaluation guide](pro
 | Edit | [Timeline](../src/timeline.blood) and [shot jobs](../src/job_run.blood) | `code-remake` writes an editable project and the uncorrected `base.mov`. Keep supplied shot results with the build receipt for later rebuilds. |
 | Deliver | [Checks](../src/proof.blood) and [review](../src/report.blood) | The reference and master are decoded again. Read `verification.json` for the verdict and `report.html` for individual frames. |
 
+### Upstream
+
 The upstream renderer is [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot). Rea has its own history. Setup reads the exact upstream commit from [scripts/BLOODSHOT_REV](../scripts/BLOODSHOT_REV). To inspect upstream changes in a fresh checkout while keeping the Rea branch on its own history, use the following commands.
 
 ```sh
-git remote add upstream https://github.com/anomalyco/bloodshot.git
+./scripts/link-upstream
+git remote get-url upstream
 git fetch --no-tags upstream dev
 git diff --stat "$(cat scripts/BLOODSHOT_REV)" upstream/dev
 ```
 
-These commands are optional. If `upstream` is already configured, skip the first line. A fetch never changes the version that Rea builds. Review [the upgrade procedure](engine.md#update-deliberately) before adopting a new commit.
+Setup links the [upstream URL](../scripts/BLOODSHOT_URL) automatically on a clone of `blooplabs-ai/rea-bloodshot`. This new remote fetches only `dev` and has pushes disabled. Forks can opt in with the same script. The script leaves `origin` and any existing `upstream` untouched. If a different upstream is configured, stop before fetching and inspect `git remote -v`. A fetch never changes the version that Rea builds. Review [the upgrade procedure](engine.md#update-deliberately) before adopting a new commit.
 
 ## Make an original film
 
@@ -84,10 +87,10 @@ These commands are optional. If `upstream` is already configured, skip the first
 ./rea direct examples/original --render lesson.mp4 --backend ffmpeg
 mkdir -p "$PWD/target/my-film"
 ./rea direct examples/original --build-to "$PWD/target/my-film/camera"
-./rea audit examples/original/lesson.mp4 --strict
+./rea audit examples/original/lesson.mp4 --delivery
 ```
 
-The installer links the [Rea skill](../skills/rea/SKILL.md) from this checkout into `~/.agents/skills/rea`. The CLI also works without the skill. Copy [examples/original](../examples/original/) into your own directory and put trusted top-level `.blood` files in namespace `film`. Run from a shell with access to the checkout. Rea copies the current film sources into the shared `target/direct` build workspace, supplies the package manifest and compiles `film.main`. That workspace persists between builds. Keep private source files out of shared caches. Assets and relative outputs resolve from the **film directory**. The engine checkout stays unchanged.
+The installer links [Rea Bloodshot](../skills/rea-bloodshot/SKILL.md) from this checkout into `~/.agents/skills/rea-bloodshot`. Invoke `/rea-bloodshot` in slash-command clients or `$rea-bloodshot` in Codex. Rerun the installer after the rename to migrate this checkout’s old link. The CLI also works without the skill. Copy [examples/original](../examples/original/) into your own directory and put trusted top-level `.blood` files in namespace `film`. Run from a shell with access to the checkout. Rea copies the current film sources into the shared `target/direct` build workspace, supplies the package manifest and compiles `film.main`. That workspace persists between builds. Keep private source files out of shared caches. Assets and relative outputs resolve from the **film directory**. The engine checkout stays unchanged.
 
 `--check`, `--lint` and `--test` immediately after the directory run Blood compiler checks. Use `--` to send a matching option to the film. In the example, `-- --lint --json` checks the whole scene with Bloodshot. The default is a release build. `--dev` compiles a faster development build and forwards the rest to the film. `--build` prints the compiled path for repeated use until the next build. Run that executable from the film directory. Use `--build-to FILE` to reserve a binary for a long render. Its parent directory must exist and the output name must be new, even when the existing name is a dangling link. `--dev --build-to FILE` makes the same guarantee for a development build.
 

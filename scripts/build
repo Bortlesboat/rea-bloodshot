@@ -30,6 +30,7 @@ if [[ "$mode" == setup && -z "${REA_NATIVE:-}" ]]; then
 fi
 "$root/scripts/prepare-bloodshot"
 "$root/scripts/verify-stack" >/dev/null
+if [[ "$mode" == setup ]]; then "$root/scripts/link-upstream" --auto; fi
 if [[ "$mode" == engine ]]; then cd -P -- "$engine"; exec "$REA_ENGINE_DRIVER" "$@"; fi
 if [[ "$mode" == project ]]; then
     exec 9>&-

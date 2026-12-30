@@ -59,6 +59,22 @@ cmp motion/drawing.mp4 replay/drawing.mp4
 jq -se '.[0].exact_before_detail==.[1].exact_before_encode and .[1].verified_base_frames==96' \
     motion.json drawing.json >/dev/null
 echo 'PASS  four compressed shots, foreground motion and identical import and replay previews'
+# Test the editable route separately. A recovery pass could hide a dropped hold.
+./rea cels Transit.mp4 -o target/art >art.json
+./rea draw-cels target/art -o target/proof >proof.json
+./rea cel-svg target/art 12 -o target/frame-12.svg
+./rea audit target/proof/drawing.mp4 --delivery >target/proof/audit.json
+jq -e '.passed and .picture.frames==96 and .picture.warning_count==0' target/proof/audit.json >/dev/null
+test -s target/frame-12.svg
+mkdir target/hold
+cp target/art/fills.bin target/hold/
+jq '.exposures[12] = 13' target/art/sheet.json >target/hold/sheet.json
+./rea draw-cels target/hold -o target/retimed >retimed.json
+jq -se '.[0].frames==96 and .[1].frames==108 and
+    .[0].geometry_sha256==.[1].geometry_sha256 and .[1].edits==1' proof.json retimed.json >/dev/null
+test "$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
+    -of csv=p=0 target/retimed/drawing.mp4)" = 108
+echo 'PASS  SVG, zero warnings and a 12-frame hold extension with identical geometry'
 if [[ -n $destination ]]; then
     chmod 400 Transit.mp4
     ln -T -- Transit.mp4 "$destination"

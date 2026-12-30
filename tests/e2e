@@ -609,8 +609,8 @@ if ((film)); then
     # spaces, the compiler, and the final encoded picture independently.
     "$root/scripts/install-skill" "$work/skill path" >>log
     "$root/scripts/install-skill" "$work/skill path" >>log
-    direct="$work/skill path/rea/scripts/rea"
-    test "$work/skill path/rea" -ef "$root/skills/rea"
+    direct="$work/skill path/rea-bloodshot/scripts/rea"
+    test "$work/skill path/rea-bloodshot" -ef "$root/skills/rea-bloodshot"
     mkdir -p "counting lesson"
     cp "$root/examples/original/"*.blood "counting lesson/"
     "$direct" direct "counting lesson" --test >>log 2>&1
@@ -623,13 +623,13 @@ if ((film)); then
         bin=$("$direct" direct . --build 2>>../log)
         test -x "$bin"
         "$bin" --render count.mp4 --backend ffmpeg >>../log 2>&1
-        "$direct" audit count.mp4 --strict >quality.json
-        assert quality.json '.passed and .picture.frames==180 and .picture.flash_violations==0 and (.picture.frozen_spans|length)==0'
+        "$direct" audit count.mp4 --delivery >quality.json
+        assert quality.json '.passed and .delivery.picture_clean and .picture.frames==180 and .picture.warning_count==0 and .picture.flash_violations==0 and (.picture.frozen_spans|length)==0'
         "$bin" --stills samples --at f117,f0,f63 >>../log 2>&1
         "$bin" --still last.png --at f117 >>../log 2>&1
         cmp samples/f117.png last.png
     )
-    echo 'PASS  installed Rea skill authored and audited 180 frames, including out-of-order stills'
+    echo 'PASS  installed /rea-bloodshot skill authored and audited 180 frames, including out-of-order stills'
 
     # An independently authored Bloodshot film with text, occlusion and cuts.
     "$root/rea" demo --render sample.rgb.mov --backend ffmpeg >>log 2>&1

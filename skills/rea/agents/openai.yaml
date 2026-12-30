@@ -1,4 +1,0 @@
-interface:
-  display_name: "Rea for Bloodshot"
-  short_description: "Recover video layers and direct new films in Blood"
-  default_prompt: "Use $rea to survey my references, create an editable Bloodshot film and verify the result."

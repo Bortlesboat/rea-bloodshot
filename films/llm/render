@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 base="$(cd -- "$(dirname -- "$0")" && pwd -P)"
-rea="${REA:-$HOME/.agents/skills/rea/scripts/rea}"
+rea="${REA:-$HOME/.agents/skills/rea-bloodshot/scripts/rea}"
 if [[ ! -x "$rea" ]]; then
     echo 'Set REA to the absolute path to the rea launcher in the Rea for Bloodshot checkout.' >&2
     exit 2

@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
-rea="${REA:-$HOME/.agents/skills/rea/scripts/rea}"
+rea="${REA:-$HOME/.agents/skills/rea-bloodshot/scripts/rea}"
 [[ -x "$rea" ]] || { echo 'Set REA to the absolute path of the rea launcher.' >&2; exit 2; }
 if [[ $# != 3 || ! "$2" =~ ^(1080p|4K)$ || ! -f "$3" ]]; then
     echo "Usage: $0 INVITATION_DIRECTORY {1080p|4K} CLEAN_MOVIE" >&2

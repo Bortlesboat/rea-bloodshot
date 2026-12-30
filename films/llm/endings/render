@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 base="$(dirname -- "$here")"
-rea="${REA:-$HOME/.agents/skills/rea/scripts/rea}"
+rea="${REA:-$HOME/.agents/skills/rea-bloodshot/scripts/rea}"
 [[ -x "$rea" ]] || { echo 'Set REA to the absolute path of the rea launcher.' >&2; exit 2; }
 if [[ $# != 3 || ! "$1" =~ ^(youtube|instagram)$ || ! "$2" =~ ^(check|preview|native|pair)$ ]]; then
     echo "Usage: $0 {youtube|instagram} {check|preview|native|pair} NEW_DIRECTORY" >&2

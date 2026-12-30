@@ -5,6 +5,8 @@ umask 077
 cd -P -- "$(dirname -- "$0")/.."
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
 ./tests/doctor
+./tests/upstream
+./tests/skill
 ./rea setup
 ./rea stack
 ./tests/quickstart

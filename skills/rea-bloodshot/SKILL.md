@@ -1,11 +1,13 @@
 ---
-name: rea
-description: Analyze video references, recover editable Bloodshot scenes and author 3D with native Bloodshot meshes. Use for Rea, blood-rea, rea-blood, REA Video, shot matching, adaptation and verified timeline export.
+name: rea-bloodshot
+description: Rebuild a local video as an editable Bloodshot project, draw flat animation with Cels, author native 2D or 3D scenes, and verify timing, motion and exports. Use for Rea Bloodshot, reference breakdowns and side-by-side reconstruction benchmarks.
 ---
 
-# Rea for Bloodshot
+# Rea Bloodshot
 
-Use the checkout containing this skill. Run `scripts/rea` beside this file, or `./rea` from its repository root. Keep source media and generated takes private.
+Invoke as `/rea-bloodshot` in clients with slash commands or `$rea-bloodshot` in Codex. Use the checkout containing this skill. Run `scripts/rea` beside this file, or `./rea` from its repository root. Keep source media and generated takes private.
+
+The upstream renderer is [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot). Inspect [the upstream remote](../../docs/commands.md#upstream) before comparing releases. Read [the engine pin](../../scripts/BLOODSHOT_REV) and [the upgrade procedure](../../docs/engine.md#update-deliberately). Keep the active build and the measured revision distinct. Fetching upstream does not change the build.
 
 ## Use the native Blood stack for every film
 

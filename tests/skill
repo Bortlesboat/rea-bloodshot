@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+dest="$tmp/agent skills"
+src="$root/skills/rea-bloodshot"
+install="$root/scripts/install-skill"
+mkdir -p "$dest" unrelated
+ln -s "$root/skills/rea" "$dest/rea"
+for i in 1 2; do
+    [[ $("$install" "$dest") == "$dest/rea-bloodshot/SKILL.md" ]]
+    [[ ! -L "$dest/rea" && "$dest/rea-bloodshot" -ef "$src" ]]
+done
+grep -Fxq 'name: rea-bloodshot' "$dest/rea-bloodshot/SKILL.md"
+grep -Fq 'Use $rea-bloodshot ' "$dest/rea-bloodshot/agents/openai.yaml"
+"$dest/rea-bloodshot/scripts/rea" help cels > help.txt
+grep -Fq 'rea cels VIDEO' help.txt
+ln -s "$tmp/unrelated" "$dest/rea"
+"$install" "$dest" >/dev/null
+[[ "$dest/rea" -ef "$tmp/unrelated" ]]
+mkdir -p conflict/rea conflict/rea-bloodshot
+if "$install" conflict 2>/dev/null; then exit 1; fi
+[[ -d conflict/rea && ! -L conflict/rea-bloodshot ]]
+mkdir collision
+ln -s "$src" collision/rea
+ln -s "$tmp/missing" collision/rea-bloodshot
+if "$install" collision 2>/dev/null; then exit 1; fi
+[[ collision/rea -ef "$src" && $(readlink collision/rea-bloodshot) == "$tmp/missing" ]]
+echo 'PASS  /rea-bloodshot install, migration, repeat install, CLI and collisions'
