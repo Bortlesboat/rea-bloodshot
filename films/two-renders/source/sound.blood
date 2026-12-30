@@ -283,13 +283,14 @@ pub fn feature_mix()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error
 
 // The longer cut uses the original title effects on both sides of the edit.
 // Everything in between runs from lamp contacts or a new mechanical cue.
-pub fn premiere_sound()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+pub fn premiere_sound(screening:bool)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
     let sound=bloodshot.read_wav("lamps.wav")?
     let lead=bloodshot.read_wav("opening.wav")?
     if sound.frames()!=1225600 || lead.frames()!=672000 || sound.sample_rate!=48000u32 || lead.sample_rate!=48000u32 {
         fail bloodshot.err(.Audio,"check the two effects stems")
     }
-    let mix=bloodshot.MixGraph.new(frame30(PREMIERE_END),48000u32)
+    let length=if screening {SCREEN_END} else {PREMIERE_END}
+    let mix=bloodshot.MixGraph.new(frame30(length),48000u32)
     mix.target_lufs= -16.9
     mix.max_dbtp= -2.1
     mix.early_reflections_mix=0.046
@@ -315,13 +316,36 @@ pub fn premiere_sound()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Er
     mix.foley.friction(at(40.79),416.0,456.0,2807.1,-0.1,0.4,0.064)
     mix.foley.clack(at(41.012),3u32,468.0,-0.21,0.122)
     lay_down(mut mix.foley,sound,JUMP,1230,120,0.61)
-    mix.foley.brush(at(44.82),262.0,1338.1,-0.14,0.046)
-    lay_down(mut mix.foley,sound,25,1350,120,0.73)
-    mix.foley.brush(at(48.82),257.0,1472.1,0.22,0.052)
-    lay_down(mut mix.foley,sound,357,1470,120,0.73)
-    mix.foley.sweep(at(52.79),407.0,1086.0,160.3,1.2,-0.04,0.13,0.075)
-    lay_down(mut mix.foley,sound,0,1590,766,0.76)
-    numbers(mut mix.foley,2356.0/30.0,-1.0)
-    lay_down(mut mix.foley,lead,360,2506,60,0.84)
-    finish_mix(mut mix,PREMIERE_END*2)?
+    if screening {
+        let plan=cinema_edits()
+        for j in 0..3u64 {
+            let t=plan[7+2*j].to_f64()/30.0
+            let pan=if j==0 {-0.26f32} else if j==1 {0.26f32} else {0.0f32}
+            // A dry catch, the ten iris blades and a damped stop. The
+            // switch-off is audible before each next projector opens.
+            mix.foley.brush(at(t-0.135),240.0,1310.0,pan,0.06)
+            mix.foley.clack(at(t+0.005),2u32,220.0,pan,0.124)
+            mix.foley.friction(at(t+0.078),336.0,422.0,1988.0,pan,-pan,0.052)
+            for k in 0..10u64 {
+                let f=k.to_f64()/10.0
+                mix.foley.tap(at(t+0.064+0.328*f*f),1200.0+130.0*f,0.3,18.0,0.035,pan,0.020)
+            }
+            mix.foley.strike(at(t+0.432),.Wood,234.2,128.0,0.32,pan,0.19)
+            mix.foley.sweep(at(t+1.611),405.0,932.0,197.0,1.18,-pan,pan,0.072)
+            switch_down(mut mix.foley,t+1.925,pan,0.088,0.75)
+            lay_down(mut mix.foley,sound,0,plan[8+2*j],766,0.76)
+        }
+        numbers(mut mix.foley,plan[13].to_f64()/30.0,-1.0)
+        lay_down(mut mix.foley,lead,360,plan[14],60,0.84)
+    } else {
+        mix.foley.brush(at(44.82),262.0,1338.1,-0.14,0.046)
+        lay_down(mut mix.foley,sound,25,1350,120,0.73)
+        mix.foley.brush(at(48.82),257.0,1472.1,0.22,0.052)
+        lay_down(mut mix.foley,sound,357,1470,120,0.73)
+        mix.foley.sweep(at(52.79),407.0,1086.0,160.3,1.2,-0.04,0.13,0.075)
+        lay_down(mut mix.foley,sound,0,1590,766,0.76)
+        numbers(mut mix.foley,2356.0/30.0,-1.0)
+        lay_down(mut mix.foley,lead,360,2506,60,0.84)
+    }
+    finish_mix(mut mix,length*2)?
 }

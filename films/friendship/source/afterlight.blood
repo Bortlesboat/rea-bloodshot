@@ -1,0 +1,104 @@
+namespace film
+
+// Residual radiation after the relay opens. Keep the floor, the inside
+// of the dish and the filament on distinct energy curves. The first
+// two exposures share the amber filament. The third is a dull red.
+pub fn heat(t:f64)->f64 {
+    if t<719.5 {return 1.0}
+    if t<721.5 {return 0.68}
+    if t<722.5 {return 0.34}
+    0.0
+}
+
+pub fn cooling(mut b:Board,keys:Keys,t:f64) {
+    let warm=heat(t)>0.5
+    if warm {
+        b.glow(at(473.0,590.0),546.0,44.0,translucent(0x0c121b,0.91))
+        b.glow(at(535.0,609.0),829.0,94.0,translucent(0x070b11,0.28))
+    }
+    for id in 0..7u64 {
+        let p=pose(keys.tracks[id],t)
+        let film=coat(id)
+        let l=reflector(p,film.radius)
+        let centre=l.point(0.0,0.0,0.815)
+        let x=l.u.by(l.z*l.r)
+        let y=l.v.by(l.r)
+        let rim=if id==0 {0.966} else if id==2 {0.92} else {0.945}
+        let glass=if id==3 {0.619} else if id==4 {0.355} else if id==0 {0.402} else {0.428}
+        let dish=if warm {srgb(0x402218)} else {srgb(0x1e0605)}
+        let ember=if warm {srgb(0xaf6c27)} else {srgb(0x5e1e20)}
+        let edge=if warm {srgb(0x854d1d)} else {srgb(0x270708)}
+        b.ring(centre,x,y,0.0,rim*0.9,gain(dish,1.11),gain(dish,0.94),72)
+        b.ring(centre,x,y,rim*0.9,rim,gain(dish,0.94),gain(dish,0.72),72)
+        b.ring(centre,x,y,0.0,glass*0.63,ember,gain(ember,if warm {0.88} else {0.65}),56)
+        b.ring(centre,x,y,glass*0.63,glass,gain(ember,if warm {0.88} else {0.65}),edge,56)
+        b.ring(centre,x,y,glass,glass*1.08,edge,dish,56)
+        if id==4 {
+            for side in [-1.0f64,1.0] {
+                let screw=centre.add(x.by(side*0.134))
+                b.ring(screw,x.by(0.076),y.by(0.170),0.0,1.0,dish,light(dish,ember,0.27),20)
+            }
+        }
+    }
+}
+
+priv fn floor_channel(code:f64)->f32 {
+    let s=limit(code/255.0)
+    if s<=0.04045 {return (s/12.92).to_f32()}
+    std.f64.pow((s+0.055)/1.055,2.4).to_f32()
+}
+
+priv fn exposed_channel(ambient:f64,pool:f64,on:f64)->f32 {
+    let energy=ambient*ambient*on*on+pool*pool*(1.0-on*on)
+    floor_channel(std.f64.sqrt(energy))
+}
+
+// The low pool widens as it comes towards the lens. Each row of the
+// projection is defined by its depth, peak green value and half width.
+// Light from the lamps is still present when the studio wash reaches zero.
+priv fn pool_sample(x:f64,y:f64,peak:f64,width:f64,on:f64)->ui.Color {
+    let distance=(x-473.0)/(if x<473.0 {0.91*width} else {width})
+    let level=peak*std.f64.exp(-0.693147*distance*distance)
+    let toe=limit(level/9.0)
+    let day=176.0-17.6*limit(x/1600.0)-14.0*phase(y,620.0,770.0)-3.1*phase(y,770.0,900.0)
+    let ambient=day+0.212*level
+    let r=exposed_channel(ambient*0.869,0.874*level-1.76*toe,on)
+    let g=exposed_channel(ambient,level,on)
+    let blue=exposed_channel(ambient*1.238+2.8,1.183*level+7.8*toe,on)
+    let opacity=phase(y,548.0,582.0)*limit(1.0-on*phase(y,614.0,655.0))
+    ui.Color {r,g,b:blue,a:opacity.to_f32()}
+}
+
+pub fn wash(mut b:Board,t:f64) {
+    let on=dim(t)
+    let amount=ease(t,526.0,554.0)
+    if amount<=0.0 {return}
+    let depths:Vec<f64>=[548.0,565.0,574.0,579.0,584.0,589.0,596.0,604.0,616.0,635.0,655.0,705.0,755.0,808.0,901.0]
+    let peaks:Vec<f64>=[0.0,4.0,19.0,48.0,84.0,97.0,89.0,79.0,61.0,42.0,32.0,19.0,13.0,9.0,7.5]
+    let widths:Vec<f64>=[288.0,290.0,292.0,308.0,329.0,355.0,398.0,464.0,622.0,822.0,1073.0,1490.0,1730.0,2300.0,3310.0]
+    let row:Vec<ui.Color>=[]
+    let nx=26u64
+    for j in 0..depths.len() {
+        let y=depths[j]
+        let left=srgb(0x000000)
+        for i in 0..nx {
+            let x=i.to_f64()*64.1-1.0
+            let c=fade(pool_sample(x,y,peaks[j],widths[j],on),amount)
+            if j>0 && i>0 {
+                let prev=depths[j-1]
+                b.quad(at(x-64.1,prev),at(x,prev),at(x,y),at(x-64.1,y),row[(j-1)*nx+i-1],row[(j-1)*nx+i],c,left)
+            }
+            row.push(c)
+            left=c
+        }
+    }
+}
+
+test "three exposures of tungsten afterglow" {
+    assert heat(719.30)==1.0 && power(720.0)==0.0
+    assert heat(719.70)==heat(721.20) && heat(720.0)>heat(722.0)
+    assert heat(722.0)>0.0 && heat(722.70)==0.0
+    let under=pool_sample(473.0,589.0,97.0,355.0,0.0)
+    let away=pool_sample(1325.0,589.0,97.0,355.0,0.0)
+    assert under.g>away.g && under.b>under.g
+}

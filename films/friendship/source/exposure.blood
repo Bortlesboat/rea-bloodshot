@@ -39,7 +39,9 @@ pub fn match_motion(mode:str)->u8 needs {std.sys.Process} fails {bloodshot.Error
     let count=if align {766u64} else if mode=="--route" {405u64} else {840u64}
     let frames=if align {766u64} else if mode=="--route" {285u64} else if mode=="--opening" {360u64} else {60u64}
     let preset=if align {"fast"} else {"medium"}
-    let quality=if align {"8"} else {"13"}
+    // Use the same picture parameter set as the Bloodshot title reels.
+    // The solo drawings get extra bits without altering the sequence header.
+    let control=if align {"zones=0,765,b=1.8"} else {"ref=3"}
     let input=codec(["-nostdin","-v","error","-xerror","-threads","2","-protocol_whitelist","file",
         "-i","painted.mp4","-map","0:v:0","-fps_mode","passthrough","-threads:v","1",
         "-pix_fmt","yuv420p","-f","rawvideo","-"])?
@@ -48,7 +50,8 @@ pub fn match_motion(mode:str)->u8 needs {std.sys.Process} fails {bloodshot.Error
         // side as well, or FFmpeg may convert the planes from 601 to 709.
         "-video_size","3840x2160","-framerate","30","-color_range","tv","-colorspace","bt709",
         "-color_primaries","bt709","-color_trc","bt709","-i","pipe:0","-map","0:v:0",
-        "-c:v","libx264","-threads","3","-preset",move preset,"-crf",move quality,"-profile:v","high",
+        "-c:v","libx264","-threads","3","-preset",move preset,"-crf","13","-profile:v","high",
+        "-refs","3","-x264-params",move control,
         "-pix_fmt","yuv420p","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709",
         "-color_range","tv","-movie_timescale","48000","-movflags","+faststart","locked.mp4"]) catch {
         e=>{input.abort();fail e}

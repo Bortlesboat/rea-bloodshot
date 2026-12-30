@@ -61,6 +61,9 @@ class Drawing:
         ground = cv.remap((swatches[:, :, ::-1] / 255.0)**2.2, *np.meshgrid(ix, iy),
                           cv.INTER_LINEAR, borderMode=cv.BORDER_REPLICATE)
         self.ground = np.clip(np.maximum(0, ground)**(1/2.2)*255+0.5, 0, 255).astype('uint8')
+        # Compensate the RGB to limited-range BT.709 round trip in
+        # the flat background independently from the painted silhouettes.
+        cv.add(self.ground, (1., 1., 1.), dst=self.ground)
         self.previous = None
         self.cached = None
         self.words = [[self.ints(path) for path in group] for group in self.paths]
@@ -98,6 +101,8 @@ class Drawing:
     def text(self, dst, top, exposure):
         c = color(0x0c0c0f, exposure)
         for j, paths in enumerate(self.words):
+            if j == 5 and exposure < .16:
+                continue
             if j == 1:
                 if top > 567.5:
                     self.line(dst, v(445, 569.7), v(575, 569.7), 1.2, c)
@@ -144,6 +149,13 @@ class Drawing:
         back = head-direct*r*0.88
         aperture = head+direct*r*0.80
         root = back+v(0, r*0.57)
+        if index == 0:
+            tilt = max(0, sin(pitch))
+            root = head+v(-sin(yaw)*(16+18*tilt), 31-53*tilt+5.9*min(0, sin(pitch)))
+        elif index == 3:
+            root = head-direct*r*.25+v(0, r*.89)
+        elif index == 4:
+            root = head-direct*r*.52+v(0, r*.94)
         u, up = v(cos(roll), sin(roll)), v(sin(roll), -cos(roll))
         height = [17, 18, 23, 14, 22, 16, 17][index]
         post = base+up*(height+14)
@@ -155,14 +167,30 @@ class Drawing:
         self.disc(img, c2, sole*.91, height*.315, color(foot, d), roll)
         self.disc(img, c2-sole*u*.14, 0.54*sole, 0.19*height, color(foot, d*1.09), roll)
         self.disc(img, c2-sole*u*.24+up, 0.18*sole, 0.84, color(0xffffff, d*.89), roll)
-        self.line(img, c2+up*2, post, width*1.55, color(metal, d*.76))
+        self.line(img, c2+up*2, post, width*1.29, color(metal, d*.76))
+        self.line(img, c2+up*2-u*1.9, post-u*1.9, 1.35, color(metal, d*1.23))
+        # A separate polished edge and bevel catch the key as the base rolls.
+        self.disc(img, c2+up*1.25-u*5, .57*sole, .145*height, color(foot, d*1.11), roll)
+        self.disc(img, c2+up*2.05-u*6, .35*sole, .086*height, color(foot, d*1.18), roll)
+        self.disc(img, c2+up*1.87-u*.39*sole, .16*sole, .86, color(0xfff8f1, d*.93), roll)
+        if index == 0:
+            for j in range(3):
+                pos = c2+up*(4.5+j*4.5)
+                self.disc(img, pos, 7-j, 1.95, color(0x969189, d), roll)
+                self.disc(img, pos+up*.9, 6-j, .89, color(0xece7db, d), roll)
         self.disc(img, post-up*5, width*1.2, width*.48, color(metal, d*1.3), roll)
         # The white lamp swivels about its front pin. Sweep the opposite
         # rail around that pin and project its span into the viewing plane.
-        span = width * (0.92 + 0.92 * abs(front) if index == 0 else 1.32)
+        span = width * (1.44 + .51 * abs(front) if index == 0 else 1.32)
         rod = normal(hinge - post) * span if index == 0 else v(0, 0)
         self.link(img, post + rod, hinge, width, metal, d, span, True)
-        self.link(img, hinge, root, width*.83, metal, d, width*1.04, True)
+        self.link(img, hinge, root, width*.83, metal, d, span*.97 if index == 0 else width*1.04, index != 0)
+        if index == 0:
+            side = normal(root-hinge)*span
+            shoulder = hinge + (root-hinge)*.27
+            self.shape(img, [hinge-rod, shoulder-side, hinge+rod], color(metal, .95*d))
+            self.spring(img, shoulder-side, shoulder+side, 1.86, d)
+            self.line(img, root-side, root+side, 4.76, color(0x757673, d))
         if index == 4:
             elbow = post - normal(hinge - post) * 20
             self.line(img, post, elbow, width*.97, color(0x7f9834, d))
@@ -215,20 +243,24 @@ class Drawing:
         grad = np.clip(.90-.27*side*cross[1]/w-.08*h**2+.08*axial, .42, 1.12)
         spec = .24*np.exp(-3.5*(axial-.23)**2-30*(h+.49*cross[1])**2)
         spec += .28*np.exp(-18*(xx[None, :]+.23)**2-49*(yy[:, None]+.61)**2)
-        spec += .06*np.exp(-14*(axial-.70)**2)
+        spec += .054*np.exp(-14*(axial-.70)**2)
+        spec += (.61 if index == 0 else .40)*np.exp(-54*(axial-.429)**2-167*(h+.336*cross[1])**2)
+        spec += .26*np.exp(-32*(axial+.29)**2-213*(h+.315*cross[1])**2)
         dst = img[y0:y1, x0:x1]
         fg = grad[:, :, None]*np.float32(color(shade))+spec[:, :, None]*np.float32(WHITE)
         alpha = mask[:, :, None].astype(np.float32)*(1/255.)
         dst[:] = np.clip(dst*(1-alpha)+alpha*d*np.minimum(fg, 255)+.5, 0, 255)
         if front > .001:
             self.disc(img, aperture, r*front, r, color(shade, .93*d), angle)
-            light = lerp((35, 74, 153), (218, 220, 222), min(1, max(0, 1.8*hot-.8)))
+            light = (214, 219, 220)
             for k, power in ((.935, .87), (.90, .95), (.845, .986), (.76, 1.0)):
                 self.disc(img, aperture, r*k*front, r*k, tuple(int(c*hot*power) for c in light), angle)
             lens = .61 if index == 3 else .34 if index == 4 else .405
             bulb = aperture - along*r*min(0.42*front, hypot(*direct)*.41)
             self.disc(img, bulb, min(front*.46, lens)*r if index != 3 else min(front*.46+front**12*.15, lens)*r, r*lens,
-                      lerp((0, 0, 0), (int(255*hot), int(255*hot**.5), 255), hot), angle)
+                      color(0xfffefe, hot), angle)
+            if front > .81:
+                self.haze(img, bulb, r*.86, r*.82, (248, 251, 255), .28*hot)
             if index == 4:
                 for offset in (-1, 1):
                     self.disc(img, bulb+along*r*0.128*offset*front, .073*r*front, .17*r,
@@ -248,16 +280,78 @@ class Drawing:
                 p = centers[1]+offset
                 self.line(img, p, p+direct*r*.20, 1.32, color(0xe6e0d6, d))
 
-    def paint(self, row):
+    def afterlight(self, poses, hot):
+        # The switches are open. First the filament goes amber, then the
+        # envelope drops to a much dimmer red. No metal is lit by the key.
+        img = np.zeros_like(self.ground)
+        warm = hot > .5
+        if warm:
+            self.haze(img, v(461, 591), 722, 34, (21, 15, 12), .99)
+            self.haze(img, v(489, 610), 1140, 103, (13, 8, 5), .34)
+        for index, a in enumerate(poses):
+            r = METAL[index][0]
+            x, y, yaw, pitch = a[6:10]
+            p = v(x, y) + v(sin(yaw)*cos(pitch), sin(pitch))*.80*r
+            w = max(.02, cos(yaw)*cos(pitch))
+            r0 = r * [.96, .942, .92, .948, .951, .94, .93][index]
+            r1 = r * [.40, .43, .418, .62, .35, .425, .41][index]
+            for size, gain in ((1, .86), (.94, .97), (.76, 1.0), (.57, 1.035)):
+                self.disc(img, p, w*r0*size, r0*size, color(0x402217 if warm else 0x1e0503, gain))
+            for size, gain in ((1.05, .56), (1, .75), (.9, .83), (.78, .89),
+                               (.67, .93), (.48, .97), (.32, .99), (.16, 1)):
+                self.disc(img, p, w*r1*size, r1*size,
+                          color(0xb06c27 if warm else 0x5e1e20, gain if warm else gain**2.4))
+            if index == 4:
+                for d in (-1, 1):
+                    self.disc(img, p+v(d*.13, 0)*r, .077*r, .162*r, color(0x622f12 if warm else 0x240504), -.1)
+        return img
+
+    def pool(self, img, dim):
+        # Low-angle wash. The footprint spreads across the floor towards
+        # the camera. Evaluate the envelope once and reuse it during holds.
+        if not hasattr(self, "floor_light"):
+            y = np.arange(round(545*self.s), self.h, dtype=np.float32)[:, None] / self.s
+            x = np.arange(self.w, dtype=np.float32)[None, :] / self.s
+            depth = [545, 565, 574, 579, 584, 589, 596, 604, 616, 635, 655, 705, 755, 808, 901]
+            width = np.interp(y, depth, [288, 290, 292, 308, 329, 355, 398, 464, 622, 822, 1073,
+                                         1490, 1730, 2300, 3310]).astype(np.float32)
+            peak = np.interp(y, depth, [0, 4, 19, 48, 84, 97, 89, 79, 61, 42, 32, 19, 13, 9, 7.5]).astype(np.float32)
+            c = peak * np.exp2(-((x-473)/width)**2 * np.where(x < 473, 1.21, 1).astype(np.float32))
+            toe = np.minimum(1, c/9)
+            energy = np.stack([1.183*c+7.8*toe, c, .874*c-1.76*toe], axis=-1)
+            day = (176-.011*x - .0933*np.clip(y-620, 0, 150) - .0238*np.clip(y-770, 0, 130) + .212*c)
+            ambient = np.stack([1.238*day+2.8, day, .869*day], axis=-1)
+            self.floor_light = energy**2, ambient**2, np.clip((y-548)/34, 0, 1), np.clip((y-614)/41, 0, 1)
+        energy, daylight, top, bottom = self.floor_light
+        patch = img[-energy.shape[0]:]
+        weight = (top*(1-dim*bottom))[..., None]
+        mix = np.sqrt(energy*(1-dim**2) + daylight*dim**2)
+        patch[:] = np.clip(patch*(1-weight)+weight*mix+.5, 0, 255)
+
+    def paint(self, row, i):
+        frame_number = i
         top, dim, hot, entry = row[:4]
         poses = row[4:].reshape(7, 10)
         if entry <= 0 or hot <= 0:
             return np.zeros_like(self.ground)
+        if hot < 1:
+            return self.afterlight(poses, hot)
         if dim >= 0.999999:
             img = self.ground.copy()
         else:
             img = cv.convertScaleAbs(self.ground, alpha=max(0.0, dim))
-            self.haze(img, v(509, 594), 912, 119, (143, 116, 85), .90*(1-dim)*hot)
+            if dim > 0:
+                pre = min(1., dim*50)
+                bias = np.array([1+7*(1-dim), 1.7+1.85*(1-dim), 1.2+.45*(1-dim)])*pre
+                cv.add(img, tuple(map(float, np.maximum(0, bias - dim))), dst=img)
+        if i >= 526:
+            if i < 554:
+                floor = img.copy()
+                self.pool(floor, dim)
+                t = (i-526)/28
+                cv.addWeighted(img, 1-t, floor, t, 0, dst=img)
+            else:
+                self.pool(img, dim)
         for i, a in enumerate(poses):
             if not a[0]:
                 continue
@@ -269,11 +363,16 @@ class Drawing:
             x = a[6] + sin(a[8])*cos(a[9])*min(256, (y-a[7])/max(.42, sin(a[9])))
             self.haze(img, v(x, y-5), 212, 14, (255, 249, 202),
                       min(.15 if i else .74, max(0, .10+sin(a[9])))*hot)
+            if not i and 254 < frame_number < 314:
+                level = min(1., max(0, 2.5*sin(a[9])), (frame_number-254)/7, (314-frame_number)/6)
+                hit = 615*.42 + x*.58
+                self.haze(img, v(hit, 573), 230, 12, (255, 235, 127), level)
+                self.haze(img, v(hit, 573), 154, 8, WHITE, level)
         for index in (2, 6, 5, -1, 1, 3, 4, 0):
             if index == -1:
                 self.text(img, top, dim)
             elif poses[index, 0]:
-                self.lamp(img, poses[index], index, (0.04+dim*0.96)*hot, hot)
+                self.lamp(img, poses[index], index, (0.125+dim*0.875)*hot, hot)
         if entry < 1:
             img = cv.convertScaleAbs(img, alpha=entry)
         return img
@@ -283,12 +382,12 @@ class Drawing:
         if self.previous is not None and np.array_equal(self.previous, samples):
             return self.cached
         # Only integrate distinct poses. Stationary holds have no shutter cost.
-        result = self.paint(samples[0])
+        result = self.paint(samples[0], i)
         if not np.array_equal(samples[0], samples[-1]):
-            other = self.paint(samples[1])
+            other = self.paint(samples[1], i)
             cv.addWeighted(result, .5, other, .5, 0, result)
-            other = self.paint(samples[2])
-            cv.addWeighted(other, .5, self.paint(samples[3]), .5, 0, other)
+            other = self.paint(samples[2], i)
+            cv.addWeighted(other, .5, self.paint(samples[3], i), .5, 0, other)
             cv.addWeighted(result, .5, other, .5, 0, result)
         self.previous, self.cached = samples, result
         return result

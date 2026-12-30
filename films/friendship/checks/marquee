@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Render the three projectors on their Blood clock. Refuse mismatching
+# plans, stale effects or a partial set of full-resolution cards.
+set -Eeuo pipefail
+umask 077
+[[ $# == 2 && -d $1 && ( $2 == render || $2 == verify ) ]] || {
+    echo "Usage: checks/marquee SCREENING_DIRECTORY render|verify" >&2
+    exit 2
+}
+cd "$1"
+export REA_LAMP_PREMIERE=screening
+opts=(--size 3840x2160 --shutter-deg 135 --shutter-kernel box --shutter-samples 4)
+inputs=(projector Roman.ttf Mono.ttf Body600.ttf opening.wav lamps.wav)
+before=$(sha256sum "${inputs[@]}")
+if [[ $2 == render ]];then
+    for f in plan.json mix.json foley.wav cards.sha256 card-{0,1,2}.mp4;do
+        [[ ! -e $f && ! -L $f ]]
+    done
+    ./projector --plan >plan.json
+    ./projector --mix >mix.json
+    ./projector --size 3840x2160 --lint --json >lint.json
+fi
+jq -e '.==[0,90,450,735,885,1125,1230,1350,1414,2180,2244,3010,3074,3840,3990,4050]' plan.json >/dev/null
+jq -e '.passed and .sample_rate==48000 and .frames==6480000' mix.json >/dev/null
+jq -e '.clean and .frames==192' lint.json >/dev/null
+for i in 0 1 2;do
+    card="card-$i.mp4"
+    if [[ $2 == render ]];then
+        ./projector "${opts[@]}" --from "f$((i*64))" --to "f$((i*64+64))" \
+            --no-audio --backend ffmpeg --crf 13 --render "$card"
+    fi
+    ffprobe -v error -protocol_whitelist file -show_streams -of json "$card" |
+        jq -e '(.streams|length)==1 and (.streams[0]|.width==3840 and .height==2160 and
+            .nb_frames=="64" and .codec_name=="h264" and .avg_frame_rate=="30/1" and
+            .color_space=="bt709" and .pix_fmt=="yuv420p")' >/dev/null
+done
+[[ $before == "$(sha256sum "${inputs[@]}")" ]]
+records=("${inputs[@]}" plan.json mix.json foley.wav lint.json card-{0,1,2}.mp4)
+if [[ $2 == render ]];then sha256sum "${records[@]}" >cards.sha256;fi
+sha256sum "${records[@]}" | cmp - cards.sha256
+echo "Verified three screening cards and the 135 second mix"

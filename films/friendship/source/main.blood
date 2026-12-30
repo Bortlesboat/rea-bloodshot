@@ -30,7 +30,9 @@ impl bloodshot.Painter for SetRig {
                 data:std.mem.take(mut stage.tris)}
             b.data.reserve(40960)
             let t=s.t_ns.to_f64()*0.00000003
-            if t>3.0 && t<719.5 {
+            if power(t)==0.0 && heat(t)>0.0 {
+                cooling(mut b,r.keys,t)
+            } else if t>3.0 && power(t)>0.0 {
                 room(mut b,r.set,t)
                 light_floor(mut b,r.keys,t)
                 for id in [2u64,6,5] {actor(mut b,r,id,t)}

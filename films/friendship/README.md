@@ -2,6 +2,8 @@
 
 Seven desk lamps, one locked camera and 766 pictures at 30 fps. These are hand-authored motion keys measured against a privately supplied version of the Friendship Day intro. The clip, its soundtrack and all extracted artwork stay outside Git.
 
+The [private screening](release.md) includes the [comparison run](results.md), a shorter edit and a [135 second cut](#full-screen-performances) that plays all three reels. The film separates the measured, untouched outputs from the two performances we animated after timing.
+
 ## Editing a performance
 
 Each row in [keys.json](keys.json) holds ten numbers, in order.
@@ -92,7 +94,9 @@ The two directed runtimes include different degrees of manual work and may overl
 
 The 30 Hz file holds every fifth pose through the performance. The first timing pass followed a continuous spline. Comparing the area around the lamp revealed 89 changes across the jump, versus 71 in the supplied film. [The exposure sheet](source/exposure.blood) now selects 130 holds between frames 25 and 671. The two performances share exactly the same choices. The frame at 240 preserves the landing. The fade, switch and tail keep their existing keys.
 
-The post-render pass reads only the newly painted frames. It preserves native YUV samples, identifies the BT.709 matrix at both ends of the raw pipe, and requests H.264 CRF 8. Use `checks/exposures.py` to test the decoded movie against the selected input on every frame. A complete check catches unrequested matrix conversion as well as dropped or extra exposures.
+The post-render pass reads only the newly painted frames. It preserves native YUV samples, identifies the BT.709 matrix at both ends of the raw pipe, and uses the same H.264 picture parameters as the title animation. A single x264 zone grants all 766 pictures a bitrate multiplier of 1.8 at CRF 13. Keeping the parameter sets identical lets the longer edit reuse each compressed picture directly. Use `checks/exposures.py` to test the decoded movie against the selected input on every frame. A complete check catches unrequested matrix conversion as well as dropped or extra exposures.
+
+At the apex, check the tilt of the base and reflector against the rig. At the other end of the shot inspect the receding pool of light and the bulbs on frames 720–722. The set falls dark before the warm filaments cool. The OpenCV painter and [Blood scene](source/afterlight.blood) each draw this short afterglow.
 
 ## Side by side
 
@@ -237,6 +241,43 @@ done
 ```
 
 The chapter draws from the measurements, never handwritten leaderboard values. `checks/readings.py` independently recomputes the labels from the command receipts and picture logs. The score for movement uses a fixed 864 × 1440 luma crop at (768, 96) over the 89 adjacent pairs in frames 159–248. A pair counts when at least one pixel in 400 changes by at least 12 luma steps. The report includes 8- and 20-step sensitivity checks and a separate luma error across every pixel in that region over all 90 frames. A moving reflection can trigger the test too. Inspect geometry in the viewer before interpreting the count.
+
+## Full-screen performances
+
+This edit keeps the first 45 seconds of the premiere, including the benchmarks, and gives each complete performance its own showing. A 64-frame iris opens before each reel. All entries in this table refer to the first displayed frame of a chapter. Chapter labels and optional English sound descriptions are in the MP4.
+
+| At 30 fps | Time | Picture |
+| ---: | ---: | --- |
+| 1350 | 00:45.000 | First projector |
+| 1414 | 00:47.133 | Rea Video, full screen |
+| 2180 | 01:12.667 | Second projector |
+| 2244 | 01:14.800 | Rea for Bloodshot, full screen |
+| 3010 | 01:40.333 | Both projectors |
+| 3074 | 01:42.467 | Synchronized comparison with reference detail |
+| 3840 | 02:08.000 | Movement and image scores |
+| 3990 | 02:13.000 | Closing title |
+
+Follow the premiere steps through assembly, then set `CINEMA` to a new absolute path. The input `SPLIT` is the MP4 with stereo effects made from `$PARTS/5.mp4`. The two directed inputs `A` and `B` may include their soundtracks. The master must have matching picture packets for all 2,298 performance frames. The new mix follows the same edit list and includes the three projector starts.
+
+```sh
+mkdir "$CINEMA"
+cp "$SHOW"/*.ttf "$SHOW/lamps.wav" "$SHOW/opening.wav" "$CINEMA/"
+cp "$SHOW/extras" "$CINEMA/projector"
+"$film/checks/marquee" "$CINEMA" render
+"$film/checks/assemble" "$GATE" "$PARTS" "$CINEMA/full.mp4" "$SHOW" "$CINEMA"
+cd "$CINEMA"
+cinema_check() {
+    uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB \
+        "$film/checks/cinema.py" "$@"
+}
+cinema_check Cinema.mp4 --build full.mp4 plan.json Cinema.en.srt --reels "$A" "$B" "$SPLIT"
+cinema_check Cinema.mp4 --reels "$A" "$B" "$SPLIT"
+"$film/checks/screen" full.mp4 hd.mp4 1920
+cinema_check Cinema-HD.mp4 --build hd.mp4 plan.json Cinema-HD.en.srt
+cmp Cinema.en.srt Cinema-HD.en.srt
+```
+
+Use `3840` with `checks/screen` for a smaller 4K file. Always feed it the clean `full.mp4` and add navigation after encoding. `checks/cinema.py` verifies playback clocks, chapter titles, 55 sound cues and all video and audio packet hashes before publishing either file. The caption track starts switched off.
 
 ## Watch, scrub and verify
 

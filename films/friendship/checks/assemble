@@ -3,8 +3,8 @@
 # and the effects packets and their presentation clocks after the remux.
 set -Eeuo pipefail
 umask 077
-if [[ ( $# != 3 && $# != 4 ) || ! -d $1 || ! -d $2 || -e $3 || -L $3 ]]; then
-    echo "Usage: checks/assemble GATE PART_DIRECTORY NEW.mp4 [PREMIERE_DIRECTORY]" >&2
+if [[ ( $# -lt 3 || $# -gt 5 ) || ! -d $1 || ! -d $2 || -e $3 || -L $3 ]]; then
+    echo "Usage: checks/assemble GATE PART_DIRECTORY NEW.mp4 [PREMIERE_DIRECTORY [SCREENING_DIRECTORY]]" >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +12,9 @@ gate=$(realpath -e -- "$1")
 parts=$(realpath -e -- "$2")
 out=$(realpath -m -- "$3")
 extra=""
-if [[ $# == 4 ]];then extra=$(realpath -e -- "$4");fi
+screen=""
+if [[ $# -ge 4 ]];then extra=$(realpath -e -- "$4");fi
+if [[ $# == 5 ]];then screen=$(realpath -e -- "$5");fi
 tmp=$(mktemp -d "$(dirname "$out")/.assembling-XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$gate"
@@ -55,6 +57,19 @@ if [[ -n $extra ]];then
     files=("$parts/0.mp4" "$extra/opening.mp4" "$extra/route.mp4" "$extra/stages.mp4"
            "$parts/2.mp4" "$parts/3.mp4" "$parts/4.mp4" "$extra/solo.mp4" "$parts/5.mp4"
            "$extra/retake.mp4" "$extra/seal.mp4")
+fi
+if [[ -n $screen ]];then
+    "$here/marquee" "$screen" verify
+    cmp "$screen/lamps.wav" "$extra/lamps.wav"
+    cmp "$screen/opening.wav" "$extra/opening.wav"
+    # Replace the two short excerpts with three slate cues and two
+    # uninterrupted takes. Keep the original split performance and credits.
+    files=("${files[@]:0:7}" "$screen/card-0.mp4" "$gate/directed-video.mp4"
+           "$screen/card-1.mp4" "$gate/directed-bloodshot.mp4"
+           "$screen/card-2.mp4" "${files[@]:8}")
+    counts=(90 360 285 150 240 105 120 64 766 64 766 64 766 150 60)
+    total=4050
+    program="$screen/foley.wav"
 fi
 samples=$((1600*total))
 cd "$tmp"

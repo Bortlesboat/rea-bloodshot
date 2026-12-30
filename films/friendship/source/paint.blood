@@ -73,7 +73,9 @@ pub fn Board.bar(mut b:Board,a:P,c:P,width:f64,col:ui.Color) {
 }
 priv fn swatch(set:Set,i:u64,lights:f64)->ui.Color {
     let p=set.swatches[i]
-    gain(ui.Color.srgb(p[0].to_u8(),p[1].to_u8(),p[2].to_u8(),1.0),lights)
+    let c=gain(ui.Color.srgb(p[0].to_u8(),p[1].to_u8(),p[2].to_u8(),1.0),lights)
+    let d=(1.0-lights)*limit(lights*75.0)
+    ui.Color {r:c.r+0.00028*d.to_f32(),g:c.g+0.00112*d.to_f32(),b:c.b+0.0042*d.to_f32(),a:c.a}
 }
 pub fn room(mut b:Board,set:Set,t:f64) {
     let on=dim(t)
@@ -92,7 +94,7 @@ pub fn room(mut b:Board,set:Set,t:f64) {
             }
         }
     }
-    b.glow(at(520.0,601.0),815.0,99.0,translucent(0x657ba9,(1.0-l)*power(t)*0.35))
+    wash(mut b,t)
     if l>0.02 {
         for x in [282.0f64,510.0,741.0,1015.0,1260.0] {
             let span=if x==510.0 {limit((570.0-top(t))/105.0)} else {1.0}
@@ -106,6 +108,7 @@ pub fn room(mut b:Board,set:Set,t:f64) {
 pub fn type_layer(mut b:Board,s:Set,t:f64,k:Pose) {
     let color=gain(srgb(0x0b0c0e),dim(t)*dim(t))
     for j in 0..6 {
+        if j==5 && dim(t)<0.16 {continue}
         if j==1 && t>=240.0 {
             b.flat(at(444.6,568.9),at(575.3,568.9),at(575.3,570.45),at(444.6,570.45),color)
             continue

@@ -175,7 +175,7 @@ pub fn blocking(matched:bool)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloods
         let source=if matched {exposed(i)} else {i}
         for j in 0..4u64 {
             let t=std.num.max(0.0,source.to_f64()+0.10*(j.to_f64()-1.5))
-            let row:Vec<f64>=[landing(t,pose(sheet.tracks[0],t)),dim(t),power(t),dissolve(t)]
+            let row:Vec<f64>=[landing(t,pose(sheet.tracks[0],t)),dim(t),heat(t),dissolve(t)]
             for id in 0..7u64 {
                 let p=pose(sheet.tracks[id],t)
                 row.push(if t<sheet.tracks[id][0][0] {0.0} else {1.0})

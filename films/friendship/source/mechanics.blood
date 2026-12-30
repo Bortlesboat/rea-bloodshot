@@ -48,7 +48,22 @@ priv fn foot(mut b:Board,k:Pose,c:Coat,d:f64,post:P) {
     let bright=light(color,srgb(0xfffcfc),0.19)
     b.ring(center.delta(v.by(0.108*c.height)),u.by(plate_width),v.by(0.18*c.height),0.0,1.0,
         gain(bright,1.07*d),gain(color,0.91*d),48)
-    b.bar(center.delta(v.by(c.height*0.18)),post,c.shaft*1.60,gain(srgb(c.support),d))
+    b.bar(center.delta(v.by(c.height*0.18)),post,c.shaft*1.35,gain(srgb(c.support),d))
+    if c.radius==34.5 {
+        // Specular bead and a small stepped collar on the centre spindle.
+        let porcelain=light(color,srgb(0xfff9ee),0.17)
+        b.ring(center.delta(v.by(1.6)),u.by(0.78*s),v.by(2.9),0.0,1.0,
+            gain(porcelain,1.17*d),gain(color,0.86*d),48)
+        for j in 0..3u64 {
+            let hub=near(stem,post,0.1+j.to_f64()*0.25)
+            let half=6.8-0.85*j.to_f64()
+            b.ring(hub,u.by(half),v.by(2.36),0.0,1.0,gain(color,1.19*d),gain(ring,0.74*d),32)
+            b.ring(hub.delta(v.by(1.65)),u.by(half),v.by(0.81),0.0,1.0,
+                gain(srgb(0xfff5e8),d),gain(color,0.90*d),32)
+        }
+        b.ring(center.delta(u.by(0.32*s)),u.by(0.23*s),v.by(1.37),0.0,1.0,
+            translucent(0xffffff,0.87*d),translucent(0xfffaf5,0.0),32)
+    }
     b.bar(stem.delta(u.by(c.shaft)),stem.add(u.by(c.shaft)),c.shaft*0.4,gain(color,d))
     b.ring(center.delta(u.by(s*0.2)),u.by(s*0.32),v.by(1.5),0.0,1.0,
         translucent(0xfffcf3,0.69*d),translucent(0xfffcf3,0.0),32)
@@ -164,11 +179,11 @@ priv fn balance(mut b:Board,p:P,h:P,f:P,yaw:f64,d:f64) {
     let down=h.delta(p).normal()
     let up=f.delta(h).normal()
     let side=cos(yaw)
-    let foreshorten=0.47+0.53*side.abs()
+    let foreshorten=0.70+0.30*side.abs()
     let span=std.num.min(1.0,h.delta(p).size()/24.0)
     let top_run=std.num.min(1.0,f.delta(h).size()/78.0)
-    let u=down.right().by(11.10*foreshorten*span)
-    let v=up.right().by(11.90*foreshorten*top_run)
+    let u=down.right().by(11.68*foreshorten*span)
+    let v=up.right().by(12.19*foreshorten*top_run)
     let toe=p.add(u.by(2.0))
     let pivot=h.delta(u)
     let knuckle=h.add(u)
@@ -249,8 +264,19 @@ pub fn actor(mut b:Board,r:SetRig,id:u64,t:f64) {
     let c=coat(id)
     let l=reflector(k,c.radius)
     let base=k.foot.delta(at(0.0,c.height+15.6).twist(k.bank))
-    let top=l.point(0.0,0.0,-0.87).add(at(0.0,0.63*c.radius))
-    let d=(0.004+0.996*dim(t)*dim(t))*power(t)
+    let top=if id==0 {
+        // The pivot is below the porcelain shell. The shade swings
+        // about it independently, even when the beam points down.
+        let tilt=limit(sin(k.pitch))
+        k.head.add(at(-sin(k.yaw)*(16.1+17.9*tilt),31.2-53.4*tilt+5.9*std.num.min(0.0,sin(k.pitch))))
+    } else if id==3 {
+        l.point(0.0,0.0,-0.25).add(at(0.0,0.89*c.radius))
+    } else if id==4 {
+        l.point(0.0,0.0,-0.52).add(at(0.0,0.94*c.radius))
+    } else {
+        l.point(0.0,0.0,-0.87).add(at(0.0,0.63*c.radius))
+    }
+    let d=(0.018+0.982*dim(t)*dim(t))*power(t)
     foot(mut b,k,c,d,base)
     if id==0 {balance(mut b,base,k.elbow,top,k.yaw,d)}
     else if id==4 {rose_link(mut b,base,k.elbow,top,d)}
@@ -291,9 +317,16 @@ pub fn light_floor(mut b:Board,keys:Keys,t:f64) {
         let where=if id==0 && t>=257.0 && t<=267.0 {blend(695.0,537.0,phase(t,257.0,263.0))} else {p.head.x+v.x*advance}
         let focus=limit(0.14+1.6*v.y)
         let strength=if id==0 {focus*0.6} else {focus*0.14}
-        let q=strength*power(t)
+        let q=strength*power(t)*(1.0-ease(t,533.0,564.0))
         b.glow(at(where,floor-4.0),178.0,17.0,translucent(0xa4cdff,0.51*q))
         b.glow(at(where,floor-4.0),123.0,7.1,translucent(0xd0f2ff,q))
         b.glow(at(where,floor-4.0),58.0,4.1,translucent(0xffffff,q*0.9))
+        if id==0 && t>250.0 && t<314.0 {
+            let light=limit(2.5*v.y)*ease(t,254.0,261.0)*(1.0-ease(t,308.0,313.0))
+            let hit=blend(615.0,where,0.58)
+            b.glow(at(hit,573.0),165.0,9.5,translucent(0x9ee1ff,light))
+            b.glow(at(hit,573.0),104.0,4.8,translucent(0xffffff,light))
+            b.glow(at(hit,573.0),77.0,3.2,translucent(0xffffff,light))
+        }
     }
 }

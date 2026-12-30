@@ -109,6 +109,7 @@ impl bloodshot.Painter for Premiere {
             g.data.reserve(32768)
             g.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
             if r.panel=="solo" {solo(mut g,r,std.num.min(sample.frame,239u64))}
+            else if r.panel=="screening" {reel_card(mut g,r,sample)}
             else if r.panel=="poster" {lamp_cover(mut g,r,sample.frame)}
             else if r.panel=="scores" {lamp_scores(mut g,r)}
             else {spreadsheet(mut g,r,sample.frame.to_f64()/30.0)}
@@ -124,10 +125,11 @@ pub fn premiere(mode:str,panel:str)->u8
     needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
     std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
     if mode=="--plan" {
-        bloodshot.measure_stdout(std.json.encode(premiere_edits()))?
+        let plan=if panel=="screening" {cinema_edits()} else {premiere_edits()}
+        bloodshot.measure_stdout(std.json.encode(plan))?
         return 0
     }
-    if mode=="--mix" {return premiere_sound()?}
+    if mode=="--mix" {return premiere_sound(panel=="screening")?}
     let handles=Vec.new_linear<bloodshot.VideoSource>()
     defer {for s in move handles {s.close()}}
     let clips:Vec<Stock>=[]
@@ -135,7 +137,7 @@ pub fn premiere(mode:str,panel:str)->u8
     let pairs:Vec<Record>=[]
     if panel=="solo" || panel=="poster" {
         for path in ["directed-video.mp4","directed-bloodshot.mp4"] {clips.push(open_lamp(path,mut handles)?)}
-    } else {
+    } else if panel!="screening" {
         if panel!="stages" && panel!="retake" && panel!="scores" {fail bloodshot.err(.Verify,"unknown chapter")}
         let raw=bloodshot.read_text_file("measurements.json")?
         let d=std.json.decode<PanelData>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
@@ -160,7 +162,7 @@ pub fn premiere(mode:str,panel:str)->u8
             }
         }
     }
-    let size=if panel=="solo" {240u64} else if panel=="poster" || panel=="scores" {2u64} else {150u64}
+    let size=if panel=="solo" {240u64} else if panel=="screening" {192u64} else if panel=="poster" || panel=="scores" {2u64} else {150u64}
     let style=Premiere {roman:Type.load("Roman.ttf",17u8)?,body:Type.load("Body600.ttf",16u8)?,
         mono:Type.load("Mono.ttf",18u8)?,clips:move clips,readings:move readings,pairs:move pairs,panel:panel.clone()}
     let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
@@ -168,9 +170,13 @@ pub fn premiere(mode:str,panel:str)->u8
     let timeline=bloodshot.Seq.new()
     let _=timeline.beat("First drawing")
     if size==240 {timeline.seek(frame30(120));let _=timeline.beat("Second drawing")}
+    if size==192 {
+        timeline.seek(frame30(64));let _=timeline.beat("Second projection")
+        timeline.seek(frame30(128));let _=timeline.beat("Both projections")
+    }
     timeline.seek(frame30(size))
     let sheet=bloodshot.Scene<Premiere> {title:"Friendship Day",spec,duration_ns:frame30(size),
-        tl:timeline.compile_timeline()?,rig:move style,cuts:if size==240 {[frame30(120)]} else {[]},audio:[],auto_glide:false}
+        tl:timeline.compile_timeline()?,rig:move style,cuts:if size==240 {[frame30(120)]} else if size==192 {[frame30(64),frame30(128)]} else {[]},audio:[],auto_glide:false}
     bloodshot.run_cli(sheet)
 }
 

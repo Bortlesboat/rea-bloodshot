@@ -12,15 +12,18 @@ width=$3
 temp=$(mktemp -d "$(dirname "$out")/.copies-XXXXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
 cd "$temp"
+count=$(ffprobe -v error -protocol_whitelist file -select_streams v:0 \
+    -show_entries stream=nb_frames -of csv=p=0 "$input")
+[[ $count == 2566 || $count == 4050 ]]
 shape() {
     ffprobe -v error -protocol_whitelist file -show_streams -of json "$1" |
-        jq -e --argjson width "$2" '
+        jq -e --argjson width "$2" --argjson count "$count" '
           (.streams|length)==2 and
           (.streams[0]|.codec_name=="h264" and .pix_fmt=="yuv420p" and .width==$width and
                .height*16==.width*9 and .avg_frame_rate=="30/1" and .start_pts==0 and
-               .nb_frames=="2566" and .color_space=="bt709") and
+               (.nb_frames|tonumber)==$count and .color_space=="bt709") and
           (.streams[1]|.codec_name=="aac" and .channels==2 and .sample_rate=="48000"
-               and .start_pts==0 and .duration_ts==4105600)' >/dev/null
+               and .start_pts==0 and .duration_ts==($count*1600) and .time_base=="1/48000")' >/dev/null
 }
 track() {
     ffmpeg -nostdin -v error -xerror -protocol_whitelist file -i "$1" -map 0:a:0 -c copy -f streamhash -hash SHA256 -
@@ -32,9 +35,21 @@ resize=(-vf "scale=$width:$((width*9/16)):flags=lanczos")
 if [[ $width == 3840 ]]; then
     decoder=(-threads 3)
     resize=()
-    quality=(-threads:v 6 -preset veryfast -crf 16 -maxrate 8650k -bufsize 13000k)
+    quality=(-threads:v 6 -preset veryfast -crf 16)
+    if [[ $count == 4050 ]];then
+        quality+=(-maxrate 5450k -bufsize 8500k)
+    else
+        quality+=(-maxrate 8650k -bufsize 13000k)
+    fi
 fi
-if [[ $width == 1280 ]]; then quality=(-preset medium -crf 18 -maxrate 1350k -bufsize 2200k);fi
+if [[ $width == 1280 ]]; then
+    quality=(-preset medium -crf 18)
+    if [[ $count == 4050 ]];then
+        quality+=(-maxrate 830k -bufsize 1350k)
+    else
+        quality+=(-maxrate 1350k -bufsize 2200k)
+    fi
+fi
 ffmpeg -nostdin -xerror -v error -stats_period 8 -stats -protocol_whitelist file "${decoder[@]}" -i "$input" \
     -map 0:v:0 -map 0:a:0 "${resize[@]}" -fps_mode passthrough \
     -c:v libx264 "${quality[@]}" -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 \
@@ -44,7 +59,7 @@ track "$input" >original
 grep -Eq '^0,a,SHA256=[0-9a-fA-F]{64}$' original
 cmp original <(track screen.mp4)
 ffprobe -v error -show_frames -select_streams v:0 -show_entries frame=pts,duration -of json screen.mp4 |
-    jq -e '.frames | .[0].duration as $dt | length==2566 and $dt>0 and
+    jq -e --argjson count "$count" '.frames | .[0].duration as $dt | length==$count and $dt>0 and
         (to_entries|all(.value.duration==$dt and .value.pts==.key*$dt))' >/dev/null
 ffmpeg -nostdin -xerror -v error -i screen.mp4 -map 0:v:0 -map 0:a:0 -f null -
 if [[ $width == 3840 ]]; then [[ $(stat -c %s screen.mp4) -lt 104857600 ]]; fi

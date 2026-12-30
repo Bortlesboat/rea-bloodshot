@@ -1,0 +1,97 @@
+namespace film
+
+// The long edition replaces the two short highlights with three slates.
+// Every performance then receives all 766 pictures on the source clock.
+pub const SCREEN_END:u64=4050
+pub fn cinema_edits()->Vec<u64> {
+    [0u64,90,450,735,885,1125,1230,1350,1414,2180,2244,3010,3074,3840,3990,SCREEN_END]
+}
+
+priv fn optic(x:f64,y:f64,r:f64,a:f64)->P {xy(x+r*cos(a),y+r*sin(a))}
+
+// A mechanical iris. Neighbouring blades share the moving inner edge.
+// Their bright edge follows the aperture as the projector comes to speed.
+priv fn iris(mut g:Glass,x:f64,y:f64,t:f64,side:u64) {
+    let ink=if side==0 {GOLD} else {CYAN}
+    let direction=if side==0 {-1.0} else {1.0}
+    let opening=lift(t,0.0,0.44)
+    let closing=lift(t,1.65,2.036)
+    let turn=direction*(opening*0.65+0.166*t+0.9*closing)
+    let inner=5.2+42.0*opening*(1.0-closing)
+    let power=opening*(1.0-closing)
+    g.glow(x,y,328.0,231.0,ink,0.20+0.24*power)
+    g.disc(x,y,93.0,93.0,0x090f19,1.0,false)
+    for i in 0..72 {
+        let a=i.to_f64()/72.0*TAU+turn*0.72
+        let k=i%6==0
+        g.line(optic(x,y,96.0,a),optic(x,y,if k {106.0} else {99.0},a),
+            if k {1.9} else {1.1},ink,if k {0.94} else {0.43})
+    }
+    let a=tint(0x2a3443,1.0)
+    let b=tint(0x111f32,1.0)
+    let c=tint(0x070b13,1.0)
+    for i in 0..10 {
+        let h=i.to_f64()*TAU/10.0+turn
+        let edge=h+TAU/10.0
+        let p=optic(x,y,inner,h)
+        let q=optic(x,y,inner,edge)
+        let angle=h+direction*(0.93-0.3*power)
+        let m=optic(x,y,84.0,angle)
+        let n=optic(x,y,84.0,angle+TAU/10.0)
+        g.quad(p,q,n,m,a,b,c,b)
+        g.line(p,m,1.4,ink,0.45+0.18*cos(h+2.0))
+        g.line(p,q,1.9,ink,0.86)
+    }
+    arc(mut g,x,y,91.0,91.0,turn,0.0,TAU,2.0,ink,0.94,t*2.0)
+    g.glow(x,y,inner*1.17,inner*1.17,ink,0.99)
+    g.glow(x,y,inner*0.62,inner*0.62,PAPER,0.86)
+    g.glow(x,y,440.0*power,6.5,ink,0.35*power)
+    g.glow(x,y,277.0*power,2.4,PAPER,0.52*power)
+}
+
+pub fn reel_card(mut g:Glass,r:Premiere,s:bloodshot.Sample) {
+    let j=std.num.min(2u64,s.frame/64)
+    let t=std.num.max(0.0,s.t_ns.to_f64()*0.000000001-j.to_f64()*64.0/30.0)
+    let focus=lift(t,0.0,0.35)
+    let end=lift(t,1.75,2.10)
+    let comparison=j==2
+    let ink=if comparison {PAPER} else {accent(j)}
+    let title=if comparison {"Side by side"} else {brand(j)}
+    let label=if comparison {"SYNCHRONIZED PLAYBACK"} else if j==0 {"DIRECTED TAKE   /   01"} else {"DIRECTED TAKE   /   02"}
+    let detail=if comparison {"Watch the jump and the fade."} else if j==0 {"Drawn in 2D with OpenCV"} else {"Modelled in Blood with Baku"}
+    let opening=phase(t,0.0,0.19)
+    let span=lift(t,0.04,0.56)
+    let shift=(1.0-focus)*22.0
+    air(mut g,44.0+j.to_f64()*28.0+t,0.71)
+    g.glow(960.0,511.0,1166.0,732.0,if comparison {0x263d5b} else {ink},if comparison {0.29} else {0.07})
+    g.text(r.mono,label,960.0,149.0,28.0,4.1,0.5,ink,opening)
+    if comparison {
+        iris(mut g,830.0+shift,333.0,t,0)
+        iris(mut g,1090.0-shift,333.0,t,1)
+    } else {
+        iris(mut g,960.0,333.0,t,j)
+    }
+    let pt=if j==1 {152.0} else {174.0}
+    g.center(r.roman,title,960.0,584.0+shift,pt,PAPER,opening)
+    g.center(r.body,detail,960.0,744.0+shift,53.0,if comparison {PAPER} else {ink},focus)
+    for side in 0..2 {
+        let edge=if side==0 {-1.0} else {1.0}
+        let color=if comparison {accent(side)} else {ink}
+        let width=394.0*span
+        g.line(xy(960.0+edge*16.0,864.0),xy(960.0+edge*(16.0+width),864.0),1.4,color,0.72)
+        g.glow(960.0+edge*(16.0+width),864.0,80.0,8.0,color,0.9*span)
+    }
+    g.marque(960.0,864.0,9.0,PAPER,focus)
+    g.text(r.mono,"766 FRAMES    /    30 FPS    /    1x",960.0,929.0,25.0,2.45,0.5,SILT,span)
+    g.flat(-1.0,-1.0,1922.0,1082.0,0x000000,end)
+}
+
+test "each unabridged reel plays from the first picture to the last" {
+    let cut=cinema_edits()
+    for i in [7u64,9,11] {
+        assert cut[i+1]-cut[i]==64
+        assert cut[i+2]-cut[i+1]==766
+    }
+    assert cut[7]==1350 && cut[12]==3074 && cut[13]==3840 && cut[15]==SCREEN_END
+    assert SCREEN_END*1600==6480000
+}

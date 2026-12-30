@@ -56,7 +56,8 @@ priv fn surface(n:bloodshot.V3,l:Lens,ink:ui.Color,white:f64)->ui.Color {
     let strip=std.f64.exp(-12.0*sq(normal.x+0.145)-68.0*sq(normal.y+0.59)-17.0*sq(face-0.829))
     let rim=std.f64.exp(-42.0*sq(normal.x-0.5)-24.0*sq(normal.y+0.82)-6.0*sq(face-0.26))
     let silk=std.f64.exp(-5.5*sq(normal.x+0.32)-15.0*sq(normal.y+0.19)-4.6*sq(face-0.8))
-    let silver=0.012+0.045*d+0.065*edge+0.73*strip+0.37*rim+0.058*silk
+    let sparkle=std.f64.exp(-124.0*sq(normal.x-0.23)-179.0*sq(normal.y+0.43)-68.0*sq(face-0.874))
+    let silver=0.012+0.045*d+0.065*edge+0.74*strip+0.42*rim+0.066*silk+0.71*sparkle
     let paint=light(gain(ink,base),srgb(0xfffcf4),silver*white)
     light(paint,srgb(0x506088),0.16*limit(normal.y))
 }
@@ -97,14 +98,14 @@ priv fn lit(mut b:Board,l:Lens,id:u64,t:f64,ink:ui.Color) {
     let r=if id==0 {0.967} else if id==2 {0.92} else {0.94}
     let hot=power(t)
     let level=hot*hot
-    let milk=light(srgb(0x913822),srgb(0xe3e0db),ease(hot,0.50,1.0))
+    let milk=light(srgb(0x913822),srgb(0xe2e1de),ease(hot,0.50,1.0))
     let glass=light(srgb(0xff8927),srgb(0xfffefe),ease(hot,0.41,0.93))
     let inside=gain(milk,level*0.963)
     b.ring(center,a,v,0.0,1.002,gain(ink,1.04),gain(ink,0.54),64)
     b.ring(center,a,v,r,1.0,gain(ink,0.62),gain(ink,1.14),64)
     b.ring(center,a,v,0.0,r*0.8,inside,gain(inside,0.965),64)
     b.ring(center,a,v,r*0.8,r, gain(inside,0.965),gain(inside,0.85),64)
-    let size=if id==3 {0.615} else if id==4 {0.356} else if id==0 {0.406} else {0.435}
+    let size=if id==3 {0.619} else if id==4 {0.351} else if id==0 {0.401} else {0.417}
     // The bulb lies below the rim. Its visible disk disappears behind
     // the near lip continuously as the shade swings into profile.
     let shift=std.num.min(0.73,l.axis.size()*0.43/std.num.max(0.01,l.z))
@@ -126,6 +127,25 @@ priv fn lit(mut b:Board,l:Lens,id:u64,t:f64,ink:ui.Color) {
             b.ring(p,a.by(0.078),v.by(0.164),0.0,1.0,gain(srgb(0xb8aeb6),level),gain(srgb(0xd5cece),level),20)
         }
     }
+}
+
+// Two narrow rectangular soft boxes reflected in the enamel. The
+// highlights slide along the optical axis and vanish behind the rim.
+priv fn varnish(mut b:Board,l:Lens,id:u64,d:f64) {
+    let side=l.axis.size()
+    let reach=ease(side,0.57,0.94)
+    if reach<=0.0 {return}
+    let radius=l.r
+    let silver=if id==0 {0.84} else if id==1 {0.27} else {0.49}
+    let strength=silver*reach*d
+    let h=at(0.0,-radius*0.27)
+    let c=l.eye.add(l.axis.by(0.39*radius)).add(h)
+    let w=l.u.by(0.22*radius)
+    let v=l.v.by(0.144*radius)
+    b.ring(c,w,v,0.0,1.15,translucent(0xfffcf4,strength),translucent(0xfffdfb,0.0),24)
+    b.ring(c,w,v,0.0,0.44,translucent(0xffffff,strength),translucent(0xfdfeff,0.02),24)
+    let other=l.eye.delta(l.axis.by(0.29*radius)).add(h.by(0.57))
+    b.ring(other,w.by(1.32),v.by(0.53),0.0,1.0,translucent(0xffffff,strength*0.72),translucent(0xffffff,0.0),28)
 }
 
 // Project the evaluated Baku surfaces. Each enamel band is single-sided.
@@ -154,6 +174,7 @@ pub fn shade(mut b:Board,mesh:bloodshot.Mesh3D,p:Pose,id:u64,t:f64,d:f64) {
             b.face(points[a],points[c0],points[e],colors[a],colors[c0],colors[e])
         }
     }
+    varnish(mut b,l,id,d)
     vents(mut b,l,id,d)
     hardware(mut b,l,ink,d)
     if l.z>0.0 {lit(mut b,l,id,t,gain(ink,d))}
