@@ -14,7 +14,36 @@ pub fn key(mut g:Glass,x:f64,y:f64,size:f64,col:u32,a:f64) {
     }
 }
 
+// A moving reflection behind the readouts keeps the glass in the same
+// light as the timer. The movie plates sit on a separate, opaque layer.
+pub fn glass_light(mut g:Glass,t:f64) {
+    let w=if g.portrait {1080.0} else {1920.0}
+    let h=if g.portrait {1920.0} else {1080.0}
+    let slope=if g.portrait {0.32} else {0.146}
+    let travel=0.205*t+0.051*sin(t*0.82)
+    for k in 0..3 {
+        let phase=travel+0.31+k.to_f64()/3.0
+        let x=w*(-0.76+2.52*(phase-std.f64.floor(phase)))
+        let dx=slope*w
+        let col=if k==1 {0xffcf91u32} else if k==2 {0x95e5ffu32} else {0xc1ddffu32}
+        let opacity=if k==1 {0.040} else {0.045}
+        let stops=[-0.26f64,-0.16,-0.066,-0.022,0.0,0.042,0.11,0.142,0.162,0.236]
+        let weight=[0.0f64,0.12,0.64,0.91,1.0,0.35,0.10,0.31,0.24,0.0]
+        for j in 0..9 {
+            let p=x+stops[j]*w
+            let q=x+stops[j+1]*w
+            let a=tint(col,weight[j]*opacity)
+            let b=tint(col,weight[j+1]*opacity)
+            g.quad(xy(p+dx,-1.0),xy(q+dx,-1.0),xy(q-dx,h+1.0),xy(p-dx,h+1.0),a,b,b,a)
+        }
+    }
+}
+
 pub fn field(mut g:Glass,t:f64,level:f64) {
+    surface(mut g,t,level,true)
+}
+
+pub fn surface(mut g:Glass,t:f64,level:f64,moving:bool) {
     g.flat(-1.0,-1.0,1922.0,1082.0,INK,1.0)
     let a=hue(0x070b13)
     let b=hue(0x0b1524)
@@ -22,6 +51,7 @@ pub fn field(mut g:Glass,t:f64,level:f64) {
     g.quad(xy(-2.0,-2.0),xy(1922.0,-2.0),xy(1922.0,1082.0),xy(-2.0,1082.0),a,b,a,d)
     g.glow(1615.0+190.0*sin(0.55*t),625.0+341.0*cos(0.56*t),1307.0,877.0,0x0d4eac,level*0.48)
     g.glow(320.0+340.0*sin(0.32*t),345.0+500.0*sin(0.49*t),988.0,788.0,0x842d0b,level*0.265)
+    if moving {glass_light(mut g,t)}
     // The low contrast drafting grid makes movement on the lens visible.
     for i in 0..13 {
         let x=80.0+146.666667*i.to_f64()

@@ -113,7 +113,16 @@ pub fn split_times(mut g:Glass,c:Reel,t:f64) {
         let y=493.0+r.to_f64()*179.0
         let age=sweep(t,0.02+r.to_f64()*0.13,0.55+r.to_f64()*0.13)
         g.flat(80.0,y-82.0,1760.0,1.4,RULE,1.0)
+        // Keep all values visible while the light moves from import
+        // to encoding, then lands on the memory trade-off.
+        let on=0.12+r.to_f64()*0.97
+        let glow=lift(t,on,on+0.24)*(1.0-lift(t,on+0.79,on+1.13))
+        let warm=tint(AMBER,glow*0.044)
+        let cold=tint(ICE,glow*0.062)
+        g.quad(xy(80.0,y-80.0),xy(1840.0,y-80.0),xy(1840.0,y+93.0),xy(80.0,y+93.0),warm,cold,cold,warm)
+        g.flat(61.0,y-28.0,5.0,66.0,PAPER,glow)
         ink(mut g,c,names[r],83.0,y,50.0,0.0,LIGHT,1.0)
+        ink(mut g,c,names[r],83.0,y,50.0,0.0,PAPER,glow)
         let left=c.stats.runs[0]
         let right=c.stats.runs[1]
         let a=if r==0 {left.fit_s} else if r==1 {left.draw_s} else {left.memory_gib}
@@ -134,7 +143,7 @@ pub fn split_times(mut g:Glass,c:Reel,t:f64) {
 // Media-free card for the repository. The lengths and captions use the
 // same unrounded medians as the edit. No reference frames enter this shot.
 pub fn results(mut g:Glass,c:Reel) {
-    field(mut g,1.7,1.06)
+    surface(mut g,1.7,1.06,false)
     mast(mut g,c,"BLOOP LABS    /    THE JUMP TEST","766 FRAMES    /    4K 30 FPS    /    FOUR CPU CORES")
     let x=462.0
     let y=586.0

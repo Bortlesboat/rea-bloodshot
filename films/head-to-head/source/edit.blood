@@ -7,7 +7,7 @@ priv fn landing(mut g:Glass,c:Reel,i:u64,t:f64,front:bool) {
     let u=lift(t,0.15,2.96)
     let span=2080.0-98.0*u
     if !front {
-        field(mut g,t,0.92)
+        surface(mut g,t,0.92,!c.cover)
         for k in 0..2 {
             let x=68.0+k.to_f64()*904.0
             bezel(mut g,x,227.0,880.0,626.0,accent(k))

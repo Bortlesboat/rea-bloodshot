@@ -23,6 +23,10 @@ uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB f
 
 The second command deliberately alters copies of the measurements and requires the checker to reject them. These checks establish internal consistency. To measure your own machine or check the pictures directly, follow [Reproduce](../films/head-to-head/#reproduce).
 
+### Motion on the data screens
+
+The first portrait export passed its sound and picture checks with four low-motion warnings. The original HD edit had ten. A second lighting pass added a moving reflection to the background and a highlight for each row of stage costs. The displayed values, panel pictures, camera windows and sound were unchanged. The 480 × 270, single-sample preview flagged small areas in the terminal and magnified fill sequence. At 1920 × 1080 with four samples, the 162-frame terminal and 156-frame detail sequences both passed the decoded check with zero warnings.
+
 ## Opening and renderer checks, 30 December 2026
 
 The [opening](../films/two-renders/README.md#render-the-opening) is a separate 14-second film about the test method. It has no source video, benchmark results or imported sound. The [first opening](https://github.com/blooplabs-ai/rea-bloodshot/tree/d1c8cc9c0be5b788c0492eabd537c5f9eed7464e/films/two-renders) uses Bloodshot `f537a73`.
