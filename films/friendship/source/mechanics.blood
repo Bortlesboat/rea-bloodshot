@@ -1,0 +1,216 @@
+namespace film
+
+// The shade and base have independent pivots. The two sides of each
+// pantograph share a joint axis, so their pins stay in place during turns.
+priv fn foot(mut b:Board,k:Pose,c:Coat,d:f64,post:P) {
+    let s=c.foot
+    let u=at(cos(k.bank),sin(k.bank))
+    let v=u.right()
+    let base=k.foot.delta(v.by(0.235*c.height))
+    let center=base.delta(v.by(if s>=55.0 {0.53*c.height} else {0.46*c.height}))
+    let color=srgb(c.sole)
+    let ring=srgb(c.band)
+    let r=v.by(c.height*0.25)
+    b.ring(base,u.by(s),r,0.0,1.0,gain(ring,0.38*d),gain(ring,0.59*d),52)
+    let a=base.add(u.by(s))
+    let m=base.add(u.by(s*0.92)).delta(v.by(0.21*c.height))
+    let h=center.add(u.by(s*0.86))
+    let dark=gain(ring,0.57*d)
+    let edge=gain(color,0.72*d)
+    let top=gain(color,1.26*d)
+    for i in 1..49 {
+        let w=i.to_f64()*PI/48.0
+        let x=u.by(s*cos(w))
+        let y=v.by(sin(w)*c.height*0.24)
+        let e=base.add(x).add(y)
+        let line=base.add(x.by(0.965)).add(y).delta(v.by(0.21*c.height))
+        let q=center.add(x.by(0.86)).add(y)
+        let spec=std.f64.exp(-42.0*(cos(w)+0.21)*(cos(w)+0.21))
+        let bend=0.40+0.6*sin(w)+spec*0.37
+        let low=gain(ring,d*bend)
+        let med=gain(color,d*bend)
+        let hi=gain(color,d*(0.86+bend*0.31))
+        b.quad(a,e,line,m,dark,low,low,dark)
+        b.quad(m,line,q,h,edge,med,hi,top)
+        a=e
+        m=line
+        h=q
+        dark=low
+        edge=med
+        top=hi
+    }
+    b.ring(center,u.by(s),v.by(c.height*0.267),0.0,0.87,
+        gain(light(color,srgb(0xfffef6),0.16),d),gain(color,0.94*d),48)
+    let stem=k.foot.delta(v.by(c.height*0.94))
+    b.ring(stem,u.by(s*0.168),v.by(c.height*0.122),0.0,1.0,
+        gain(ring,0.6*d),gain(color,0.92*d),28)
+    let plate_width=if s>=55.0 {s*0.76} else {s*0.66}
+    let bright=light(color,srgb(0xfffcfc),0.19)
+    b.ring(center.delta(v.by(0.108*c.height)),u.by(plate_width),v.by(0.18*c.height),0.0,1.0,
+        gain(bright,1.07*d),gain(color,0.91*d),48)
+    b.bar(center.delta(v.by(c.height*0.18)),post,c.shaft*1.60,gain(srgb(c.support),d))
+    b.bar(stem.delta(u.by(c.shaft)),stem.add(u.by(c.shaft)),c.shaft*0.4,gain(color,d))
+    b.ring(center.delta(u.by(s*0.2)),u.by(s*0.32),v.by(1.5),0.0,1.0,
+        translucent(0xfffcf3,0.69*d),translucent(0xfffcf3,0.0),32)
+    b.ring(center.add(u.by(s*0.55)),u.by(s*0.04),v.by(1.1),0.0,1.0,
+        translucent(0xffffff,0.85*d),translucent(0xffffff,0.1*d),14)
+}
+priv fn pin(mut b:Board,p:P,r:f64,d:f64) {
+    b.oval(p,r*1.05,r,gain(srgb(0x403d39),d))
+    b.oval(p,r*0.78,r*0.71,gain(srgb(0x9e9b97),d))
+    b.oval(p.add(at(-0.24*r,-0.31*r)),r*0.47,r*0.36,gain(srgb(0xe3e2dc),d))
+    b.line(p.add(at(-0.42*r,0.26*r)),p.add(at(0.32*r,-0.21*r)),r*0.25,gain(srgb(0x38383d),d))
+}
+priv fn spring(mut b:Board,start:P,end:P,r:f64,d:f64) {
+    let dir=end.delta(start).normal()
+    let step=dir.right().by(r)
+    b.line(start,end,r*1.51,gain(srgb(0x464747),d))
+    let n=std.num.max(8u64,std.num.min(24u64,(end.delta(start).size()/2.4).round().to_u64()))
+    for i in 0..n {
+        let a=near(start,end,i.to_f64()/n.to_f64())
+        let v=a.delta(step).delta(dir.by(0.81))
+        let w=a.add(step).add(dir.by(0.81))
+        b.line(v,w,1.93,gain(srgb(0x505258),d))
+        b.line(v,near(v,w,0.78),1.1,gain(srgb(0xd8d4d5),d))
+        b.line(near(v,w,0.20),near(v,w,0.51),0.89,gain(srgb(0xf8f9f8),d))
+    }
+}
+priv fn plate(mut b:Board,p:P,a:P,c:P,ink:ui.Color) {
+    let x=p.add(a).add(c)
+    let y=p.add(a).delta(c)
+    let z=p.delta(a).delta(c)
+    let e=p.delta(a).add(c)
+    b.flat(x,y,z,e,ink)
+    b.line(z,e,1.3,gain(ink,1.41))
+}
+
+priv fn hinge(mut b:Board,p:P,h:P,f:P,id:u64,c:Coat,d:f64) {
+    let lower=h.delta(p).normal()
+    let upper=f.delta(h).normal()
+    let wide=id==0 || id==4 || id==5 || id==6 || id==3
+    let stem=c.shaft
+    let joint=srgb(c.support)
+    let metal=gain(srgb(c.beam),d)
+    let side=if f.x>=p.x {1.0} else {-1.0}
+    let u=if wide {near(lower.right().by(stem*1.58),at(stem*1.97,-stem*0.55),0.50)} else {lower.right().by(side*stem*1.07)}
+    let v=if wide {upper.right().by(1.45*stem)} else {upper.right().by(0.8*side*stem)}
+    let q=near(h,f,if id==4 {0.53} else if wide {0.45} else {0.29})
+    let offset=if wide {near(v,u,0.36)} else {v}
+    for k in [-1.0f64,1.0] {
+        let dist=u.by(k)
+        let offs=offset.by(k)
+        let a=p.add(dist)
+        let e=h.add(dist)
+        let g=h.add(offs)
+        let j=f.add(offs.by(0.43))
+        let body=gain(metal,if k<0.0 {0.68} else {1.03})
+        b.bar(a,e,stem*(if id==4 {1.3} else {1.0}),body)
+        if wide {
+            b.bar(e,q.add(offs),stem*0.82,body)
+            b.bar(q.add(offs),j,stem*0.8,body)
+        } else {
+            b.bar(g,j,stem*0.99,body)
+        }
+    }
+    b.bar(p.delta(u),p.add(u),stem*1.07,gain(joint,0.85*d))
+    b.bar(f.delta(v.by(0.49)),f.add(v.by(0.49)),stem,gain(joint,0.91*d))
+    if id==4 {
+        b.oval(h,stem*2.24,stem*2.32,gain(joint,0.84*d))
+        b.oval(h.add(at(-1.8,-1.5)),stem*2.02,stem*2.1,gain(joint,1.02*d))
+        b.oval(q,stem*1.94,stem*2.03,gain(joint,d))
+        b.oval(p,stem*0.92,stem*0.91,gain(joint,0.92*d))
+    } else {
+        b.bar(h.delta(u),h.add(u),stem*1.12,gain(joint,d))
+        if !wide {
+            plate(mut b,h,lower.by(stem*0.91),u.by(1.14),gain(joint,0.93*d))
+            b.bar(h.delta(v),h.add(v),stem*1.1,gain(joint,0.84*d))
+        } else {
+            b.bar(h.delta(u),q.delta(offset),stem*0.81,gain(joint,1.07*d))
+            b.bar(q.delta(offset),q.add(offset),stem*0.9,gain(joint,0.96*d))
+            plate(mut b,h,lower.by(stem*0.74),u.by(0.65),gain(joint,0.91*d))
+        }
+    }
+    let join=gain(srgb(0x878987),d)
+    if wide {
+        let start=near(h.delta(u),q.delta(offset),0.64)
+        let end=near(h.add(u),q.add(offset),0.59)
+        b.bar(start.delta(offset.by(0.37)),start,2.0,join)
+        spring(mut b,start.delta(offset.by(0.35)),end,stem*0.41,d)
+        if id==0 || id==5 || id==3 {
+            let left=near(h,p,0.27)
+            let right=near(h,p,0.79)
+            spring(mut b,left.add(u.by(0.83)),right.add(u.by(1.44)),stem*0.29,d)
+            b.bar(right.add(u.by(1.44)),right.add(u.by(0.93)),stem*0.54,join)
+        }
+    } else {
+        let a=near(h,f,0.06).delta(v.by(1.3))
+        let e=near(h,f,0.53).add(v.by(1.23))
+        b.bar(a,a.add(v.by(0.56)),stem*0.44,join)
+        spring(mut b,a,e,stem*0.335,d)
+        for k in [-1.0f64,1.0] {
+            let r=u.by(k*1.31)
+            spring(mut b,near(p,h,0.18).add(r),near(p,h,0.62).add(r),stem*0.28,d)
+        }
+    }
+    for k in [-1.0f64,1.0] {
+        pin(mut b,p.add(u.by(k)),stem*0.33,d)
+        pin(mut b,h.add(u.by(k)),stem*0.35,d)
+        if wide {pin(mut b,q.add(offset.by(k)),stem*0.33,d)}
+    }
+    pin(mut b,p,stem*0.42,d)
+    if !wide {pin(mut b,h,stem*0.39,d)}
+    pin(mut b,f,stem*0.48,d)
+}
+
+pub fn actor(mut b:Board,r:SetRig,id:u64,t:f64) {
+    if t<r.keys.tracks[id][0][0] {return}
+    let k=pose(r.keys.tracks[id],t)
+    let c=coat(id)
+    let l=reflector(k,c.radius)
+    let base=k.foot.delta(at(0.0,c.height+15.6).twist(k.bank))
+    let top=l.point(0.0,0.0,-0.87).add(at(0.0,0.63*c.radius))
+    let d=(0.004+0.996*dim(t)*dim(t))*power(t)
+    foot(mut b,k,c,d,base)
+    hinge(mut b,base,k.elbow,top,id,c,d)
+    let socket=l.point(0.0,0.0,-0.82).add(at(0.0,c.radius*0.15))
+    b.bar(top,socket,c.shaft*0.7,gain(srgb(0x938d86),d))
+    shade(mut b,r.lamps[id],k,id,t,d)
+    if l.z< -0.36 {
+        b.bar(top,l.point(0.0,0.0,-0.88).add(at(0.0,c.radius*0.31)),c.shaft*0.58,gain(srgb(c.support),d))
+    }
+}
+pub fn ground(id:u64,t:f64)->f64 {
+    if id==0 {return if t<166.0 {582.0} else {573.0}}
+    if id==1 {return 581.0}
+    if id==2 {return 566.0}
+    if id==3 {return 577.0}
+    if id==4 {return 580.0}
+    if id==5 {return 557.0}
+    563.0
+}
+pub fn light_floor(mut b:Board,keys:Keys,t:f64) {
+    for id in 0..7 {
+        if t<keys.tracks[id][0][0]-4.0 {continue}
+        let p=pose(keys.tracks[id],t)
+        let floor=ground(id,t)
+        let size=coat(id)
+        let z=std.num.max(0.0,floor-p.foot.y)
+        let dark=dim(t)
+        let k=limit(1.0-z/345.0)
+        let x=p.foot.x
+        let near=floor-3.2
+        b.glow(at(x+47.0,near-1.7),size.foot*2.9+z*0.3,9.2+z*0.083,
+            translucent(0x11162c,0.17*k*dark))
+        b.glow(at(x,near),size.foot*1.54+z*0.29,6.0+z*0.093,translucent(0x0b1124,0.43*k*k*dark))
+        if z<15.0 {b.oval(at(x,near+0.5),size.foot*1.039,3.4,translucent(0x131822,0.34*dark*(1.0-z/15.0)))}
+        let v=p.look()
+        let advance=std.num.min(266.0,(floor-p.head.y)/std.num.max(0.45,v.y))
+        let where=if id==0 && t>=257.0 && t<=267.0 {blend(695.0,537.0,phase(t,257.0,263.0))} else {p.head.x+v.x*advance}
+        let focus=limit(0.14+1.6*v.y)
+        let strength=if id==0 {focus*0.6} else {focus*0.14}
+        let q=strength*power(t)
+        b.glow(at(where,floor-4.0),178.0,17.0,translucent(0xa4cdff,0.51*q))
+        b.glow(at(where,floor-4.0),123.0,7.1,translucent(0xd0f2ff,q))
+        b.glow(at(where,floor-4.0),58.0,4.1,translucent(0xffffff,q*0.9))
+    }
+}

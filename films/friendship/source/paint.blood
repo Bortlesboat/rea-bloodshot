@@ -1,0 +1,123 @@
+namespace film
+
+pub fn srgb(color:u32)->ui.Color {ui.Color.from_rgb(color,1.0)}
+pub fn translucent(color:u32,w:f64)->ui.Color {ui.Color.from_rgb(color,limit(w).to_f32())}
+pub fn gain(c:ui.Color,w:f64)->ui.Color {
+    let z=std.num.max(0.0,w).to_f32()
+    ui.Color {r:std.num.min(1.0,c.r*z),g:std.num.min(1.0,c.g*z),b:std.num.min(1.0,c.b*z),a:c.a}
+}
+pub fn fade(c:ui.Color,w:f64)->ui.Color {
+    ui.Color {r:c.r,g:c.g,b:c.b,a:c.a*limit(w).to_f32()}
+}
+pub fn light(a:ui.Color,b:ui.Color,t:f64)->ui.Color {
+    let v=limit(t).to_f32()
+    ui.Color {r:a.r+(b.r-a.r)*v,g:a.g+(b.g-a.g)*v,b:a.b+(b.b-a.b)*v,a:a.a+(b.a-a.a)*v}
+}
+pub struct Board {
+    pub s:f64
+    pub bias:P
+    pub data:Vec<ui.engine.TriInst>
+}
+
+pub fn Board.face(mut b:Board,a:P,c:P,d:P,l:ui.Color,m:ui.Color,n:ui.Color) {
+    let u=b.bias
+    b.data.push(ui.engine.tri_inst((a.x*b.s+u.x).to_f32(),(a.y*b.s+u.y).to_f32(),
+        (c.x*b.s+u.x).to_f32(),(c.y*b.s+u.y).to_f32(),(d.x*b.s+u.x).to_f32(),(d.y*b.s+u.y).to_f32(),
+        l,m,n,1.0,ui.engine.NO_CLIP,56u32))
+}
+pub fn Board.quad(mut b:Board,a:P,c:P,d:P,e:P,l:ui.Color,m:ui.Color,n:ui.Color,o:ui.Color) {
+    b.face(a,c,d,l,m,n)
+    b.face(d,e,a,n,o,l)
+}
+pub fn Board.flat(mut b:Board,a:P,c:P,d:P,e:P,col:ui.Color) {
+    b.quad(a,c,d,e,col,col,col,col)
+}
+pub fn Board.line(mut b:Board,a:P,d:P,w:f64,col:ui.Color) {
+    let e=d.delta(a).normal().right().by(w*0.5)
+    b.flat(a.add(e),d.add(e),d.delta(e),a.delta(e),col)
+}
+pub fn Board.ring(mut b:Board,center:P,x:P,y:P,inside:f64,outside:f64,inner:ui.Color,outer:ui.Color,n:u64) {
+    let old=x
+    for i in 1..(n+1) {
+        let a=i.to_f64()*(PI*2.0)/n.to_f64()
+        let edge=x.by(cos(a)).add(y.by(sin(a)))
+        if inside==0.0 {
+            b.face(center,center.add(old.by(outside)),center.add(edge.by(outside)),inner,outer,outer)
+        } else {
+            b.quad(center.add(old.by(inside)),center.add(old.by(outside)),center.add(edge.by(outside)),
+                center.add(edge.by(inside)),inner,outer,outer,inner)
+        }
+        old=edge
+    }
+}
+pub fn Board.oval(mut b:Board,c:P,w:f64,h:f64,col:ui.Color) {
+    let n=if w<5.0 {12u64} else if w<22.0 {28u64} else {60u64}
+    b.ring(c,at(w,0.0),at(0.0,h),0.0,1.0,col,col,n)
+}
+pub fn Board.glow(mut b:Board,c:P,w:f64,h:f64,col:ui.Color) {
+    if col.a<0.0001 || w<=0.0 || h<=0.0 {return}
+    b.ring(c,at(w,0.0),at(0.0,h),0.0,1.0,fade(col,0.55),fade(col,0.0),36)
+    b.ring(c,at(w,0.0),at(0.0,h),0.0,0.58,fade(col,0.60),fade(col,0.0),36)
+}
+pub fn Board.bar(mut b:Board,a:P,c:P,width:f64,col:ui.Color) {
+    let dir=c.delta(a).normal()
+    let w=dir.right().by(width)
+    let h=if w.y>0.0 {w} else {w.by(-1.0)}
+    let lo=gain(col,0.40)
+    let hi=light(col,srgb(0xfffbf3),0.15*limit(2.2*(col.r+col.g+col.b).to_f64()))
+    let x=h.by(0.54)
+    let y=h.by(0.31)
+    b.quad(a.delta(x),c.delta(x),c.delta(y),a.delta(y),hi,hi,col,col)
+    b.quad(a.delta(y),c.delta(y),c.add(y),a.add(y),col,col,gain(col,0.78),gain(col,0.78))
+    b.quad(a.add(y),c.add(y),c.add(x),a.add(x),lo,lo,lo,lo)
+}
+priv fn swatch(set:Set,i:u64,lights:f64)->ui.Color {
+    let p=set.swatches[i]
+    gain(ui.Color.srgb(p[0].to_u8(),p[1].to_u8(),p[2].to_u8(),1.0),lights)
+}
+pub fn room(mut b:Board,set:Set,t:f64) {
+    let on=dim(t)
+    let l=on*on
+    let nx=set.x.len()
+    if l>0.00001 {
+        for j in 1..set.y.len() {
+            for i in 1..nx {
+                let k=j*nx+i
+                let x0=if i==1 {-1.0} else {set.x[i-1]}
+                let x1=if i+1==nx {1601.0} else {set.x[i]}
+                let y0=if j==1 {-1.0} else {set.y[j-1]}
+                let y1=if j+1==set.y.len() {901.0} else {set.y[j]}
+                b.quad(at(x0,y0),at(x1,y0),at(x1,y1),at(x0,y1),
+                    swatch(set,k-1-nx,l),swatch(set,k-nx,l),swatch(set,k,l),swatch(set,k-1,l))
+            }
+        }
+    }
+    b.glow(at(520.0,601.0),815.0,99.0,translucent(0x657ba9,(1.0-l)*power(t)*0.47))
+    if l>0.02 {
+        for x in [282.0f64,510.0,741.0,1015.0,1260.0] {
+            let span=if x==510.0 {limit((570.0-top(t))/105.0)} else {1.0}
+            let c=translucent(0x000509,0.16*span)
+            b.quad(at(x-30.0,568.8),at(x+30.0,568.8),at(x+130.0,564.5),at(x+82.0,564.5),
+                c,c,fade(c,0.07),fade(c,0.12))
+            b.glow(at(x+40.0,568.0),95.0,4.3,fade(c,0.42))
+        }
+    }
+}
+pub fn type_layer(mut b:Board,s:Set,t:f64,k:Pose) {
+    let color=gain(srgb(0x0b0c0e),dim(t)*dim(t))
+    for j in 0..6 {
+        if j==1 && t>=240.0 {
+            b.flat(at(444.6,568.9),at(575.3,568.9),at(575.3,570.45),at(444.6,570.45),color)
+            continue
+        }
+        let y=if j==1 {landing(t,k)} else {465.62}
+        let ky=(570.25-y)/104.63
+        let kx=if j==1 {1.0+1.55*(1.0-ky)*(1.0-ky)} else {1.0}
+        for item in s.ink[j] {
+            let a=570.25-(570.25-item[1])*ky
+            let d=570.25-(570.25-item[4])*ky
+            b.flat(at(510.0+(item[0]-510.0)*kx,a),at(510.0+(item[2]-510.0)*kx,a),
+                at(510.0+(item[3]-510.0)*kx,d),at(510.0+(item[5]-510.0)*kx,d),color)
+        }
+    }
+}

@@ -1,0 +1,142 @@
+namespace film
+
+pub const PI:f64=3.141592653589793
+pub const DEG:f64=PI/180.0
+pub fn cos(x:f64)->f64 {std.f64.cos(x)}
+pub fn sin(x:f64)->f64 {std.f64.sin(x)}
+pub fn limit(t:f64)->f64 {std.num.min(1.0,std.num.max(0.0,t))}
+pub fn phase(t:f64,a:f64,b:f64)->f64 {limit((t-a)/(b-a))}
+pub fn ease(t:f64,a:f64,b:f64)->f64 {
+    let v=phase(t,a,b)
+    v*v*(3.0-2.0*v)
+}
+pub fn blend(a:f64,b:f64,t:f64)->f64 {a+(b-a)*t}
+
+@derive(Copy)
+pub struct P {pub x:f64,pub y:f64}
+pub fn at(x:f64,y:f64)->P {P{x,y}}
+pub fn P.add(p:P,v:P)->P {at(p.x+v.x,p.y+v.y)}
+pub fn P.delta(p:P,q:P)->P {at(p.x-q.x,p.y-q.y)}
+pub fn P.by(p:P,s:f64)->P {at(p.x*s,p.y*s)}
+pub fn P.right(p:P)->P {at(-p.y,p.x)}
+pub fn P.size(p:P)->f64 {std.f64.sqrt(p.x*p.x+p.y*p.y)}
+pub fn P.normal(p:P)->P {p.by(1.0/std.num.max(0.0001,p.size()))}
+pub fn P.twist(p:P,a:f64)->P {at(cos(a)*p.x-sin(a)*p.y,sin(a)*p.x+cos(a)*p.y)}
+pub fn near(a:P,b:P,t:f64)->P {at(blend(a.x,b.x,t),blend(a.y,b.y,t))}
+
+@derive(std.Json)
+pub struct Keys {
+    pub ticks:u64
+    pub rate:u64
+    pub tracks:Vec<Vec<Vec<f64>>>
+}
+@derive(std.Json)
+pub struct Set {
+    pub x:Vec<f64>
+    pub y:Vec<f64>
+    pub swatches:Vec<Vec<u64>>
+    pub ink:Vec<Vec<Vec<f64>>>
+}
+
+pub fn checked(k:Keys,s:Set) fails {bloodshot.Error} {
+    if k.rate!=30 || k.ticks!=766 || k.tracks.len()!=7 || s.x.len()<2 || s.y.len()<2 ||
+        s.ink.len()!=6 || s.x.len()*s.y.len()!=s.swatches.len() {
+        fail bloodshot.err(.Verify,"wrong timing or set layout")
+    }
+    for c in s.swatches {
+        if c.len()!=3 {fail bloodshot.err(.Verify,"incomplete swatch")}
+        for v in c {if v>255 {fail bloodshot.err(.Verify,"invalid swatch")}}
+    }
+    for letter in s.ink {
+        if letter.is_empty() {fail bloodshot.err(.Verify,"missing outline")}
+        for quad in letter {
+            if quad.len()!=6 {fail bloodshot.err(.Verify,"bad outline segment")}
+        }
+    }
+    for rows in k.tracks {
+        let last= -1.0
+        for row in rows {
+            if row.len()!=10 || row[0]<=last || row[0]<0.0 || row[0]!=std.f64.floor(row[0]) {
+                fail bloodshot.err(.Verify,"expected one ordered pose per key")
+            }
+            last=row[0]
+        }
+        if rows.len()<2 || last!=765.0 {fail bloodshot.err(.Verify,"truncated performance")}
+    }
+}
+
+// A monotone cubic tangent vanishes at contact, at a held key and on
+// reversal. The weighted harmonic mean handles unequal distances in time.
+priv fn tangent(a:[f64],b:[f64],c:[f64],j:u64)->f64 {
+    let l=b[0]-a[0]
+    let r=c[0]-b[0]
+    if l<=0.0 || r<=0.0 {return 0.0}
+    let u=(b[j]-a[j])/l
+    let v=(c[j]-b[j])/r
+    if u*v<=0.0 {return 0.0}
+    3.0*(l+r)/((2.0*r+l)/u+(2.0*l+r)/v)
+}
+pub fn coordinate(track:[Vec<f64>],i:u64,j:u64,t:f64)->f64 {
+    let a=if i>0 {i-1} else {0u64}
+    let b=std.num.min(i+2,track.len()-1)
+    let h=track[i+1][0]-track[i][0]
+    let u=limit((t-track[i][0])/h)
+    let p=tangent(track[a],track[i],track[i+1],j)
+    let q=tangent(track[i],track[i+1],track[b],j)
+    blend(track[i][j],track[i+1][j],u*u*(3.0-2.0*u))+h*u*(1.0-u)*((1.0-u)*p-u*q)
+}
+
+@derive(Copy)
+pub struct Pose {
+    pub foot:P
+    pub bank:f64
+    pub elbow:P
+    pub head:P
+    pub yaw:f64
+    pub pitch:f64
+}
+pub fn pose(track:[Vec<f64>],t:f64)->Pose {
+    let i=0u64
+    while i+2<track.len() && t>=track[i+1][0] {i+=1}
+    Pose {foot:at(coordinate(track,i,1,t),coordinate(track,i,2,t)),bank:coordinate(track,i,3,t)*DEG,
+        elbow:at(coordinate(track,i,4,t),coordinate(track,i,5,t)),head:at(coordinate(track,i,6,t),coordinate(track,i,7,t)),
+        yaw:coordinate(track,i,8,t)*DEG,pitch:coordinate(track,i,9,t)*DEG}
+}
+pub fn Pose.look(k:Pose)->P {at(sin(k.yaw)*cos(k.pitch),sin(k.pitch))}
+pub fn Pose.depth(k:Pose)->f64 {cos(k.yaw)*cos(k.pitch)}
+
+// Compressions are measured at the contacting surface, independent of
+// shading, so the bottom of the letter cannot lift off the stage.
+pub fn top(t:f64)->f64 {
+    let stop=465.62
+    if t<173.0 {return stop}
+    if t<178.0 {return std.num.min(480.0,stop+14.38*ease(t,173.0,174.5))-3.0*ease(t,175.0,178.0)}
+    if t<187.0 {return 477.0-26.0*ease(t,178.0,179.0)+15.0*ease(t,179.0,182.0)}
+    if t<193.0 {return 466.0+36.0*ease(t,187.0,189.0)-7.0*ease(t,191.0,193.0)}
+    if t<201.0 {return 495.0-56.0*ease(t,193.0,195.0)+39.0*ease(t,195.0,198.0)-16.0*ease(t,198.0,201.0)}
+    if t<208.0 {return 462.0+57.0*ease(t,201.0,204.0)-12.0*ease(t,206.0,208.0)}
+    if t<217.0 {return 507.0-73.0*ease(t,208.0,210.0)+43.0*ease(t,210.0,213.0)}
+    if t<224.0 {return 477.0+70.0*ease(t,217.0,219.5)-6.0*ease(t,221.0,224.0)}
+    if t<239.0 {return 541.0-113.0*ease(t,224.0,226.0)+62.0*ease(t,226.0,229.0)
+        -32.0*ease(t,230.0,232.0)+18.0*ease(t,232.0,235.0)-10.0*ease(t,235.0,238.0)}
+    466.0+103.0*ease(t,239.0,240.0)
+}
+pub fn landing(t:f64,k:Pose)->f64 {
+    if (t>=173.0 && t<178.0) || (t>=188.0 && t<193.0) ||
+        (t>=202.0 && t<208.0) || (t>=218.0 && t<224.0) {
+        let touch=k.foot.y+(510.0-k.foot.x)*sin(k.bank)
+        return std.num.min(top(t),touch-1.3)
+    }
+    top(t)
+}
+pub fn dim(t:f64)->f64 {
+    1.0-0.31*phase(t,675.0,691.0)-0.69*phase(t,686.0,702.0)
+}
+pub fn power(t:f64)->f64 {1.0-phase(t,719.0,724.0)}
+pub fn dissolve(t:f64)->f64 {phase(t,3.0,17.0)}
+
+test "contacts never overshoot a hold" {
+    let tr:Vec<Vec<f64>>=[[0.0,3.0],[1.0,7.0],[8.0,7.0],[11.0,1.0]]
+    for i in 0..71u64 {assert coordinate(tr,1,1,1.0+i.to_f64()*0.1)==7.0}
+    assert top(239.0)<470.0 && top(240.0)==569.0 && dim(704.0).abs()<0.001
+}

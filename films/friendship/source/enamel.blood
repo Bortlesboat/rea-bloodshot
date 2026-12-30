@@ -1,0 +1,157 @@
+namespace film
+
+@derive(Copy)
+pub struct Coat {
+    pub radius:f64
+    pub foot:f64
+    pub height:f64
+    pub shade:u32
+    pub beam:u32
+    pub support:u32
+    pub sole:u32
+    pub band:u32
+    pub shaft:f64
+}
+pub fn coat(id:u64)->Coat {
+    if id==1 {return Coat {radius:51.5,foot:57.2,height:18.5,shade:0xf42723,beam:0xf11b16,support:0xbc1c17,sole:0xe32620,band:0xb61a16,shaft:8.9}}
+    if id==2 {return Coat {radius:47.5,foot:58.0,height:21.0,shade:0x508ee0,beam:0x3576c8,support:0x161c28,sole:0x386cba,band:0x071632,shaft:7.5}}
+    if id==3 {return Coat {radius:27.0,foot:31.0,height:13.0,shade:0x79dcfa,beam:0x83c4e1,support:0x929cac,sole:0x83d8f4,band:0xb6c2cc,shaft:5.5}}
+    if id==4 {return Coat {radius:42.0,foot:53.2,height:20.0,shade:0xd47eb8,beam:0xc77aaf,support:0x97b642,sole:0xe888c7,band:0x9fcc3e,shaft:8.0}}
+    if id==5 {return Coat {radius:36.0,foot:48.0,height:15.5,shade:0xee271e,beam:0xe33226,support:0x9c958e,sole:0xf92920,band:0xf8f6f7,shaft:6.6}}
+    if id==6 {return Coat {radius:34.0,foot:49.0,height:16.0,shade:0x2aca28,beam:0x32b515,support:0x316cb5,sole:0x4ada2b,band:0x27bd2a,shaft:6.9}}
+    Coat {radius:34.5,foot:47.5,height:17.0,shade:0xb3b1a9,beam:0x93918d,support:0x706d6c,sole:0xb6b2ac,band:0x75736c,shaft:6.1}
+}
+
+// Unit vector along the swivel projected onto the film gate and the two
+// foreshortened radial directions. Depth points towards the audience.
+@derive(Copy)
+pub struct Lens {
+    pub u:P
+    pub v:P
+    pub axis:P
+    pub z:f64
+    pub r:f64
+    pub eye:P
+}
+pub fn reflector(p:Pose,r:f64)->Lens {
+    let n=p.look()
+    let u=if n.size()>0.00001 {n.normal()} else {at(1.0,0.0)}
+    Lens {u,v:u.right(),axis:n,z:p.depth(),r,eye:p.head}
+}
+pub fn Lens.point(l:Lens,x:f64,y:f64,h:f64)->P {
+    l.eye.add(l.u.by(x*l.z*l.r)).add(l.v.by(y*l.r)).add(l.axis.by(h*l.r))
+}
+
+priv fn sq(a:f64)->f64 {a*a}
+priv fn surface(n:bloodshot.V3,l:Lens,ink:ui.Color,white:f64)->ui.Color {
+    let side=l.axis.size()
+    let xx=n.x.to_f64()
+    let yy=n.y.to_f64()
+    let zz=n.z.to_f64()
+    let normal=l.u.by(xx*l.z+zz*side).add(l.v.by(yy))
+    let face=limit(-xx*side+zz*l.z)
+    let d=limit(0.06-0.29*normal.x-0.84*normal.y+0.38*face)
+    let edge=sq(1.0-face)
+    let base=0.27+0.68*d+0.16*edge+0.13*limit(normal.x-0.27*normal.y)
+    let strip=std.f64.exp(-12.0*sq(normal.x+0.145)-68.0*sq(normal.y+0.59)-17.0*sq(face-0.829))
+    let rim=std.f64.exp(-42.0*sq(normal.x-0.5)-24.0*sq(normal.y+0.82)-6.0*sq(face-0.26))
+    let silk=std.f64.exp(-5.5*sq(normal.x+0.32)-15.0*sq(normal.y+0.19)-4.6*sq(face-0.8))
+    let silver=0.012+0.045*d+0.065*edge+0.73*strip+0.37*rim+0.058*silk
+    let paint=light(gain(ink,base),srgb(0xfffcf4),silver*white)
+    light(paint,srgb(0x506088),0.16*limit(normal.y))
+}
+
+priv fn hardware(mut b:Board,l:Lens,ink:ui.Color,d:f64) {
+    if l.z>= -0.004 {return}
+    let a=l.u.by(l.r*l.z)
+    let v=l.v.by(l.r)
+    let center=l.point(0.0,0.0,-1.227)
+    b.ring(center,a,v,0.0,0.31,gain(ink,0.6*d),gain(ink,0.98*d),36)
+    b.ring(center,a,v,0.158,0.205,gain(srgb(0x555458),d),gain(srgb(0xd9d7cf),d),28)
+    b.ring(center,a,v,0.0,0.125,gain(srgb(0x38383a),d),gain(srgb(0x76716b),d),28)
+    b.bar(center,l.point(0.0,0.0,-1.39),0.078*l.r,gain(srgb(0xc7c3be),d))
+}
+priv fn vents(mut b:Board,l:Lens,id:u64,v:f64) {
+    if id!=0 && id!=1 && id!=5 && id!=4 {return}
+    let n=if id==4 {16u64} else {14u64}
+    for j in 0..n {
+        let a=2.0*PI*j.to_f64()/n.to_f64()
+        let s=cos(a)
+        let d= -s*l.axis.size()
+        if d<0.125 {continue}
+        let r=if id==0 {0.302} else if id==4 {0.436} else {0.4}
+        let start=if id==4 {-0.49} else {-1.042}
+        let stop=if id==4 {-0.43} else if id==1 {-0.78} else {-0.67}
+        let u=l.point(s*r,sin(a)*r,start)
+        let w=l.point(s*r,sin(a)*r,stop)
+        let h=if id==0 {1.4} else if id==1 {3.8} else {2.45}
+        b.line(u,w,h*d+0.7,gain(srgb(0x51494c),v))
+        b.line(u.add(at(0.25,0.42)),w,h*d,gain(srgb(0xfff8ea),v))
+    }
+}
+
+priv fn lit(mut b:Board,l:Lens,id:u64,t:f64,ink:ui.Color) {
+    let center=l.point(0.0,0.0,0.815)
+    let a=l.u.by(l.z*l.r)
+    let v=l.v.by(l.r)
+    let r=if id==0 {0.967} else if id==2 {0.92} else {0.94}
+    let hot=power(t)
+    let level=hot*hot
+    let milk=light(srgb(0x913822),srgb(0xe3e0db),ease(hot,0.50,1.0))
+    let glass=light(srgb(0xff8927),srgb(0xfffefe),ease(hot,0.41,0.93))
+    let inside=gain(milk,level*0.963)
+    b.ring(center,a,v,0.0,1.002,gain(ink,1.04),gain(ink,0.54),64)
+    b.ring(center,a,v,r,1.0,gain(ink,0.62),gain(ink,1.14),64)
+    b.ring(center,a,v,0.0,r*0.8,inside,gain(inside,0.965),64)
+    b.ring(center,a,v,r*0.8,r, gain(inside,0.965),gain(inside,0.85),64)
+    let size=if id==3 {0.615} else if id==4 {0.356} else if id==0 {0.406} else {0.435}
+    // The bulb lies below the rim. Its visible disk disappears behind
+    // the near lip continuously as the shade swings into profile.
+    let shift=std.num.min(0.73,l.axis.size()*0.43/std.num.max(0.01,l.z))
+    let bulb=center.delta(a.by(shift))
+    let w=std.num.min(std.num.max(0.01,r-shift)*l.z,size)
+    b.ring(bulb,l.u.by(w*l.r),l.v.by(size*l.r),0.0,1.0,gain(glass,level),gain(glass,level*0.98),52)
+    b.glow(bulb,0.74*l.r*l.z,0.76*l.r,translucent(0xfffdf3,0.23*level))
+    if id==4 {
+        for i in 0..12 {
+            let x=i.to_f64()*PI/6.0
+            let p=center.add(a.by(0.48*cos(x))).add(v.by(0.48*sin(x)))
+            b.oval(p,1.3*l.z,1.6,gain(srgb(0xb480aa),level))
+        }
+        for dir in [-1.0f64,1.0] {
+            let p=bulb.add(a.by(dir*0.118))
+            b.ring(p,a.by(0.078),v.by(0.164),0.0,1.0,gain(srgb(0xb8aeb6),level),gain(srgb(0xd5cece),level),20)
+        }
+    }
+}
+
+// Project the evaluated Baku surfaces. Each enamel band is single-sided.
+// Draw the rear collar before the wider bands when the mouth faces us.
+pub fn shade(mut b:Board,mesh:bloodshot.Mesh3D,p:Pose,id:u64,t:f64,d:f64) {
+    let c=coat(id)
+    let l=reflector(p,c.radius)
+    let ink=srgb(c.shade)
+    let points=Vec.with_capacity<P>(mesh.positions.len())
+    let colors=Vec.with_capacity<ui.Color>(mesh.positions.len())
+    for i in 0..mesh.positions.len() {
+        let v=mesh.positions[i]
+        let color=surface(mesh.normals[i],l,ink,if id==0 {1.23} else {0.53})
+        points.push(l.point(v.x.to_f64(),v.y.to_f64(),v.z.to_f64()))
+        colors.push(gain(color,d))
+    }
+    let count=mesh.indices.len()/3
+    for j in 0..count {
+        let i=if l.z>=0.0 {3*j} else {3*(count-1-j)}
+        let a=mesh.indices[i].to_u64()
+        let c0=mesh.indices[i+1].to_u64()
+        let e=mesh.indices[i+2].to_u64()
+        let u=points[c0].delta(points[a])
+        let v=points[e].delta(points[a])
+        if u.x*v.y>u.y*v.x {
+            b.face(points[a],points[c0],points[e],colors[a],colors[c0],colors[e])
+        }
+    }
+    vents(mut b,l,id,d)
+    hardware(mut b,l,ink,d)
+    if l.z>0.0 {lit(mut b,l,id,t,gain(ink,d))}
+}

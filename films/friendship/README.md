@@ -21,3 +21,25 @@ The drawing space measures 1600 by 900 with its origin at top left. Keep the yaw
 ## How to read the results
 
 The four-trial benchmark measures both unmodified automatic workflows on the same silent picture. Directed remakes use these additional pose measurements. Keep the directed movies separate from the two automatic previews and never present the timing or score of one as the other's.
+
+## Native drawing
+
+Start with a checked Rea for Bloodshot installation and the Python environment for the paired test. Set `REA_VIDEO_ROOT` to that Rea Video checkout, `MOVIE` to the supplied local reference or lossless silent input, and `STAGE` to a new private folder outside Git. Run these commands from the Rea for Bloodshot root.
+
+```sh
+film="$PWD/films/friendship"
+uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/python" \
+    python -IB "$film/checks/measure.py" "$MOVIE" "$STAGE"
+cp "$film/keys.json" "$STAGE/"
+./rea direct "$film/source" --test
+./rea direct "$film/source" --build-to "$STAGE/draw"
+cd "$STAGE"
+./draw --size 3840x2160 --shutter-samples 4 --shutter-deg 144 --shutter-kernel box \
+    --stills checks --at f24,f176,f204,f240,f319,f423,f474,f570,f708
+./draw --size 3840x2160 --shutter-samples 4 --shutter-deg 144 --shutter-kernel box \
+    --no-audio --backend ffmpeg --crf 13 --render drawing.mp4
+```
+
+The measurement tool checks the recording identity and reads an empty stage at frame 23. It measures the colour of the cyclorama at 238 locations and traces the lettering as vector outlines with holes. The set, poses and compiled program are sufficient for rendering with the pinned host libraries. The program has no video decoder input. The original clip and automatic previews are never staged in the drawing directory.
+
+Baku evaluates the seven turned reflectors. Blood projects their geometry with orthographic shading, draws the articulated linkages and handles the independent swivel, foot roll, floor lighting and letter contacts. Bloodshot supplies timing, shutter integration, compositing and output. The analytical lighting model approximates the reflections. This is a new drawing, and it will differ from the studio original.

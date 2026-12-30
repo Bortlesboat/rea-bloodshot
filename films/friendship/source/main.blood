@@ -1,0 +1,90 @@
+namespace film
+
+pub struct SetRig {
+    pub keys:Keys
+    pub set:Set
+    pub lamps:Vec<bloodshot.Mesh3D>
+}
+
+priv fn sample_shift(s:bloodshot.Sample,spec:bloodshot.CanvasSpec,w:bloodshot.ShotWindow)->P {
+    let n=spec.shutter_samples.to_u64()
+    if n>=4 && spec.shutter_deg>0u16 {
+        for i in 0..n {
+            if w.tap(s.frame,i.to_u8(),spec)==s.t_ns {
+                if i%4==0 {return at(-0.125,-0.375)}
+                if i%4==1 {return at(0.375,-0.125)}
+                if i%4==2 {return at(-0.375,0.125)}
+                return at(0.125,0.375)
+            }
+        }
+    }
+    at(0.0,0.0)
+}
+impl bloodshot.Painter for SetRig {
+    fn draw(r:SetRig,s:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let style=v.style(ui.Style {bg:.Some(srgb(0x000000))})
+        v.stack("cyclorama",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
+            stage.layered_tri_limit=.Some(65536)
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+            let b=Board {s:stage.canvas.w.to_f64()/1600.0,bias:sample_shift(s,stage.output,stage.sample_shot),
+                data:std.mem.take(mut stage.tris)}
+            b.data.reserve(40960)
+            let t=s.t_ns.to_f64()*0.00000003
+            if t>3.0 && t<724.0 {
+                room(mut b,r.set,t)
+                light_floor(mut b,r.keys,t)
+                for id in [2u64,6,5] {actor(mut b,r,id,t)}
+                type_layer(mut b,r.set,t,pose(r.keys.tracks[0],t))
+                for id in [1u64,3,4,0] {actor(mut b,r,id,t)}
+                let a=dissolve(t)
+                if a<1.0 {
+                    b.flat(at(-1.0,-1.0),at(1601.0,-1.0),at(1601.0,901.0),at(-1.0,901.0),translucent(0x000000,1.0-a*a))
+                }
+            }
+            if b.data.len()>65536 {stage.record_dropped(1)}
+            stage.tris=std.mem.take(mut b.data)
+            stage.layer_end(v)
+        }
+    }
+}
+pub fn instant(f:u64)->u64 {bloodshot.frame_to_ns(f,bloodshot.Fps(30u32))}
+pub fn read_keys()->Keys needs {std.sys.Fs} fails {bloodshot.Error} {
+    let raw=bloodshot.read_text_file("keys.json")?
+    std.json.decode<Keys>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+}
+pub fn build_scene()->bloodshot.Scene<SetRig> needs {baku.Baku,std.sys.Env,std.sys.Fs} fails {bloodshot.Error} {
+    let keys=read_keys()?
+    let environment=bloodshot.read_text_file("set.json")?
+    let set=std.json.decode<Set>(environment) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    checked(keys,set)?
+    let lamps=shades() catch {baku.BaError {status,said}=>fail bloodshot.err(.Verify,"Baku evaluation $status $said")}
+    let seq=bloodshot.Seq.new()
+    let _=seq.beat("Quiet set")
+    seq.seek(instant(29))
+    let _=seq.beat("Enter")
+    seq.seek(instant(97))
+    let _=seq.beat("Notice the letter")
+    seq.seek(instant(161))
+    let _=seq.beat("Five landings")
+    seq.seek(instant(255))
+    let _=seq.beat("Look for it")
+    seq.seek(instant(360))
+    let _=seq.beat("Visitors")
+    seq.seek(instant(460))
+    let _=seq.beat("Look around")
+    seq.seek(instant(529))
+    let _=seq.beat("Family photograph")
+    seq.seek(instant(676))
+    let _=seq.beat("Lights out")
+    seq.seek(instant(766))
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),scale:.OneX,
+        fps:bloodshot.Fps(30u32),shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(126u16)}
+    let rig=SetRig {keys:move keys,set:move set,lamps:move lamps}
+    bloodshot.Scene<SetRig> {title:"Friendship Day",rig:move rig,spec,duration_ns:instant(766),tl:seq.compile_timeline()?,
+        cuts:[],audio:[],auto_glide:false}
+}
+pub fn main()->u8 {
+    provide {baku.Baku,bloodshot.FilmHost} {
+        try {bloodshot.run_cli(build_scene()?)} catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}
