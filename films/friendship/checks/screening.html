@@ -26,6 +26,7 @@ nav>a{gap:14px;padding:clamp(9px,1.05vw,17px) 2px;font-size:clamp(14px,1.12vw,17
 nav>a[aria-current]{color:var(--sky)}
 nav>a[aria-current] time{color:var(--sky)}
 nav>a:hover{background:#ffffff0c}
+nav time{min-width:9ch;white-space:nowrap}
 .links{margin:20px 0;gap:12px 24px}
 .links a{font-weight:600;font-size:15px}
 .links .lead{color:#071421;background:var(--paper);padding:10px 16px;border-radius:4px;text-decoration:none}
@@ -67,6 +68,25 @@ nav h2{grid-column:span 2}nav>a{line-height:1.25}h2{font-size:34px}
 @media(min-width:861px){.cinema nav>a{padding:clamp(6px,.85vw,14px) 2px}}
 @media(max-width:670px){.views,.transport,.steps{gap:5px}#compare button{font-size:13px;padding:6px;min-height:44px}
 .transport{flex-wrap:wrap}#compare input{order:3;flex-basis:100%;margin:0}#compare .steps button{width:44px}}
+@media(max-width:480px){
+ .links{display:grid;grid-template-columns:1fr 1fr;text-align:center;gap:4px 10px}
+ .links a{display:flex;align-items:center;justify-content:center;min-height:44px}
+ .links .lead{grid-column:1/-1}
+ .links+p{font-size:15px;margin:0}
+}
+@media(max-width:384px){
+ .transport{display:grid;grid-template-columns:1fr 1fr}
+ .steps{grid-column:1/-1;justify-content:space-between}
+ #compare input{grid-column:1/-1;order:0;width:100%}
+ header a{letter-spacing:.03em;gap:8px}
+ header a svg{width:48px}
+ #compare .views button{font-size:12px;padding:3px}
+}
+summary{display:list-item;color:var(--sky);cursor:pointer;font-weight:600;min-height:44px;padding:9px 0}
+summary:focus-visible{outline:2px solid white;outline-offset:3px}
+details>p{font-size:14px}
+.moments{display:flex;flex-wrap:wrap;gap:0 1em;align-items:center}
+.moments a{font-size:14px;padding:10px 0;line-height:24px;white-space:nowrap}
 </style>
 <header>
 <a href="#film"><svg viewBox="0 0 68 28" fill="none" width="68" height="28" aria-hidden="true"><ellipse cx="25" cy="14" rx="23" ry="8" transform="rotate(-22 25 14)" stroke="#ffbc73" stroke-width="2"/><ellipse cx="43" cy="14" rx="23" ry="8" transform="rotate(22 43 14)" stroke="#6ed4ff" stroke-width="2"/></svg>Bloop Labs &nbsp; / &nbsp; Friendship Day</a>
@@ -98,11 +118,14 @@ nav h2{grid-column:span 2}nav>a{line-height:1.25}h2{font-size:34px}
 <section class="section"><div><p class="eyebrow">01 &nbsp; / &nbsp; Automatic</p><h2>Time to first export</h2>
 <p>Four timed runs per workflow on the same four CPUs. Each run includes import, drawing and encoding. The stages have independent medians. The Bloodshot workflow also checks all its frames before its timer ends.</p>
 <p>Only the automatic workflows were timed. Both could use imagery from the supplied clip. Neither received key poses. These results describe one scene on one machine.</p>
+<details><summary>See all four runs</summary>@@TRIALS@@
+<p>The order alternated by round. Rea Video went first in rounds one and three. The @@LAST@@ s fourth run counts toward its median.</p></details>
 </div>
 <div>@@AUTOMATIC@@</div></section>
 <section class="section"><div><p class="eyebrow">02 &nbsp; / &nbsp; Directed</p><h2>Look at the jump</h2>
 <p>At frame 231, the source lamp is in midair. Both automatic drafts miss it. The final performances use 365 shared key poses and two separate drawing implementations. Both match the timing of the visible motion across the jump.</p>
 <p>We checked 89 transitions in the same crop. The reference changes 71 times. Crop Y MAE measures brightness error over those 90 pictures. Directed MAE and SSIM cover whole frames for the full shot. Lower error and higher similarity are better.</p>
+<div class="moments" role="group" aria-label="Pause the split view at a frame">@@MOMENTS@@</div>
 </div><div>@@DIRECTED@@</div></section>
 <footer><span>1080p film &nbsp; / &nbsp; 4K measurements &nbsp; / &nbsp; Original stereo effects</span><a href="Method.txt">Read the method</a><a href="SHA256SUMS.txt">Verify files</a></footer>
 <script>
@@ -131,6 +154,7 @@ if(takes.length){
    frame=i
    counter.textContent='Frame '+String(frame).padStart(3,'0')
    range.value=String(frame)
+   range.setAttribute('aria-valuetext',counter.textContent+' of 765')
    back.disabled=frame===0
    next.disabled=frame===765
    views.forEach((button,j)=>button.setAttribute('aria-pressed',String(view===j)))
@@ -179,6 +203,14 @@ for(const item of items)item.addEventListener('click',ev=>{
  player.play().catch(()=>{if(player.error)unsupported()})
  if(matchMedia('(max-width:860px)').matches)player.scrollIntoView({block:'start'})
 })
+for(const cue of document.querySelectorAll('[data-seek]'))cue.onclick=ev=>{
+ if(player.error)return
+ ev.preventDefault()
+ player.pause()
+ player.currentTime=(Number(cue.dataset.seek)+0.5)/30
+ player.scrollIntoView({block:'start'})
+ mark()
+}
 player.addEventListener('error',unsupported)
 player.addEventListener('timeupdate',mark)
 player.addEventListener('seeked',mark)

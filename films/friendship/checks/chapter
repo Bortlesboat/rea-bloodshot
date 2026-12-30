@@ -2,11 +2,17 @@
 # Render the extra charts or full-stage scenes, with a receipt per reel.
 set -Eeuo pipefail
 umask 077
-[[ $# == 4 && -d $1 && -d $2 && $3 =~ ^(stages|solo|retake)$ && $4 =~ ^(render|verify)$ ]] || {
-    echo "Usage: checks/chapter GATE SHOW stages|solo|retake render|verify" >&2
+[[ -d ${1:-} && -d ${2:-} && ${3:-} =~ ^(stages|solo|retake)$ &&
+   ( ( $# == 4 && $4 =~ ^(render|verify)$ ) ||
+     ( $# == 5 && $3 == solo && $4 == join && -d $5 ) ) ]] || {
+    echo "Usage: checks/chapter GATE SHOW stages|solo|retake render|verify|join [RANGES]" >&2
     exit 2
 }
 gate=$(realpath -e -- "$1")
+if [[ $4 == join ]];then
+    here=$(cd "$(dirname "$0")" && pwd)
+    slices=$(realpath -e -- "$5")
+fi
 cd "$2"
 export REA_LAMP_PREMIERE=$3
 name=$3
@@ -31,12 +37,17 @@ signature() {
         if [[ $name == solo ]];then sha256sum directed-*.mp4;else sha256sum measurements.json;fi
     } | sha256sum
 }
-if [[ $4 == render ]];then
+if [[ $4 != verify ]];then
     [[ ! -e $name.mp4 && ! -L $name.mp4 && ! -e $name.sha256 && ! -L $name.sha256 ]]
     before=$(signature)
     ./extras --size 1920x1080 --lint --json >"$name-lint.json"
     jq -ce --argjson n "$count" 'select(.clean and .frames==$n)|{clean,frames}' "$name-lint.json"
-    ./extras "${options[@]}" --no-audio --backend ffmpeg --crf 13 --render "$name.mp4"
+    if [[ $4 == join ]];then
+        uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB \
+            "$here/stitch.py" solo "$slices" "$gate" "$name.mp4"
+    else
+        ./extras "${options[@]}" --no-audio --backend ffmpeg --crf 13 --render "$name.mp4"
+    fi
     [[ $before == "$(signature)" ]]
     printf '%s\n' "$before" >"$name.sha256"
     sha256sum <"$name.mp4" >>"$name.sha256"

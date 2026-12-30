@@ -157,15 +157,40 @@ def build(src, plan, movie, srt, reels):
         return report
 
 
+def family(path, premiere, copies):
+    """Prove the two editions share the head, comparison and full closing."""
+    edition["clocks"](premiere, base["starts"][-1], 3840)
+    old, new = packets(premiere, "v"), packets(path, "v")
+    head = CUTS[7]
+    tail = CUTS[-4]
+    need(len(old) == 2566 and len(new) == 4050 and old[:head] == new[:head] and
+         old[base["starts"][-4]:] == new[tail:], "the two cuts have different shared pictures")
+    effects = packets(path, "a")
+    for movie in copies:
+        verify(movie)
+        need(effects == packets(movie, "a"), f"different effects in {movie.name}")
+    return dict(shared_pictures=head+len(new)-tail, audio_packets=len(effects),
+                copies={movie.name: edition["sha"](movie) for movie in copies})
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("movie", type=Path, help="new film to make, or an existing one to verify")
     parser.add_argument("--build", type=Path, nargs=3, metavar=("ASSEMBLY", "PLAN", "SRT"))
     parser.add_argument("--reels", type=Path, nargs=3, metavar=("VIDEO", "BLOODSHOT", "SPLIT"))
+    parser.add_argument("--premiere", type=Path, help="check all pictures shared with the shorter 4K film")
+    parser.add_argument("--copies", nargs="+", type=Path, help="check chaptered encodes against the 4K film")
     opts = parser.parse_args()
+    if opts.copies and not opts.premiere:
+        parser.error("--copies requires --premiere")
+    if opts.premiere and opts.build:
+        parser.error("--premiere verifies a finished family of movies")
     if opts.build:
         src, plan, sidecar = opts.build
         output = build(src, plan, opts.movie, sidecar, opts.reels)
     else:
         output = verify(opts.movie, opts.reels)
+    if opts.premiere:
+        need(output["width"] == 3840, "compare 4K masters")
+        output.update(family(opts.movie, opts.premiere, opts.copies or []))
     print(json.dumps(dict(**output, sha256=edition["sha"](opts.movie))))

@@ -242,6 +242,22 @@ done
 
 The chapter draws from the measurements, never handwritten leaderboard values. `checks/readings.py` independently recomputes the labels from the command receipts and picture logs. The score for movement uses a fixed 864 × 1440 luma crop at (768, 96) over the 89 adjacent pairs in frames 159–248. A pair counts when at least one pixel in 400 changes by at least 12 luma steps. The report includes 8- and 20-step sensitivity checks and a separate luma error across every pixel in that region over all 90 frames. A moving reflection can trigger the test too. Inspect geometry in the viewer before interpreting the count.
 
+### Resume a long render
+
+The split and the short solo edit can each be assembled from two independent Bloodshot ranges. This helps after a stop if the first file closed cleanly. Check the partial MP4 with `ffprobe`, use its reported frame count to choose the next range, and keep the same program, fonts, inputs, dimensions, encoder and shutter settings. An unfinished MP4 without a working index needs a fresh render.
+
+For example, the split spans `[960, 1726)`. If the first part has 426 complete pictures, start the second at `f1386`. The solo spans `[0, 240)`, so its second range starts at the count of the first. Use a new `RANGES` directory for each build and an absolute path to that directory. The solo check expects the two staged directed MP4s in `SHOW`. Keep the first-file digest from the interruption for comparison before recording both file hashes.
+
+```sh
+cd "$RANGES"
+sha256sum paired-first.mp4 paired-last.mp4 >paired.sha256
+sha256sum solo-first.mp4 solo-last.mp4 >solo.sha256
+"$film/checks/roll" "$GATE" "$PARTS" 5 3840 join "$RANGES"
+"$film/checks/chapter" "$GATE" "$SHOW" solo join "$RANGES"
+```
+
+The join checks all encoded pictures against the two input files, verifies packet times and checks every displayed image against the expected performances. The normal `verify` and `assemble` steps still apply. The report gives the split point and the measured panel errors. For ordinary single-pass builds use `render` as shown above.
+
 ## Full-screen performances
 
 This edit keeps the first 45 seconds of the premiere, including the benchmarks, and gives each complete performance its own showing. A 64-frame iris opens before each reel. All entries in this table refer to the first displayed frame of a chapter. Chapter labels and optional English sound descriptions are in the MP4.
@@ -275,6 +291,8 @@ cinema_check Cinema.mp4 --reels "$A" "$B" "$SPLIT"
 "$film/checks/screen" full.mp4 hd.mp4 1920
 cinema_check Cinema-HD.mp4 --build hd.mp4 plan.json Cinema-HD.en.srt
 cmp Cinema.en.srt Cinema-HD.en.srt
+cinema_check Cinema.mp4 --reels "$A" "$B" "$SPLIT" \
+    --premiere "$SHOW/Premiere.mp4" --copies Cinema-HD.mp4
 ```
 
 Use `3840` with `checks/screen` for a smaller 4K file. Always feed it the clean `full.mp4` and add navigation after encoding. `checks/cinema.py` verifies playback clocks, chapter titles, 55 sound cues and all video and audio packet hashes before publishing either file. The caption track starts switched off.

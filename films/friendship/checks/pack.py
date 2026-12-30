@@ -103,8 +103,16 @@ def index(records, full=None):
         ("Keyed crop Y MAE", crop("directed")),
         ("Directed MAE", [f"{x:.4f}" for x in info["error"]]),
         ("Directed SSIM", [f"{x:.4f}" for x in info["similarity"]])])
+    trials = table("Run", [(str(i+1), [fixed(d["times"][i]) + " s" for d in ab]) for i in range(4)])
+    misses = [read(records / f"directed-{s}.json")["worst_frame"] for s in report["SIDES"]]
+    split = takes[-1] if full else starts[-4]
+    targets = [(231, "Jump")] + [(n, "Largest error") for n in sorted(set(misses))] + [(720, "Afterglow")]
+    moments = ''.join(
+        f'<a href="Premiere.mp4#t={(split+n+.5)/30:.6f}" data-seek="{split+n}">{n} · {title}</a>'
+        for n, title in targets)
     page = (HERE / "screening.html").read_text()
     for key, value in [("CHAPTERS", ''.join(chapters)), ("AUTOMATIC", automatic), ("DIRECTED", directed),
+                       ("TRIALS", trials), ("MOMENTS", moments), ("LAST", fixed(ab[0]["times"][-1])),
                        ("CUES", json.dumps(cues, ensure_ascii=True)), ("TAKES", json.dumps(takes)),
                        ("LENGTH", "02:15" if full else "01:25.53"), ("HINT", html.escape(hint))]:
         token = "@@" + key + "@@"

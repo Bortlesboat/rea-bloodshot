@@ -3,9 +3,10 @@
 # inputs are identical. Timing cards always require all four measured pairs.
 set -Eeuo pipefail
 umask 077
-if [[ $# != 5 || ! -d $1 || ! -d $2 || ! $3 =~ ^[0-6]$ ||
-      ! $4 =~ ^(1920|3840)$ || ! $5 =~ ^(render|verify)$ ]]; then
-    echo "Usage: checks/roll GATE PARTS INDEX WIDTH render|verify" >&2
+if [[ ! -d ${1:-} || ! -d ${2:-} || ! ${3:-} =~ ^[0-6]$ || ! ${4:-} =~ ^(1920|3840)$ ||
+      ! ( ( $# == 5 && $5 =~ ^(render|verify)$ ) ||
+          ( $# == 6 && $3 == 5 && $4 == 3840 && $5 == join && -d $6 ) ) ]]; then
+    echo "Usage: checks/roll GATE PARTS INDEX WIDTH render|verify|join [RANGES]" >&2
     exit 2
 fi
 gate=$(realpath -e -- "$1")
@@ -13,6 +14,10 @@ parts=$(realpath -e -- "$2")
 i=$3
 width=$4
 action=$5
+if [[ $action == join ]];then
+    here=$(cd "$(dirname "$0")" && pwd)
+    slices=$(realpath -e -- "$6")
+fi
 cd "$gate"
 export REA_FRIENDSHIP_FEATURE=1
 unset REA_FRIENDSHIP_DUET REA_TWO_RENDERS_TITLES REA_TWO_RENDERS_COVER
@@ -51,10 +56,15 @@ signature() {
 }
 clip="$parts/$i.mp4"
 log="$parts/$i.sha256"
-if [[ $action == render ]]; then
+if [[ $action != verify ]]; then
     [[ ! -e $clip && ! -L $clip && ! -e $log && ! -L $log ]]
     before=$(signature)
-    ./show "${args[@]}" --from "f$first" --to "f$last" --no-audio --backend ffmpeg --crf 13 --render "$clip"
+    if [[ $action == join ]];then
+        uv run --offline --no-project --no-config --python "$REA_VIDEO_ROOT/.venv/bin/python" python -IB \
+            "$here/stitch.py" paired "$slices" "$gate" "$clip"
+    else
+        ./show "${args[@]}" --from "f$first" --to "f$last" --no-audio --backend ffmpeg --crf 13 --render "$clip"
+    fi
     [[ $before == "$(signature)" ]]
     printf '%s\n' "$before" >"$log"
     sha256sum <"$clip" >>"$log"
