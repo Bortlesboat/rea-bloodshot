@@ -1,0 +1,605 @@
+{
+  "passed": true,
+  "proof_sha256": "72e839ad9e412df2f2140943771d45849f3de6e3e9979ec4e1daef4b9ab9d6d1",
+  "dimensions": [
+    480,
+    270
+  ],
+  "metric": "Mean absolute luma difference after area downsampling. Offsets in frames, tested on frames 2 through 763.",
+  "panels": {
+    "video": {
+      "sha256": "d287f593e83d031c7ead24ba7b0efcb56eec0a2a82ffff94506f200318dbab38",
+      "frames": 766,
+      "mean_abs_luma": 0.8528913225671277,
+      "worst_frame": 13,
+      "max_frame_mean_abs_luma": 0.9381172839506173,
+      "offset_cost": {
+        "-2": 1.5532153041055055,
+        "-1": 1.2052566143352452,
+        "0": 0.8573680980849616,
+        "1": 1.204160003726386,
+        "2": 1.5510199564174847
+      },
+      "preferred_offset": 0
+    },
+    "cels": {
+      "sha256": "bd766c0ef75bee647f4ae2d45ca7d8ed975df527a9d9709ab8e94aa81f5c06ec",
+      "frames": 766,
+      "mean_abs_luma": 0.9426222983753988,
+      "worst_frame": 14,
+      "max_frame_mean_abs_luma": 1.3001929012345679,
+      "offset_cost": {
+        "-2": 1.8193147500081006,
+        "-1": 1.40256766225981,
+        "0": 0.9475690394024819,
+        "1": 1.3846439681150966,
+        "2": 1.7823912462331097
+      },
+      "preferred_offset": 0
+    }
+  },
+  "feature": {
+    "passed": true,
+    "sha256": "85f82b3c92f95e54d7d67cbf45452f2fc78376262e42430c8e51b0b8f52f87b4",
+    "panels": {
+      "opening/video": {
+        "output_frames": [
+          0,
+          179
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.0440660872861165,
+        "max_frame_mean_abs_luma": 1.0753533138401559,
+        "worst_frame": 79,
+        "offset_cost": {
+          "-2": 1.0439043209876542,
+          "-1": 1.0439816506930908,
+          "0": 1.0440660872861165,
+          "1": 1.044254250595625,
+          "2": 1.0444940234459608
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "motion/video": {
+        "output_frames": [
+          888,
+          1067
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 0.978831835575641,
+        "max_frame_mean_abs_luma": 0.9865201807698302,
+        "worst_frame": 999,
+        "offset_cost": {
+          "-2": 0.978401554897581,
+          "-1": 0.9786145308468825,
+          "0": 0.978831835575641,
+          "1": 0.9791080117050197,
+          "2": 0.9794534483057157
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "arrivals/video": {
+        "output_frames": [
+          1410,
+          1565
+        ],
+        "source_frames": [
+          366,
+          443
+        ],
+        "mean_abs_luma": 1.104934378185525,
+        "max_frame_mean_abs_luma": 1.1083715596330275,
+        "worst_frame": 1454,
+        "offset_cost": {
+          "-2": 1.10506130910374,
+          "-1": 1.1049824061005256,
+          "0": 1.104934378185525,
+          "1": 1.1049255567317495,
+          "2": 1.1049368285893515
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "blackout/video": {
+        "output_frames": [
+          1566,
+          1661
+        ],
+        "source_frames": [
+          698,
+          698
+        ],
+        "mean_abs_luma": 1.350297906602254,
+        "max_frame_mean_abs_luma": 1.3506280193236715,
+        "worst_frame": 1658,
+        "offset_cost": {
+          "0": 1.350297906602254
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "opening/cels": {
+        "output_frames": [
+          0,
+          179
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.1667473806042885,
+        "max_frame_mean_abs_luma": 1.2139680799220274,
+        "worst_frame": 111,
+        "offset_cost": {
+          "-2": 1.9861779496967724,
+          "-1": 1.7417695473251027,
+          "0": 1.1667473806042885,
+          "1": 1.7343780458089668,
+          "2": 1.9714203284058915
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "motion/cels": {
+        "output_frames": [
+          888,
+          1067
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.122610513739546,
+        "max_frame_mean_abs_luma": 1.1693937977247935,
+        "worst_frame": 905,
+        "offset_cost": {
+          "-2": 1.8712374248956762,
+          "-1": 1.6477520648278008,
+          "0": 1.122610513739546,
+          "1": 1.639988831749,
+          "2": 1.8603185115924714
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "arrivals/cels": {
+        "output_frames": [
+          1410,
+          1565
+        ],
+        "source_frames": [
+          366,
+          443
+        ],
+        "mean_abs_luma": 1.2896051419273895,
+        "max_frame_mean_abs_luma": 1.355848623853211,
+        "worst_frame": 1558,
+        "offset_cost": {
+          "-2": 2.2626075727279855,
+          "-1": 1.923120295224653,
+          "0": 1.2896051419273895,
+          "1": 1.9264253999059047,
+          "2": 2.266576736846232
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "blackout/cels": {
+        "output_frames": [
+          1566,
+          1661
+        ],
+        "source_frames": [
+          698,
+          698
+        ],
+        "mean_abs_luma": 1.4988717793880835,
+        "max_frame_mean_abs_luma": 1.498937198067633,
+        "worst_frame": 1631,
+        "offset_cost": {
+          "0": 1.4988717793880835
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "motion/source": {
+        "output_frames": [
+          888,
+          1067
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.489367651896871,
+        "max_frame_mean_abs_luma": 1.530310113760324,
+        "worst_frame": 904,
+        "offset_cost": {
+          "-2": 2.2364258133776604,
+          "-1": 2.013652970408464,
+          "0": 1.489367651896871,
+          "1": 2.0060412446106692,
+          "2": 2.2266254566862327
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "blackout/source": {
+        "output_frames": [
+          1566,
+          1661
+        ],
+        "source_frames": [
+          698,
+          698
+        ],
+        "mean_abs_luma": 1.5286735104669884,
+        "max_frame_mean_abs_luma": 1.528792270531401,
+        "worst_frame": 1626,
+        "offset_cost": {
+          "0": 1.5286735104669884
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      }
+    },
+    "frames_with_pictures": 612,
+    "offset_units": "30 fps source frames. Null means a still or a stock drawing with insufficient motion."
+  },
+  "hd": {
+    "passed": true,
+    "sha256": "7b122eb0d630439fe3ecbba941abf9a5ab9ad63fae1c3fd18a70e2f67df150e6",
+    "panels": {
+      "opening/video": {
+        "output_frames": [
+          0,
+          179
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.0276718513103746,
+        "max_frame_mean_abs_luma": 1.0681652046783625,
+        "worst_frame": 24,
+        "offset_cost": {
+          "-2": 1.0274430772146417,
+          "-1": 1.0275738777886072,
+          "0": 1.0276718513103746,
+          "1": 1.0278610298895385,
+          "2": 1.0280821894628547
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "motion/video": {
+        "output_frames": [
+          888,
+          1067
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 0.9591107821238722,
+        "max_frame_mean_abs_luma": 0.9652485585164408,
+        "worst_frame": 1065,
+        "offset_cost": {
+          "-2": 0.9585246653853481,
+          "-1": 0.9588103648295326,
+          "0": 0.9591107821238722,
+          "1": 0.9594510241892197,
+          "2": 0.9598449431198378
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "arrivals/video": {
+        "output_frames": [
+          1410,
+          1565
+        ],
+        "source_frames": [
+          366,
+          443
+        ],
+        "mean_abs_luma": 1.0803235023131812,
+        "max_frame_mean_abs_luma": 1.0840214067278287,
+        "worst_frame": 1410,
+        "offset_cost": {
+          "-2": 1.0803676095820591,
+          "-1": 1.0803318336861913,
+          "0": 1.0803235023131812,
+          "1": 1.08034555594762,
+          "2": 1.080383292166549
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "blackout/video": {
+        "output_frames": [
+          1566,
+          1661
+        ],
+        "source_frames": [
+          698,
+          698
+        ],
+        "mean_abs_luma": 1.3249698067632851,
+        "max_frame_mean_abs_luma": 1.3267632850241546,
+        "worst_frame": 1598,
+        "offset_cost": {
+          "0": 1.3249698067632851
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "opening/cels": {
+        "output_frames": [
+          0,
+          179
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.1594259326943905,
+        "max_frame_mean_abs_luma": 1.2112573099415205,
+        "worst_frame": 111,
+        "offset_cost": {
+          "-2": 1.9770107415529563,
+          "-1": 1.732994910114793,
+          "0": 1.1594259326943905,
+          "1": 1.7259482618583497,
+          "2": 1.9628233633853154
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "motion/cels": {
+        "output_frames": [
+          888,
+          1067
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.0901039772825654,
+        "max_frame_mean_abs_luma": 1.1374474053295933,
+        "worst_frame": 904,
+        "offset_cost": {
+          "-2": 1.8370721001506416,
+          "-1": 1.6138802313299743,
+          "0": 1.0901039772825654,
+          "1": 1.6069394663480687,
+          "2": 1.827009419424099
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "arrivals/cels": {
+        "output_frames": [
+          1410,
+          1565
+        ],
+        "source_frames": [
+          366,
+          443
+        ],
+        "mean_abs_luma": 1.2604428859876107,
+        "max_frame_mean_abs_luma": 1.328211009174312,
+        "worst_frame": 1565,
+        "offset_cost": {
+          "-2": 2.233581559240963,
+          "-1": 1.8937987630361484,
+          "0": 1.2604428859876107,
+          "1": 1.8974209499725554,
+          "2": 2.238391211871716
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "blackout/cels": {
+        "output_frames": [
+          1566,
+          1661
+        ],
+        "source_frames": [
+          698,
+          698
+        ],
+        "mean_abs_luma": 1.468040458937198,
+        "max_frame_mean_abs_luma": 1.468792270531401,
+        "worst_frame": 1586,
+        "offset_cost": {
+          "0": 1.468040458937198
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "motion/source": {
+        "output_frames": [
+          888,
+          1067
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.4682609561408064,
+        "max_frame_mean_abs_luma": 1.505999688327879,
+        "worst_frame": 904,
+        "offset_cost": {
+          "-2": 2.2136144442712933,
+          "-1": 1.991320364310079,
+          "0": 1.4682609561408064,
+          "1": 1.984068792963136,
+          "2": 2.2045967309057537
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "blackout/source": {
+        "output_frames": [
+          1566,
+          1661
+        ],
+        "source_frames": [
+          698,
+          698
+        ],
+        "mean_abs_luma": 1.4988053542673103,
+        "max_frame_mean_abs_luma": 1.4991304347826087,
+        "worst_frame": 1582,
+        "offset_cost": {
+          "0": 1.4988053542673103
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      }
+    },
+    "frames_with_pictures": 612,
+    "offset_units": "30 fps source frames. Null means a still or a stock drawing with insufficient motion."
+  },
+  "short": {
+    "passed": true,
+    "sha256": "e1679824d3c130189b2138eb8b3b1a684f24a412d2ef31f755aa7d77370f0f45",
+    "panels": {
+      "jump/video": {
+        "output_frames": [
+          0,
+          179
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.0142551479624766,
+        "max_frame_mean_abs_luma": 1.0186599824938332,
+        "worst_frame": 100,
+        "offset_cost": {
+          "-2": 1.0144576182771456,
+          "-1": 1.0143267640999796,
+          "0": 1.0142551479624766,
+          "1": 1.0142555900373997,
+          "2": 1.014316154301831
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "entrance/video": {
+        "output_frames": [
+          348,
+          503
+        ],
+        "source_frames": [
+          366,
+          443
+        ],
+        "mean_abs_luma": 1.064388212514257,
+        "max_frame_mean_abs_luma": 1.0699848810376382,
+        "worst_frame": 498,
+        "offset_cost": {
+          "-2": 1.0643525064627954,
+          "-1": 1.0643550568950424,
+          "0": 1.064388212514257,
+          "1": 1.0644611548765284,
+          "2": 1.0645356274981486
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "switch/video": {
+        "output_frames": [
+          504,
+          599
+        ],
+        "source_frames": [
+          698,
+          698
+        ],
+        "mean_abs_luma": 1.0771647303785046,
+        "max_frame_mean_abs_luma": 1.0801305005172277,
+        "worst_frame": 598,
+        "offset_cost": {
+          "0": 1.0771647303785046
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      },
+      "jump/cels": {
+        "output_frames": [
+          0,
+          179
+        ],
+        "source_frames": [
+          159,
+          248
+        ],
+        "mean_abs_luma": 1.17560290518037,
+        "max_frame_mean_abs_luma": 1.2371092652782794,
+        "worst_frame": 40,
+        "offset_cost": {
+          "-2": 2.106691366941758,
+          "-1": 1.831524060475547,
+          "0": 1.17560290518037,
+          "1": 1.8221883373683063,
+          "2": 2.093551177275747
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "entrance/cels": {
+        "output_frames": [
+          348,
+          503
+        ],
+        "source_frames": [
+          366,
+          443
+        ],
+        "mean_abs_luma": 1.2349377880255452,
+        "max_frame_mean_abs_luma": 1.3058063480598692,
+        "worst_frame": 492,
+        "offset_cost": {
+          "-2": 2.2063958004730844,
+          "-1": 1.8666437223678105,
+          "0": 1.2349377880255452,
+          "1": 1.8716822080852415,
+          "2": 2.213277546791451
+        },
+        "preferred_offset": 0,
+        "motion_required": true
+      },
+      "switch/cels": {
+        "output_frames": [
+          504,
+          599
+        ],
+        "source_frames": [
+          698,
+          698
+        ],
+        "mean_abs_luma": 1.2069301492716986,
+        "max_frame_mean_abs_luma": 1.212431282853818,
+        "worst_frame": 599,
+        "offset_cost": {
+          "0": 1.2069301492716986
+        },
+        "preferred_offset": null,
+        "motion_required": false
+      }
+    },
+    "frames_with_pictures": 432,
+    "offset_units": "30 fps source frames. Null means a still or a stock drawing with insufficient motion."
+  }
+}

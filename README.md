@@ -8,7 +8,7 @@ For flat animation with a fixed camera, [Cels](docs/cels.md) produces an editabl
 
 [![The Jump Test. Rea Bloodshot Cels took 31.31 seconds to reach a first 4K movie. Rea Video took 174.78 seconds.](films/head-to-head/evidence/results.webp)](films/head-to-head/)
 
-On [one 766-frame 4K animation](films/head-to-head/), Rea Bloodshot Cels reached the first automatic MP4 in **31.31 seconds**. Stock Rea Video took **174.78 seconds**. Cels ran **5.58× as fast** at the median of four runs per tool and cut mean pixel error by **84.0%**. Peak process memory rose from 1.92 to 2.54 GiB. [See all timings and frame scores](films/head-to-head/#release-benchmark).
+On [one 766-frame 4K animation](films/head-to-head/), Rea Bloodshot Cels reached the first automatic MP4 in **31.31 seconds**. Stock Rea Video took **174.78 seconds**. Cels ran **5.58× as fast** at the median of four runs per tool and cut mean pixel error by **84.0%**. Peak process memory rose from 1.92 to 2.54 GiB. [See all timings and frame scores](films/head-to-head/#release-benchmark) or [verify a downloaded movie](films/head-to-head/release.md#verify-a-download).
 
 ## First render
 

@@ -12,6 +12,8 @@ A 31-second 4K film made in [Bloodshot](https://github.com/anomalyco/bloodshot) 
 
 The [vertical cut](source/sprint.blood) has its own camera, text placement and sound mix. Both edits show the same source frames on both sides during the jump, the arrival of the other lamps and the lighting change. The [panel check](checks/alignment.py) reads the encoded 4K, HD, vertical and uncut movies independently. It compares the image areas against the original timed files at offsets of up to two source frames. Its timing test uses only the panels that contain motion.
 
+See the [release notes](release.md) for the exact shot times, file sizes, picture and audio checks, and [SHA-256 checksums](evidence/downloads.sha256).
+
 ## Watch the comparison
 
 The opening uses identical crops on frames 159–248. The counters use the same source ordinal on both sides. The pullback shows the abbreviated command names in two illustrated Rex windows. The bars race on a shared time axis. A moving highlight follows the three rows of the breakdown. The light behind the readouts stays on a separate layer from the measured movies. The graph uses a square-root vertical scale to keep both the smaller errors and the endpoint spikes visible. At 20.9 seconds the film magnifies a 128×96 region of the actual vector export from frame 213 and separates the fills for inspection. At 26.1 seconds the edit holds frame 698 for 1.6 seconds to show the largest Rea Video error next to the input and Cels. The uncut comparison plays the full fade at original speed.

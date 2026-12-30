@@ -12,6 +12,7 @@ The [release benchmark](../films/head-to-head/#release-benchmark) measures the f
 | Pixel and movement checks | Mean absolute BGRA error fell from 6.0791 to 0.9743. Cels matched 71 of 71 changes in the fixed jump crop, with no extras. [All 766 frame scores](../films/head-to-head/evidence/frames.csv) match both earlier series. |
 | Source-free replay | The [offline check](../films/head-to-head/evidence/replay.json) mounted a two-file project and runtime with no home folder, source footage or network. The first MP4 and replay were byte-identical. A second run from the ZIP also reproduced frame 213 as SVG. |
 | Upstream | One of 3,424 tests failed on 9be9c1b. After [the Linux crop fix](https://github.com/anomalyco/bloodshot/commit/06445288c85eda4ed9cca72636174b2d3c7916fc), all 3,437 tests and nine frame parity checks passed on the CPU host. |
+| [Delivered movies](../films/head-to-head/release.md) | All 5,972 frames across five files passed. The comparison films had no flash warnings. The standalone Cels render has one localized advisory. Independent checks using the downloads matched 24 views and rejected all 60 injected faults. |
 | Rea | The [release checks](../tests/release) passed all 203 tests in both build modes, validated 46 VIDEO.md files and independently decoded 896 frames across 46 masters. The [film code](../films/head-to-head/source/) passed three tests and lint. |
 
 Check the recorded timings, command lines, frame scores, controls and replication without downloading any movie. From the repository root, run

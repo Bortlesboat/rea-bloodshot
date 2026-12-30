@@ -1,0 +1,56 @@
+{
+  "passed": true,
+  "source_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+  "picture": {
+    "passed": true,
+    "width": 3840,
+    "height": 2160,
+    "fps": 30.0,
+    "frames": 766,
+    "wcag_window": {
+      "w": 1279,
+      "h": 720
+    },
+    "peak_general_flashes_per_s": 5,
+    "peak_red_flashes_per_s": 2,
+    "flash_violations": 0,
+    "flash_warnings": 0,
+    "flash_spans": [],
+    "black_head_frames": 4,
+    "black_tail_frames": 43,
+    "black_head_warn": false,
+    "black_tail_warn": true,
+    "low_luma_spans": [
+      {
+        "start_frame": 722,
+        "end_frame": 765,
+        "frames": 44,
+        "mean_luma": 0.0
+      }
+    ],
+    "frozen_spans": [
+      {
+        "start_frame": 280,
+        "end_frame": 309,
+        "frames": 30,
+        "max_mad": 0.00038
+      },
+      {
+        "start_frame": 555,
+        "end_frame": 673,
+        "frames": 119,
+        "max_mad": 0.00049
+      },
+      {
+        "start_frame": 722,
+        "end_frame": 765,
+        "frames": 44,
+        "max_mad": 0.0002
+      }
+    ],
+    "warning_count": 5
+  },
+  "join_frame": 0,
+  "loop": null,
+  "audio": null
+}

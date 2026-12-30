@@ -1,0 +1,121 @@
+{
+  "passed": true,
+  "source_sha256": "dc5932abf63ac2dcafa8a0a18acf265bffb17e5b2234d22ff47512e718a862c8",
+  "picture": {
+    "passed": true,
+    "width": 3840,
+    "height": 2160,
+    "fps": 30.0,
+    "frames": 766,
+    "wcag_window": {
+      "w": 1279,
+      "h": 720
+    },
+    "peak_general_flashes_per_s": 5,
+    "peak_red_flashes_per_s": 2,
+    "flash_violations": 0,
+    "flash_warnings": 1,
+    "flash_spans": [
+      {
+        "kind": "general",
+        "scope": "small_patch",
+        "start_frame": 215,
+        "end_frame": 216,
+        "peak_flashes_per_s": 5,
+        "peak_area_frac": 0.0208,
+        "bbox": {
+          "x": 1140,
+          "y": 540,
+          "w": 240,
+          "h": 630
+        },
+        "warning": true
+      }
+    ],
+    "black_head_frames": 4,
+    "black_tail_frames": 43,
+    "black_head_warn": false,
+    "black_tail_warn": true,
+    "low_luma_spans": [
+      {
+        "start_frame": 722,
+        "end_frame": 765,
+        "frames": 44,
+        "mean_luma": 0.0
+      }
+    ],
+    "frozen_spans": [
+      {
+        "start_frame": 280,
+        "end_frame": 309,
+        "frames": 30,
+        "max_mad": 0.00037
+      },
+      {
+        "start_frame": 555,
+        "end_frame": 673,
+        "frames": 119,
+        "max_mad": 0.00049
+      },
+      {
+        "start_frame": 722,
+        "end_frame": 765,
+        "frames": 44,
+        "max_mad": 0.00018
+      }
+    ],
+    "warning_count": 6
+  },
+  "join_frame": 0,
+  "loop": null,
+  "audio": {
+    "passed": true,
+    "finite": true,
+    "sample_rate": 48000,
+    "frames": 1225728,
+    "duration_ms": 25536,
+    "integrated_lufs": -18.43,
+    "max_momentary_lufs": -12.19,
+    "true_peak_dbtp": -1.92,
+    "lra_lu": 7.24,
+    "rms_dbfs": -21.15,
+    "peak_dbfs": -1.98,
+    "crest_factor_db": 19.17,
+    "sub_side_db": -39.26,
+    "stereo_correlation": 0.8164,
+    "dc_offset": 5e-05,
+    "dc_offset_l": -5e-05,
+    "dc_offset_r": -3e-05,
+    "click_count": 0,
+    "click_times_ms": [],
+    "max_step": 0.5254,
+    "clipped_samples": 0,
+    "seam_delta": 0.0,
+    "seam_ok": true,
+    "sof": {
+      "rms_dbfs": -120.0,
+      "peak_dbfs": -120.0,
+      "chop": false
+    },
+    "eof": {
+      "rms_dbfs": -118.13,
+      "peak_dbfs": -105.03,
+      "chop": false
+    },
+    "max_hf_step_db": 0.0,
+    "hf_floor_steps": [],
+    "checks": {
+      "lufs": true,
+      "true_peak": true,
+      "clipping": true,
+      "dc": true,
+      "clicks": true,
+      "stereo_corr": true,
+      "sub_side": true,
+      "seam": true,
+      "sof_chop": true,
+      "eof_chop": true,
+      "hf_floor": true
+    }
+  }
+}
