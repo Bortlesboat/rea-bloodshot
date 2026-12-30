@@ -10,6 +10,19 @@ Open `Compare.html` locally for a [frame inspector](checks/view.py). Scrub the e
 
 All effects are generated in Blood, including the lamp hinges and landings, the terminal switches, the mechanical timer and the final latch. The soundtrack contains no audio from the reference.
 
+## Replication before the crop fix
+
+The second set ran on [Rea Bloodshot be4accf](https://github.com/blooplabs-ai/rea-bloodshot/commit/be4accffe1be7b562ab60f4fc521a46b3b720eb4) with [Bloodshot 9be9c1b](https://github.com/anomalyco/bloodshot/commit/9be9c1b008b9f858e079470298a2df0077ae06f1). It used the same input, stock checkout, CPU allocation and command lines as the first set. The [eleven receipts](evidence/second/runs.json) include the routing pilot and both warm-ups. The [frame scores](evidence/second/frames.csv) and [motion measurements](evidence/second/motion.json) match the first series byte for byte.
+
+| Second series | Run 1 | Run 2 | Run 3 | Run 4 | Median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rea Video | 142.80 s | 147.19 s | 144.95 s | 145.95 s | 145.45 s |
+| Rea Bloodshot Cels | 37.45 s | 36.32 s | 35.02 s | 31.09 s | 35.67 s |
+
+The [median speed ratio](evidence/second/comparison.json) was **4.08×**. Elapsed times varied on this shared machine. Keep the series separate when quoting speed.
+
+One unrelated upstream test failed on this build. In the Linux CPU path tracer, an unaligned crop could give different floating-point results from the full image during denoising. The seven crop tests passed with [the upstream fix](https://github.com/anomalyco/bloodshot/blob/06445288c85eda4ed9cca72636174b2d3c7916fc/src/linux/trace/filter.c#L9-L13). Cels uses flat fills. We moved to that fixed build before running another general workflow control.
+
 ## First series
 
 The first set began on [Rea Bloodshot 049ab2f](https://github.com/blooplabs-ai/rea-bloodshot/commit/049ab2fb9a0ec6d42dfe292842b1330227986070) with [Bloodshot bff3b01](https://github.com/anomalyco/bloodshot/commit/bff3b01c24acaa8564f964c62149c5c6db4de633) and [Rea Video fc2879f](https://github.com/JuneYaooo/rea-video/commit/fc2879f92e7392311aa312bbba2fe5c1a7c30362). The engine changed while the jobs were running. These [timings](evidence/first/runs.json) stay together under their original pin.

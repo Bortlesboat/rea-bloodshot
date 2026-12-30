@@ -1,0 +1,109 @@
+{
+  "scope": "Same silent 4K clip, 766 frames at 30 fps. Median total of four alternate-order runs per tool.",
+  "protocol": "First automatic H.264 preview. Local CPU. No routing overrides, remote models, hand animation, audio or recovery.",
+  "harness": "be4accffe1be7b562ab60f4fc521a46b3b720eb4",
+  "engine": "9be9c1b008b9f858e079470298a2df0077ae06f1",
+  "stock": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+  "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+  "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+  "cpus": "2-5",
+  "ffmpeg_sha256": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+  "runs": {
+    "video": {
+      "revision": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "sha256": "d287f593e83d031c7ead24ba7b0efcb56eec0a2a82ffff94506f200318dbab38",
+      "times": [
+        142.79999999999998,
+        147.19,
+        144.95000000000002,
+        145.95
+      ],
+      "median_s": 145.45,
+      "fit_s": 30.29,
+      "draw_s": 114.725,
+      "peak_rss_kib": 2017772,
+      "mae": 6.079107774144825,
+      "ssim": 0.9736426292428199,
+      "bytes": 2353896
+    },
+    "cels": {
+      "revision": "be4accffe1be7b562ab60f4fc521a46b3b720eb4",
+      "sha256": "bd766c0ef75bee647f4ae2d45ca7d8ed975df527a9d9709ab8e94aa81f5c06ec",
+      "times": [
+        37.45,
+        36.32,
+        35.019999999999996,
+        31.09
+      ],
+      "median_s": 35.67,
+      "fit_s": 11.045,
+      "draw_s": 23.605,
+      "peak_rss_kib": 2664548,
+      "mae": 0.97431641518207,
+      "ssim": 0.996931362924282,
+      "bytes": 5452628
+    }
+  },
+  "speed_ratio": 4.077656293804317,
+  "elapsed_drop_pct": 75.47610862839463,
+  "seconds_saved": 109.77999999999999,
+  "mean_bgra_error_drop_pct": 83.97270699285913,
+  "held_tile_pct_after_first": 88.70351146994746,
+  "jump": {
+    "window": [
+      159,
+      248
+    ],
+    "roi_xywh": [
+      768,
+      96,
+      864,
+      1440
+    ],
+    "condition": "At least 0.25 percent of luma samples change by 12 or more levels in adjacent frames.",
+    "order": [
+      "source",
+      "video",
+      "cels"
+    ],
+    "matched_transitions": [
+      71,
+      0,
+      71
+    ],
+    "additional": [
+      0,
+      0,
+      0
+    ],
+    "sensitivity_at_8_12_20": {
+      "source": [
+        71,
+        71,
+        71
+      ],
+      "video": [
+        0,
+        0,
+        0
+      ],
+      "cels": [
+        71,
+        71,
+        71
+      ]
+    },
+    "mean_abs_luma_error": {
+      "source": 0.0,
+      "video": 6.143117471493484,
+      "cels": 1.523885075517261
+    }
+  },
+  "limitations": [
+    "One locked-camera animation. No general speed claim.",
+    "Cels fits adaptive solid fills. Stock uses its own automatic cutout workflow.",
+    "The cel program can be larger than the source. Neither approach infers a 3D rig.",
+    "The motion test counts visible changes in a fixed region. It does not score pose accuracy.",
+    "Peak process RSS is the maximum reported by GNU time over the measured stages. It excludes a sum across processes."
+  ]
+}
