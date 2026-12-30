@@ -55,6 +55,9 @@ priv const HELP: str = """
       rea summary PROJECT
       rea timeline PROJECT -o OUT
       rea code-remake PROJECT -o OUT [--preview]
+      rea cels VIDEO -o PROJECT
+      rea draw-cels PROJECT -o OUT
+      rea cel-svg PROJECT FRAME -o FILE.svg
       rea frames PROJECT -o OUT [--at FRAMES | --times SECONDS | --every STEP | --all]
       rea tiles PROJECT -o OUT [frame selection] [--grid] [--columns N] [--size EDGE]
       rea lettering PROJECT -o OUT
@@ -262,6 +265,9 @@ priv fn export_video(args: Vec<str>)
 priv fn command_help(cmd:str) -> Option<str> {
     let note=match cmd {
         "remake"=>"Import, render and verify a lossless master. Include authorized audio with --sound, or retain aligned AAC packets with --copy-aac. Output must be a new directory."
+        "cels"=>"Fit flat animation as a timed, editable tree of color fills. Use a square-pixel SDR H.264 MP4 or MOV at a whole constant frame rate."
+        "cel-svg"=>"Export one source cel as editable SVG rectangles. FRAME is zero-based, before exposure edits."
+        "draw-cels"=>"Draw a silent H.264 movie from sheet.json and fills.bin. Modify exposures and inks in the sheet to edit the result."
         "decompose"=>"Import a project without rendering the master. --preview writes a silent drawing.mp4 during import for even, square-pixel, constant-rate sources. Use code-remake --preview to check a fresh replay. --measure-only measures display corrections and discards recovery data. Reimport the original to build an exact master."
         "survey"=>"Read cut and motion evidence. Use --marks-only for timing alone or --scrub to review every frame in cuts.html. Supply one of --cuts, --threshold, --review or --shot-map."
         "probe"=>"Presentation clock and display geometry. pts and duration are ticks in time_base. Use duration_s for seconds and duration_ns for nanoseconds."
@@ -319,6 +325,8 @@ pub fn run(args: Vec<str>) -> u8
     if args.len()==1 && args[0]=="models" {list_models()?;return 0}
     if args.len() < 2 { fail usage("missing input. Use rea --help") }
     match args[0] {
+        "cels"|"draw-cels" => cel_cli(args)?
+        "cel-svg" => cel_svg(args)?
         "eval" | "benchmark" => evaluate(args)?
         "stems" => split_stems(args)?
         "study" => study_film(args)?

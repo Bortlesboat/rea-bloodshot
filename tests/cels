@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Whole-clock, edge, paint, corruption and source-free replay checks.
+set -Eeuo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/environment"
+t=$(mktemp -d "$root/target/cel-cases.XXXXXXXX")
+trap 'rm -rf -- "$t"' EXIT
+cd "$t"
+rea="$root/rea"
+fail() { echo "FAIL  $*" >&2; exit 1; }
+deny() {
+    local pattern=$1
+    shift
+    if "$@" >stdout 2>stderr; then fail "unexpected acceptance $*"; fi
+    grep -Fq -- "$pattern" stderr || { cat stderr >&2; fail "$pattern"; }
+    [[ ! -e bad && ! -e bad.svg ]] || fail 'failed job left output'
+}
+generate() {
+    ffmpeg -nostdin -v error -xerror -f lavfi -i "$1" -frames:v "$2" -c:v libx264 \
+        -threads:v 1 -pix_fmt yuv420p -movie_timescale 120000 -video_track_timescale 120000 "$3"
+}
+generate 'testsrc2=size=194x110:rate=30' 31 'flat art.mp4'
+generate 'color=c=black:size=66x34:rate=24' 11 black.mp4
+generate 'color=c=red:size=66x34:rate=24000/1001' 12 fractional.mp4
+deny 'whole frame rate' "$rea" cels fractional.mp4 -o bad
+"$rea" cels 'flat art.mp4' -o 'take one'
+"$rea" cels black.mp4 -o mono
+deny 'refusing to overwrite' "$rea" cels black.mp4 -o mono
+rm 'flat art.mp4' black.mp4
+[[ $(find 'take one' -mindepth 1 -printf '%P\n' | LC_ALL=C sort) == $'fills.bin\nsheet.json' ]]
+mv 'take one' rebuilt
+"$rea" draw-cels rebuilt -o play >play.json
+cmp <(jq -cS . play.json) <(jq -cS . play/quality.json)
+jq -e '.mode=="cels" and .frames==31 and .updates>28 and .fills>.updates and .edits==0' play.json >/dev/null
+ffprobe -v error -show_streams -show_frames -of json play/drawing.mp4 |
+    jq -e '(.streams|length)==1 and (.frames|length)==31 and
+        (.streams[0]|.width==194 and .height==110 and .time_base=="1/30000" and
+        .duration_ts==31000 and .codec_name=="h264" and .pix_fmt=="yuv420p") and
+        (.frames as $f | all(range(31); . as $i | $f[$i].pts==$i*1000 and $f[$i].duration==1000))' >/dev/null
+"$rea" cel-svg rebuilt 30 -o last.svg
+grep -q 'viewBox="0 0 194 110"' last.svg
+grep -q '<rect ' last.svg
+if grep -Eq '(<image|href=|data:)' last.svg; then fail 'embedded raster'; fi
+deny 'out of range' "$rea" cel-svg rebuilt 31 -o bad.svg
+"$rea" draw-cels mono -o hold >hold.json
+jq -e '.updates==6 and .fills==6 and .frames==11' hold.json >/dev/null
+cp mono/sheet.json clean.json
+jq '.inks=[{rgb:0,replacement:45055,tolerance:20}] | .exposures[0]=0 | .exposures[10]=4' clean.json >mono/sheet.json
+"$rea" cel-svg mono 3 -o ink.svg
+grep -iq '#00afff' ink.svg
+"$rea" draw-cels mono -o repainted >edit.json
+jq -e '.edits==3 and .frames==13' edit.json >/dev/null
+ffmpeg -v error -i repainted/drawing.mp4 -frames:v 1 -vf scale=1:1 -pix_fmt rgb24 -f rawvideo - |
+    od -An -tu1 | awk 'NF==3 && $1<20 && $2>150 && $2<195 && $3>235 {ok=1} END {exit !ok}'
+jq '.exposures[0]=241' clean.json >mono/sheet.json
+deny 'exposure exceeds' "$rea" draw-cels mono -o bad
+jq '.inks=[{rgb:0,replacement:16777216}]' clean.json >mono/sheet.json
+deny 'RGB inks' "$rea" draw-cels mono -o bad
+cp clean.json mono/sheet.json
+printf '\x01\x00\x00\x00\x00' >mono/fills.bin
+deny 'checksum mismatch' "$rea" draw-cels mono -o bad
+jq --arg sha "$(sha256sum <mono/fills.bin | cut -d' ' -f1)" '.geometry_sha256=$sha' clean.json >mono/sheet.json
+deny 'invalid cel packet' "$rea" draw-cels mono -o bad
+echo 'PASS  31-frame clock, partial tiles, no original movie, SVG, paint, retiming, bounds and corrupted programs'

@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 umask 077
 usage() {
-    echo 'Usage: ./tests/paired video|bloodshot INPUT.mp4 NEW_DIRECTORY [--code-label]'
+    echo 'Usage: ./tests/paired video|bloodshot|cels INPUT.mp4 NEW_DIRECTORY [--code-label]'
     echo '       ./tests/paired --check'
     echo 'Set REA_VIDEO_ROOT to the reference checkout. Set REA_PAIR_CPUS to the same CPU set for both tools.'
 }
@@ -14,7 +14,7 @@ route=false
 if [[ $# == 1 && $side == --check ]]; then
     check=true
     side=video
-elif [[ $# != 3 && $# != 4 ]] || [[ $side != video && $side != bloodshot ]] ||
+elif [[ $# != 3 && $# != 4 ]] || [[ $side != video && $side != bloodshot && $side != cels ]] ||
      [[ $# == 4 && ( $4 != --code-label || $side != video ) ]]; then
     usage >&2
     exit 2
@@ -214,6 +214,21 @@ if [[ $side == video ]]; then
         exit "$status"
     fi
     finish complete take/code/remake.mp4
+elif [[ $side == cels ]]; then
+    measure cels "$tool/rea" cels "$source_file" -o "$take"
+    # A portable sheet and a fill program are the *only* project inputs to replay.
+    [[ $(find "$take" -mindepth 1 -printf '%P\n' | LC_ALL=C sort) == $'fills.bin\nsheet.json' ]]
+    [[ -f $take/fills.bin && -f $take/sheet.json && ! -L $take/fills.bin && ! -L $take/sheet.json ]]
+    measure draw-cels "$tool/rea" draw-cels "$take" -o "$out/project"
+    jq -en --arg src "$before" --arg geo "$(sha take/fills.bin)" --argjson size "$(stat -c %s take/fills.bin)" \
+        --slurpfile sheet take/sheet.json --slurpfile q project/quality.json --slurpfile input source.json '
+        $sheet[0] as $s | $q[0] as $p | ($input[0].frames|length) as $n |
+        select($s.schema=="rea.cels.1" and $s.source_sha256==$src and $s.geometry_sha256==$geo and
+            ($s.exposures|length)==$n and all($s.exposures[];.==1) and $s.inks==[] and
+            $p.mode=="cels" and $p.source_sha256==$src and $p.geometry_sha256==$geo and
+            $p.frames==$n and $p.edits==0 and $p.bytes==$size and $p.fills>=$p.updates and $p.updates>0) |
+        $p' >evidence.json
+    finish complete project/drawing.mp4
 else
     measure decompose "$tool/rea" decompose "$source_file" --measure-only --bgra -o "$take"
     measure code-remake "$tool/rea" code-remake "$take" -o "$out/project" --preview

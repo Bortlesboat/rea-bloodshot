@@ -1,0 +1,181 @@
+namespace rea
+
+// A compact exposure sheet for flat animation. Each tile is a tree of
+// solid fills. Nothing in the replay process opens the original film.
+priv const CEL_LIMIT:u64=536870912
+priv const CEL_TILE:u64=32
+priv const CEL_SPLIT:u32=0xffffffffu32
+
+@derive(Copy,std.Json)
+pub struct CelInk {
+    pub rgb:u32
+    pub replacement:u32
+    pub tolerance:u64=0
+}
+
+@derive(std.Json)
+pub struct CelSheet {
+    pub schema:str
+    pub clock:Clock
+    pub source_sha256:str
+    pub geometry_sha256:str
+    pub exposures:Vec<u64>
+    pub inks:Vec<CelInk>=[]
+}
+
+@derive(std.Json)
+pub struct CelProof {
+    pub mode:str="cels"
+    pub frames:u64
+    pub source_sha256:str
+    pub geometry_sha256:str
+    pub updates:u64
+    pub fills:u64
+    pub bytes:u64
+    pub edits:u64
+}
+
+priv fn cel_spec(c:Clock) -> bloodshot.CanvasSpec fails {bloodshot.Error} {
+    let step=preview_interval(c)?
+    if c.width<16 || c.height<16 || c.pts.len()<2 || c.pts[0]!=0 || c.pts.len()>65536 ||
+        c.den%step!=0 || c.den/step>240 {fail usage("cels needs 2 to 65536 even-sized pictures at a whole frame rate from 1 to 240 starting at zero")}
+    for j in 1..c.pts.len() {
+        if exposure(c,j)?!=step {fail usage("cels requires equal frame durations")}
+    }
+    let spec=canvas(c.width,c.height)?
+    let rate=(c.den/step).to_u32()
+    if rate>=1u32 && rate<=240u32 {
+        spec.fps=bloodshot.Fps(rate)
+        return spec
+    }
+    fail usage("unsupported cel rate")
+}
+
+@derive(Copy)
+priv struct CelBox { x:u64,y:u64,side:u64 }
+
+priv fn cel_child(b:CelBox,i:u64) -> CelBox {
+    let r=b.side/2
+    CelBox {x:b.x+i%2*r,y:b.y+i/2*r,side:r}
+}
+
+// Wide blocks use a staggered grid. Smaller cells take denser samples.
+// Each leaf averages an area of at least 2x2, including the outer edges.
+priv fn cel_color(pixels:[u8],w:u64,h:u64,b:CelBox) -> u32 {
+    let right=std.num.min(w,b.x+b.side)
+    let end=std.num.min(h,b.y+b.side)
+    // A tile clipped to a thin strip needs a dense grid even if its
+    // nominal side is 32. Each channel accumulator holds <= 192 samples.
+    let edge=std.num.min(right-b.x,end-b.y)
+    let step=if edge>=24 {4u64} else if edge>=8 {2u64} else {1u64}
+    let first=pixels.load_u32_le((b.y*w+b.x)*4)&0xffffffu32
+    let count=0u32
+    let rb=0u32
+    let g=0u32
+    let y=b.y
+    if b.side>2 && delta_rgb(first,pixels.load_u32_le(((end-1)*w+right-1)*4)&0xffffffu32)>14 {return CEL_SPLIT}
+    while y<end {
+        let x=std.num.min(right-1,b.x+(count.to_u64()+y/step)%step)
+        while x<right {
+            let col=pixels.load_u32_le((y*w+x)*4)&0xffffffu32
+            if b.side>2 && first!=col && delta_rgb(first,col)>14 {return CEL_SPLIT}
+            rb+=col&0xff00ffu32
+            g+=(col>>8)&255u32
+            count+=1u32
+            x+=step
+        }
+        y+=step
+    }
+    let half=count/2u32
+    let blue=((rb&65535u32)+half)/count
+    let red=((rb>>16)+half)/count
+    blue|(((g+half)/count)<<8)|(red<<16)
+}
+
+priv fn cel_fit(pixels:[u8],w:u64,h:u64,b:CelBox,mut tree:std.bytes.Bytes) {
+    if b.x>=w || b.y>=h {return}
+    let ink=cel_color(pixels,w,h,b)
+    tree.push_u32_le(ink)
+    if ink==CEL_SPLIT {
+        for j in 0..4 {cel_fit(pixels,w,h,cel_child(b,j),mut tree)}
+    }
+}
+
+priv fn cel_tile_count(w:u64,h:u64) -> u64 {
+    ((w+CEL_TILE-1)/CEL_TILE)*((h+CEL_TILE-1)/CEL_TILE)
+}
+
+priv fn cel_origin(tile:u64,cols:u64) -> CelBox {
+    CelBox {x:tile%cols*CEL_TILE,y:tile/cols*CEL_TILE,side:CEL_TILE}
+}
+
+// Per frame, write a count followed by sorted (tile number, tree) pairs.
+// Retain one previous command per tile. Compare the complete
+// new geometry so a hash collision can never cause a false hold.
+priv fn cel_record(pixels:[u8],w:u64,h:u64,mut previous:Vec<std.bytes.Bytes>,mut tape:std.bytes.Bytes) {
+    let cols=(w+CEL_TILE-1)/CEL_TILE
+    let tree=std.bytes.Bytes.with_capacity(1364)
+    let count=0u32
+    let start=tape.len()
+    tape.push_u32_le(0u32)
+    for i in 0..previous.len() {
+        tree.clear()
+        cel_fit(pixels,w,h,cel_origin(i,cols),mut tree)
+        if previous[i].view_of()==tree.view_of() {continue}
+        tape.push_u32_le(i.to_u32())
+        previous[i].clear()
+        previous[i].push_bytes(tree.view_of())
+        tape.push_bytes(tree.view_of())
+        count+=1u32
+    }
+    tape.put_u32_le(start,count)
+}
+
+pub fn fit_cels(input:str,out:str) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,bloodshot.Host} fails {bloodshot.Error} {
+    let src=local_file(input)?
+    let (clock,index)=import_clock(src)?
+    let spec=cel_spec(clock)?
+    if !direct_candidate(src,clock,index) {fail usage("cels needs SDR H.264 4:2:0 MP4 or MOV. Use decompose for other formats")}
+    let _=output_parent(out)?
+    std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new project '$out'")}
+    errdefer {std.sys.Fs.remove_tree(out) ?? ()}
+    let source_sha256=file_digest(src)?
+    let reader=ImportReader.open(src,true)?
+    defer reader.close()
+    if !same_index(reader.info,clock) {fail usage("native picture count or clock disagrees with the packet index")}
+    let w=clock.width
+    let h=clock.height
+    let count=cel_tile_count(w,h)
+    let prev=Vec.with_capacity<std.bytes.Bytes>(count)
+    for _ in 0..count {prev.push(std.bytes.Bytes.with_capacity(4))}
+    let raw=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let tape=std.bytes.Bytes.with_capacity(1048576)
+    let n=clock.pts.len()
+    let size=0u64
+    try {
+        let fd=std.sys.Fs.open("$out/fills.bin",.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let header=std.bytes.Bytes.with_capacity(4)
+        for i in 0..n {
+            let dst=raw.slice_mut(0,raw.len())
+            reader.read(i,mut dst)?
+            tape.clear()
+            cel_record(raw.view_of(),w,h,mut prev,mut tape)
+            let packed=std.compress.zstd.compress(tape.view_of())
+            size+=4+packed.len()
+            if size>CEL_LIMIT {fail usage("geometry exceeds 512 MiB. Split the shot or use decompose for textured material")}
+            header.clear()
+            header.push_u32_le(packed.len().to_u32())
+            std.sys.Fs.write_all(fd,header.view_of())?
+            std.sys.Fs.write_all(fd,packed)?
+        }
+    } catch {
+        std.sys.IoError {..}=>fail bloodshot.err(.Io,"cannot write cel program")
+        _=>?
+    }
+    if source_sha256!=file_digest(src)? {fail usage("source changed during import")}
+    let sheet=CelSheet {schema:"rea.cels.1",clock:move clock,source_sha256,
+        geometry_sha256:file_digest("$out/fills.bin")?,exposures:Vec.filled(n,1u64)}
+    write_new("$out/sheet.json",std.json.encode(sheet))?
+    bloodshot.measure_stdout("Bloodshot cels, $n frames, $size bytes of geometry\n")?
+}

@@ -1,0 +1,229 @@
+namespace rea
+
+priv fn cel_data(path:str,limit:u64) -> Vec<u8> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let file=local_file(path)?
+    let size=std.sys.Fs.stat(file) catch {e=>fail usage("cannot stat cel file")}
+    if size.len>limit {fail usage("cel file exceeds size limit")}
+    try {
+        let fd=std.sys.Fs.open(file,.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        return std.sys.Fs.read_exact_at(fd,0,size.len)?
+    } catch {std.sys.IoError {..}=>fail bloodshot.err(.Io,"cannot read cel data")}
+}
+
+priv fn cel_read(tape:[u8],mut at:u64) -> u32 fails {bloodshot.Error} {
+    if at+4>tape.len() {fail usage("incomplete cel tree")}
+    let v=tape.load_u32_le(at)
+    at+=4
+    v
+}
+
+priv fn cel_ink(v:u32,inks:Vec<CelInk>) -> u32 {
+    for ink in inks {
+        if delta_rgb(v,ink.rgb)<=ink.tolerance {return ink.replacement}
+    }
+    v
+}
+
+priv fn cel_paint(tape:[u8],mut at:u64,w:u64,h:u64,b:CelBox,inks:Vec<CelInk>,mut dst:std.bytes.Bytes)
+    -> u64 fails {bloodshot.Error} {
+    if b.x>=w || b.y>=h {return 0}
+    let ink=cel_read(tape,mut at)?
+    if ink==CEL_SPLIT && b.side>2 {
+        let fills=0u64
+        for i in 0..4 {
+            fills+=cel_paint(tape,mut at,w,h,cel_child(b,i),inks,mut dst)?
+        }
+        return fills
+    }
+    if ink>0xffffffu32 {fail usage("invalid cel paint or excessive tree depth")}
+    let pixel=(cel_ink(ink,inks)|0xff000000u32).to_u64()
+    let pair=pixel|(pixel<<32)
+    let stop=std.num.min(w,b.x+b.side)
+    for y in b.y..std.num.min(h,b.y+b.side) {
+        let pos=(y*w+b.x)*4
+        let end=(y*w+stop)*4
+        while pos<end {
+            dst.put_u64_le(pos,pair)
+            pos+=8
+        }
+    }
+    1
+}
+
+priv fn cel_frame(tape:[u8],mut at:u64,sheet:CelSheet,i:u64,mut stats:CelProof,mut dst:std.bytes.Bytes)
+    fails {bloodshot.Error} {
+    let w=sheet.clock.width
+    let h=sheet.clock.height
+    let cols=(w+CEL_TILE-1)/CEL_TILE
+    let tiles=cel_tile_count(w,h)
+    let changes=cel_read(tape,mut at)?.to_u64()
+    if changes>tiles || (i==0 && changes!=tiles) {fail usage("invalid cel coverage at frame $i")}
+    stats.updates+=changes
+    let next=0u64
+    for _ in 0..changes {
+        let tile=cel_read(tape,mut at)?.to_u64()
+        if tile<next || tile>=tiles {fail usage("unsorted or out-of-range cel tile at frame $i")}
+        next=tile+1
+        stats.fills+=cel_paint(tape,mut at,w,h,cel_origin(tile,cols),sheet.inks,mut dst)?
+    }
+}
+
+priv fn cel_validate(sheet:CelSheet,sha:str) -> (u64,u64) fails {bloodshot.Error} {
+    let n=sheet.clock.pts.len()
+    if sheet.schema!="rea.cels.1" || sheet.exposures.len()!=n || sheet.inks.len()>64 ||
+        sheet.source_sha256.len()!=64 || sheet.geometry_sha256!=sha {
+        fail usage("invalid sheet or geometry checksum mismatch")
+    }
+    for ink in sheet.inks {
+        if ink.rgb>0xffffffu32 || ink.replacement>0xffffffu32 || ink.tolerance>1275 {
+            fail usage("expected RGB inks and tolerance between 0 and 1275")
+        }
+    }
+    let total=0u64
+    let edits=sheet.inks.len()
+    for hold in sheet.exposures {
+        if hold>240 {fail usage("exposure exceeds 240 frames")}
+        if hold!=1 {edits+=1}
+        total+=hold
+    }
+    if total==0 || total>65536 {fail usage("expected 1 to 65536 output frames")}
+    (total,edits)
+}
+
+priv fn cel_open(dir:str) -> (CelSheet,bloodshot.CanvasSpec,str,CelProof,u64)
+    needs {std.sys.Fs} fails {bloodshot.Error} {
+    let sheet=std.json.decode_bytes<CelSheet>(cel_data("$dir/sheet.json",8388608)?) catch {
+        e=>fail usage("malformed cel sheet")
+    }
+    let spec=cel_spec(sheet.clock)?
+    let source=local_file("$dir/fills.bin")?
+    let size=std.sys.Fs.stat(source) catch {e=>fail usage("cannot stat cel data")}
+    if size.len>CEL_LIMIT {fail usage("cel program exceeds size limit")}
+    let sha=file_digest(source)?
+    let (frames,edits)=cel_validate(sheet,sha)?
+    let stats=CelProof {frames,updates:0,fills:0,bytes:size.len,edits,
+        source_sha256:sheet.source_sha256.clone(),geometry_sha256:sheet.geometry_sha256.clone()}
+    let w=sheet.clock.width
+    let h=sheet.clock.height
+    // Full 32x32 tile subdivided down to 2x2 has at most 341 nodes,
+    // plus one tile number. Bound decompression independently of the file.
+    let cap=4+cel_tile_count(w,h)*1368
+    (move sheet,spec,move source,move stats,cap)
+}
+
+priv fn cel_packet(fd:std.os.Fd,i:u64,sheet:CelSheet,mut packets:u64,bytes:u64,cap:u64,
+    mut hash:std.crypto.Sha256,mut stats:CelProof,mut dst:std.bytes.Bytes)
+    needs {std.sys.Fs} fails {std.sys.IoError,bloodshot.Error} {
+    let header=std.sys.Fs.read_exact_at(fd,packets,4)?
+    hash.update(header)
+    let n=header.view_of().load_u32_le(0).to_u64()
+    packets+=4
+    if n==0 || n>cap+32+3*(cap/std.compress.zstd.BLOCK_MAX) || packets+n>bytes {
+        fail usage("invalid packet length for cel $i")
+    }
+    let packed=std.sys.Fs.read_exact_at(fd,packets,n)?
+    hash.update(packed)
+    packets+=n
+    let tape=std.compress.zstd.decompress(packed,cap) catch {_=>fail usage("invalid cel packet $i")}
+    let at=0u64
+    cel_frame(tape.view_of(),mut at,sheet,i,mut stats,mut dst)?
+    if at!=tape.len() {fail usage("unexpected trailing bytes in cel $i")}
+}
+
+pub fn draw_cels(dir:str,out:str) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,bloodshot.Host} fails {bloodshot.Error} {
+    let (sheet,spec,source,stats,cap)=cel_open(dir)?
+    let frames=stats.frames
+    let _=output_parent(out)?
+    std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new output '$out'")}
+    errdefer {std.sys.Fs.remove_tree(out) ?? ()}
+    let movie="$out/drawing.mp4"
+    let path=std.sys.Fs.resolve(out) catch {e=>fail usage("cannot resolve output path")}
+    let enc=bloodshot.Encoder.open("$path/encoded.mp4",spec,[],bloodshot.RenderOptions {
+        format:.Mp4H264,backend:.Ffmpeg,crf:18u8
+    })?
+    let dst=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let packets=0u64
+    try {
+        let fd=std.sys.Fs.open(source,.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let hash=std.crypto.Sha256.new()
+        for i in 0..sheet.exposures.len() {
+            cel_packet(fd,i,sheet,mut packets,stats.bytes,cap,mut hash,mut stats,mut dst)?
+            for _ in 0..sheet.exposures[i] {enc.write_frame(dst.view_of())?}
+        }
+        if packets!=stats.bytes || std.enc.hex_32(hash.finish())!=sheet.geometry_sha256 {fail usage("inconsistent cel program")}
+    } catch {
+        std.sys.IoError {..}=>{enc.abort();fail usage("cannot read cel packet")}
+        e=>{enc.abort();fail e}
+    }
+    enc.close()?
+    // Keep the last frame complete when an MP4 edit list is rounded to
+    // milliseconds. Rewrap the native encoder packets, never resample.
+    let scale="${spec.fps.to_u64()*1000}"
+    let _=tool("ffmpeg",["-v","error","-xerror","-nostdin","-n","-i","$path/encoded.mp4",
+        "-map","0:v:0","-c:v","copy","-movflags","+faststart","-movie_timescale",scale.clone(),
+        "-video_track_timescale",scale.clone(),"$path/drawing.mp4"],65536)?
+    std.sys.Fs.remove("$path/encoded.mp4") catch {e=>fail usage("cannot release encoded packets")}
+    let (delivery,_)=import_clock(local_file(movie)?)?
+    let rate=spec.fps.to_u64()
+    if delivery.codec!="h264" || delivery.format!="yuv420p" || delivery.pts.len()!=frames ||
+        delivery.width!=sheet.clock.width || delivery.height!=sheet.clock.height ||
+        delivery.pts[0]!=0 || delivery.aspect_x!=delivery.aspect_y {
+        fail bloodshot.err(.Verify,"unexpected cel movie format or size")
+    }
+    for i in 0..frames {
+        if exposure(delivery,i)?*rate!=delivery.den {fail bloodshot.err(.Verify,"wrong cel exposure at frame $i")}
+    }
+    let proof=std.json.encode(stats)
+    write_new("$out/quality.json",proof)?
+    bloodshot.measure_stdout("$proof\n")?
+}
+
+pub fn cel_cli(args:Vec<str>) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,bloodshot.Host} fails {bloodshot.Error} {
+    if args.len()!=4 || (args[2]!="-o" && args[2]!="--output") || args[3].is_empty() {
+        fail usage("rea cels VIDEO -o NEW_PROJECT or rea draw-cels PROJECT -o NEW_DIRECTORY")
+    }
+    if args[0]=="cels" {fit_cels(args[1],args[3])?} else {draw_cels(args[1],args[3])?}
+}
+
+test "a 2 by 2 cel averages every pixel and clips padded tile edges" {
+    let raw=std.bytes.Bytes.with_capacity(16)
+    for col in [0u32,0xffu32,0xff00u32,0xff0000u32] {raw.push_u32_le(col)}
+    let tree=std.bytes.Bytes.with_capacity(64)
+    let box=cel_origin(0,1)
+    cel_fit(raw.view_of(),2,2,box,mut tree)
+    let dst=std.bytes.Bytes.zeroed(16)
+    let at=0u64
+    assert cel_paint(tree.view_of(),mut at,2,2,box,[],mut dst)?==1
+    assert at==tree.len()
+    for i in 0..4 {assert dst.view_of().load_u32_le(i*4)==0xff404040u32}
+}
+
+test "a cel tree rejects invalid alpha, a missing child or a split below the minimum" {
+    let dst=std.bytes.Bytes.zeroed(32*32*4)
+    for word in [0x01000000u32,CEL_SPLIT] {
+        let tape=std.bytes.Bytes.with_capacity(20)
+        for _ in 0..5 {tape.push_u32_le(word)}
+        let at=0u64
+        assert (try cel_paint(tape.view_of(),mut at,32,32,cel_origin(0,1),[],mut dst)).is_err()
+        at=0
+        assert (try cel_paint(tape.view_range(0,4),mut at,32,32,cel_origin(0,1),[],mut dst)).is_err()
+    }
+}
+
+test "a constant cel emits a hold and a change in the last tile updates only that tile" {
+    let pixels=std.bytes.Bytes.zeroed(34*16*4)
+    let prev=Vec.with_capacity<std.bytes.Bytes>(2)
+    for _ in 0..2 {prev.push(std.bytes.Bytes.with_capacity(4))}
+    let tape=std.bytes.Bytes.with_capacity(128)
+    cel_record(pixels.view_of(),34,16,mut prev,mut tape)
+    assert tape.view_of().load_u32_le(0)==2u32
+    tape.clear()
+    cel_record(pixels.view_of(),34,16,mut prev,mut tape)
+    assert tape.len()==4 && tape.view_of().load_u32_le(0)==0u32
+    pixels.put_u32_le(32*4,0xffffffffu32)
+    tape.clear()
+    cel_record(pixels.view_of(),34,16,mut prev,mut tape)
+    assert tape.view_of().load_u32_le(0)==1u32 && tape.view_of().load_u32_le(4)==1u32
+}

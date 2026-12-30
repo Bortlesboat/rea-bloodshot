@@ -1,0 +1,59 @@
+namespace rea
+
+// Recombine adjacent squares with the same paint so a solid background
+// remains easy to edit. There are no bitmap embeds, image references or
+// links. Work from the replay surface before H.264 quantization.
+priv fn cel_svg_box(dst:[u8],w:u64,h:u64,b:CelBox,mut svg:std.bytes.Bytes) fails {bloodshot.Error} {
+    if b.x>=w || b.y>=h {return}
+    let right=std.num.min(w,b.x+b.side)
+    let stop=std.num.min(h,b.y+b.side)
+    let color=dst.load_u32_le((b.y*w+b.x)*4)
+    let y=b.y
+    while y<stop {
+        let x=b.x
+        while x<right {
+            if b.side>2 && dst.load_u32_le((y*w+x)*4)!=color {
+                for j in 0..4 {cel_svg_box(dst,w,h,cel_child(b,j),mut svg)?}
+                return
+            }
+            x+=2
+        }
+        y+=2
+    }
+    if svg.len()>134217728 {fail usage("SVG exceeds 128 MiB")}
+    let ink=std.text.fmt_hex_u64((color&0xffffffu32).to_u64(),6)
+    svg.push_str("<rect x=\"${b.x}\" y=\"${b.y}\" width=\"${right-b.x}\" height=\"${stop-b.y}\" fill=\"#$ink\"/>\n")
+}
+
+pub fn cel_svg(args:Vec<str>) needs {std.sys.Fs} fails {bloodshot.Error} {
+    if args.len()!=5 || (args[3]!="-o" && args[3]!="--output") || !args[4].ends_with(".svg") {
+        fail usage("rea cel-svg PROJECT FRAME -o FILE.svg")
+    }
+    let index=std.num.parse_u64(args[2]) ?? std.u64.MAX
+    let (sheet,spec,source,stats,cap)=cel_open(args[1])?
+    if index>=sheet.exposures.len() {fail usage("cel index out of range")}
+    let _=output_parent(args[4])?
+    let dst=std.bytes.Bytes.zeroed(spec.frame_bytes())
+    let packets=0u64
+    try {
+        let fd=std.sys.Fs.open(source,.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let hash=std.crypto.Sha256.new()
+        for i in 0..(index+1) {
+            cel_packet(fd,i,sheet,mut packets,stats.bytes,cap,mut hash,mut stats,mut dst)?
+        }
+    } catch {
+        std.sys.IoError {..}=>fail usage("cannot read cel packet")
+        _=>?
+    }
+    if file_digest(source)?!=sheet.geometry_sha256 {fail usage("geometry changed during export")}
+    let w=sheet.clock.width
+    let h=sheet.clock.height
+    let svg=std.bytes.Bytes.with_capacity(262144)
+    svg.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$w\" height=\"$h\" viewBox=\"0 0 $w $h\" shape-rendering=\"crispEdges\">\n")
+    let side=16u64
+    while side<w || side<h {side*=2}
+    cel_svg_box(dst.view_of(),w,h,CelBox {x:0,y:0,side},mut svg)?
+    svg.push_str("</svg>\n")
+    write_new(args[4],svg.view_of())?
+}

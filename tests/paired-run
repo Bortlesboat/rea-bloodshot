@@ -3,8 +3,14 @@
 set -Eeuo pipefail
 umask 077
 root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
-if [[ $# != 3 || $1 == --help ]]; then
-    echo "Usage: ./tests/paired-run INPUT.mp4 DIRECTORY PHASE"
+candidate=bloodshot
+score=()
+if [[ $# == 4 && $4 == --cels ]]; then
+    candidate=cels
+    score=(--cels)
+elif [[ $# != 3 || $1 == --help ]]; then
+    echo "Usage: ./tests/paired-run INPUT.mp4 DIRECTORY PHASE [--cels]"
+    echo "Use --cels for the automatic animation path. Replace bloodshot with cels in phase names."
     echo "PHASE: all, rehearsal, auto-video, warm-video, warm-bloodshot, video-1, bloodshot-1, bloodshot-2, video-2, video-3, bloodshot-3, bloodshot-4, video-4, score"
     if [[ ${1:-} == --help ]]; then exit 0; else exit 2; fi
 fi
@@ -15,11 +21,11 @@ base=$(realpath -e -- "$2")
 [[ -d $base ]]
 exec 8<"$base"
 flock -n 8 || { echo "A paired run is active." >&2; exit 2; }
-order=(auto-video warm-video warm-bloodshot video-1 bloodshot-1 bloodshot-2 video-2 video-3 bloodshot-3 bloodshot-4 video-4 score)
-score=()
+order=(auto-video warm-video "warm-$candidate" video-1 "$candidate-1" "$candidate-2"
+    video-2 video-3 "$candidate-3" "$candidate-4" video-4 score)
 if [[ $phase == rehearsal ]]; then
-    order=(auto-video video-1 bloodshot-1 score)
-    score=(--rehearsal)
+    order=(auto-video video-1 "$candidate-1" score)
+    score+=(--rehearsal)
     phase=all
 fi
 prev=""
@@ -35,6 +41,7 @@ for name in "${order[@]}"; do
             if "$root/tests/paired" video "$source_file" "$base/$name"; then :
             else
                 result=$?
+                if [[ $candidate == cels ]]; then exit "$result"; fi
                 [[ $result == 1 ]] && jq -e '.status=="declined" and (.code_label|not)' \
                     "$base/$name/receipt.json" >/dev/null || exit "$result"
             fi
@@ -43,10 +50,11 @@ for name in "${order[@]}"; do
             if [[ $name == *video* ]]; then
                 side=video
                 if jq -e '.status=="declined"' "$base/auto-video/receipt.json" >/dev/null; then
+                    [[ $candidate != cels ]] || exit 1
                     route=(--code-label)
                 fi
             else
-                side=bloodshot
+                side=$candidate
             fi
             "$root/tests/paired" "$side" "$source_file" "$base/$name" "${route[@]}"
         fi

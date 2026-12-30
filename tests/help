@@ -15,7 +15,7 @@ diff -u <(printf '%s\n' "${native[@]}" | sort) \
     <(awk -F'`' '/^\| `/{print $2}' docs/coverage.md | sort)
 unset REA_ASR_BACKEND
 ./rea --help >/dev/null
-for verb in "${native[@]}" track bind section reframe stitch cues report index frame render verify \
+for verb in "${native[@]}" cels draw-cels cel-svg track bind section reframe stitch cues report index frame render verify \
     timeline audit lettering provenance benchmark study diagnose;do
     page="$(target/rea "$verb" --help)"
     test "$(./rea help "$verb")" = "$page" || { echo "Different help for $verb" >&2;exit 1; }

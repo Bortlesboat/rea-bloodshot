@@ -12,8 +12,7 @@ from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SIDES = ("video", "bloodshot")
-PICTURES = {"video": "take/code/remake.mp4", "bloodshot": "project/drawing.mp4"}
+PICTURES = {"video": "take/code/remake.mp4", "bloodshot": "project/drawing.mp4", "cels": "project/drawing.mp4"}
 
 
 def need(test, why):
@@ -34,12 +33,13 @@ def output(*args):
     return subprocess.check_output(args, text=True)
 
 
-def schedule(draft):
+def schedule(draft, candidate="bloodshot"):
+    sides = ("video", candidate)
     rows = ["auto-video"]
     if not draft:
-        rows.extend("warm-" + side for side in SIDES)
+        rows.extend("warm-" + side for side in sides)
     for i in range(1, 2 if draft else 5):
-        rows.extend(f"{side}-{i}" for side in (SIDES if i % 2 else SIDES[::-1]))
+        rows.extend(f"{side}-{i}" for side in (sides if i % 2 else sides[::-1]))
     return rows
 
 
@@ -53,6 +53,12 @@ def expected_command(side, stage):
                           "--no-ocr --no-packaging --no-stems --no-asr --no-speakers"),
             "correct": "<run>/take --shots all --label code_render",
             "code-remake": "<run>/take --reset --no-compare",
+        }
+    elif side == "cels":
+        cli = "<tool>/rea"
+        flags = {
+            "cels": "<input> -o <run>/take",
+            "draw-cels": "<run>/take -o <run>/project",
         }
     else:
         cli = "<tool>/rea"
@@ -69,16 +75,19 @@ def fixed(x):
     return f"{math.floor(x * 100 + 0.500000001) / 100:.2f}"
 
 
-def validate(records, sha, draft):
+def validate(records, sha, draft, candidate="bloodshot"):
     """Reject partial runs, unequal setups, edited timings and interleaved jobs."""
     baseline = records["auto-video"]
     reference = (ROOT / "tests/REA_VIDEO_REV").read_text().strip()
     need(baseline["revision"] == reference, "unexpected Rea Video revision")
     assist = baseline["status"] == "declined"
     last = 0
-    for name in schedule(draft):
+    need(candidate in ("bloodshot", "cels"), "unknown comparison")
+    if candidate == "cels":
+        need(not assist and baseline["schema"] == "paired.v3", "cel comparison requires both automatic routes")
+    for name in schedule(draft, candidate):
         r = records[name]
-        side = "bloodshot" if "bloodshot" in name else "video"
+        side = candidate if candidate in name else "video"
         declined = assist and name == "auto-video"
         routed = assist and side == "video" and not declined
         need(r["schema"] == baseline["schema"] and r["schema"] in ("paired.v2", "paired.v3")
@@ -101,6 +110,8 @@ def validate(records, sha, draft):
         need(last <= start < end, f"{name} overlapping or out of order")
         last = end
         order = ["decompose"] + (["correct"] if routed else []) + ["code-remake"]
+        if side == "cels":
+            order = ["cels", "draw-cels"]
         steps = r["steps"]
         need([s["stage"] for s in steps] == order, f"{name} wrong stages")
         for s in steps:
@@ -174,6 +185,20 @@ def check_drawing(base, r, frames):
         return json.loads((base / name).read_text())
 
     evidence = r["evidence"]
+    if r["tool"] == "cels":
+        project = base / "take"
+        need(sorted(x.name for x in project.iterdir()) == ["fills.bin", "sheet.json"] and
+             all(x.is_file() and not x.is_symlink() for x in project.iterdir()), "unexpected cel inputs")
+        sheet = read("take/sheet.json")
+        geometry = project / "fills.bin"
+        need(sheet["schema"] == "rea.cels.1" and sheet["exposures"] == [1] * frames and
+             len(sheet["clock"]["pts"]) == frames and sheet["inks"] == [], "modified cel sheet")
+        need(evidence == read("project/quality.json") and evidence["mode"] == "cels" and
+             evidence["source_sha256"] == sheet["source_sha256"] == r["input_sha256"] and
+             evidence["geometry_sha256"] == sheet["geometry_sha256"] == digest(geometry) and
+             evidence["bytes"] == geometry.stat().st_size and evidence["frames"] == frames and
+             evidence["edits"] == 0 and evidence["fills"] >= evidence["updates"] > 0, "invalid cel evidence")
+        return
     breakdown = read("take/breakdown.json")
     if r["tool"] == "video":
         original = [s["base"]["label"] for s in read("initial.json")["shots"]]
@@ -215,12 +240,12 @@ def check_drawing(base, r, frames):
              for p in poses), "invalid camera and mesh combination")
 
 
-def summarize(source, runs, dest, draft):
+def summarize(source, runs, dest, draft, candidate="bloodshot"):
     need(not dest.exists() and not dest.is_symlink(), "use a new output directory")
-    names = schedule(draft)
+    names = schedule(draft, candidate)
     records = {k: json.loads((runs / k / "receipt.json").read_text()) for k in names}
     sha = digest(source)
-    assist = validate(records, sha, draft)
+    assist = validate(records, sha, draft, candidate)
     auto = records["auto-video"]
     need(digest(Path(shutil.which("ffmpeg"))) == auto["ffmpeg"], "codec binary differs")
     need(digest(ROOT / "target/rea") == auto["rea_binary"], "measurement binary differs")
@@ -261,7 +286,9 @@ def summarize(source, runs, dest, draft):
                    "width": width, "height": height, "frames": n, "rate": fps, "cpus": auto["cpus"],
                    "cpu_model": auto["cpu_model"], "runs": 1 if draft else 4, "engine": auto["engine"],
                    "labels": auto["evidence"]["labels"]}
-        for side in SIDES:
+        if candidate == "cels":
+            summary["schema"] = "rea.cel-pair.v1"
+        for side in ("video", candidate):
             first = records[side + "-1"]
             movie = stage / (side + ".mp4")
             shutil.copyfile(runs / (side + "-1") / first["picture"], movie)
@@ -271,6 +298,8 @@ def summarize(source, runs, dest, draft):
             summary[side] = {
                 "revision": first["revision"], "sha256": first["picture_sha256"], "bytes": first["bytes"],
                 "evidence": first["evidence"], "times": times, "median_s": statistics.median(times),
+                "fit_s": statistics.median(r["steps"][0]["elapsed_s"] for r in attempts),
+                "draw_s": statistics.median(r["steps"][-1]["elapsed_s"] for r in attempts),
                 "peak_rss_kib": max(r["max_rss_kib"] for r in attempts),
                 **scores(stage, side, original, movie, n)}
         save(stage / "film.json", summary)
@@ -278,7 +307,7 @@ def summarize(source, runs, dest, draft):
         save(stage / "clocks.json", clocks)
         (stage / "SHA256SUMS").write_text("".join(f"{digest(f)}  {f.name}\n" for f in sorted(stage.iterdir())))
         stage.rename(dest)
-    for side in SIDES:
+    for side in ("video", candidate):
         s = summary[side]
         print(f"{side:10}  {fixed(s['median_s']):>6} s   mean BGRA error {s['mae']:.4f}   YUV SSIM {s['ssim']:.5f}")
 
@@ -289,8 +318,9 @@ if __name__ == "__main__":
     parser.add_argument("runs", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--rehearsal", action="store_true", help="allow one unclean pilot, clearly labeled")
+    parser.add_argument("--cels", action="store_true", help="verify the automatic flat-animation comparison")
     opts = parser.parse_args()
     try:
-        summarize(opts.source, opts.runs, opts.output, opts.rehearsal)
+        summarize(opts.source, opts.runs, opts.output, opts.rehearsal, "cels" if opts.cels else "bloodshot")
     except (ValueError, KeyError, OSError, TypeError, subprocess.CalledProcessError) as error:
         parser.exit(2, f"pair rejected: {error}\n")

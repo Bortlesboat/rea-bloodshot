@@ -2,7 +2,7 @@
 
 Turn a local video into an editable [Bloodshot](https://github.com/anomalyco/bloodshot) project. See which frames the first drawing got right, inspect the differences and verify the recovered master against the source. You can also [author an original film](#make-an-original-film) with [Blood](https://github.com/anomalyco/blood) and [native Bloodshot geometry](docs/engine.md).
 
-[First render](#first-render) · [Friendship Day](films/friendship/) · [Lamp benchmark](films/friendship/results.md) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
+[First render](#first-render) · [Fast animation](docs/cels.md) · [Friendship Day](films/friendship/) · [Lamp benchmark](films/friendship/results.md) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
 
 [![Four shots from Transit. An orbit, a moving set of bars, a disc behind a grille and a red closing frame.](docs/transit.png)](examples/transit.blood)
 
@@ -36,6 +36,18 @@ Expect **four shots, 96 matched frames, zero timing errors** and `"exact":true`.
 
 To try your own movie, substitute its path in `remake` and `verify`. Choose new output names for each attempt. Keep the entire take private. Key pictures, corrections and optional audio can reproduce the source.
 
+### Rebuild an animation
+
+For a short SDR H.264 animation with a fixed camera, try [Cels](docs/cels.md). Get a silent movie and export a frame as editable shapes.
+
+```sh
+./rea cels input.mp4 -o animation
+./rea draw-cels animation -o proof
+./rea cel-svg animation 0 -o first.svg
+```
+
+The two-file animation project replays without the source. Change the ink colors or frame holds in `animation/sheet.json`. This is an approximate drawing. Use `remake` for recovery.
+
 ## What exact means
 
 **The first drawing and the recovered master answer different questions.** The drawing can contain inferred shapes, moving cutouts, mesh deformations and selected images. `exact_before_detail` counts the frames it matched on its own. Rea records compressed differences so the recovered master can also restore what the drawing missed.
@@ -46,6 +58,7 @@ To try your own movie, substitute its path in `remake` and `verify`. Choose new 
 
 | Task | Command | Inspect |
 | --- | --- | --- |
+| Rebuild flat animation | `./rea cels input.mp4 -o art` | [Color fills and an exposure sheet](docs/cels.md) |
 | Find cuts and motion | `./rea survey input.mp4 -o survey` | [Shot book](docs/production.md#read-the-shot-book) and `VIDEO.md` |
 | Measure an initial drawing | `./rea decompose input.mp4 --measure-only -o measure` | `report.html` and estimated correction sizes |
 | Get a preview with the import | `./rea decompose input.mp4 --measure-only --preview -o first` | Silent `first/drawing.mp4` for [square-pixel, even-sized, constant-rate clips](docs/production.md#review-an-uncorrected-mp4) |
