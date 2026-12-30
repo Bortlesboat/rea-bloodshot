@@ -1,6 +1,6 @@
 namespace film
 
-// Rings run along the optical axis. Each shell is a Baku mesh of revolution.
+// Rings run along the optical axis. Each shell is a Bloodshot mesh of revolution.
 // All coordinates are relative to the mouth radius of the reflector.
 pub const N:u64=48
 priv fn spun(id:u64)->bloodshot.Mesh3D {
@@ -37,17 +37,10 @@ priv fn spun(id:u64)->bloodshot.Mesh3D {
     bloodshot.mesh_recompute_normals(mut q)
     move q
 }
-pub fn shades()->Vec<bloodshot.Mesh3D> needs {baku.Baku,std.sys.Fs,std.sys.Env} fails {baku.BaError} {
-    let scene=rea3d.scene()?
-    defer scene.close()?
+pub fn shades()->Vec<bloodshot.Mesh3D> {
     let items:Vec<bloodshot.Mesh3D>=[]
     for i in 0..7u64 {
-        let shell=spun(i)
-        let space=rea3d.Space {}
-        let object=rea3d.attach(scene,"Reflector $i",shell,space)?
-        rea3d.evaluate(object,space,mut shell)?
-        bloodshot.mesh_recompute_normals(mut shell)
-        items.push(move shell)
+        items.push(spun(i))
     }
     move items
 }

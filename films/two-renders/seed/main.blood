@@ -143,9 +143,9 @@ impl bloodshot.Painter for Seed {
     }
 }
 
-pub fn build_scene() -> bloodshot.Scene<Seed> needs {baku.Baku,std.sys.Fs,std.sys.Env} fails {bloodshot.Error} {
+pub fn build_scene() -> bloodshot.Scene<Seed> needs {std.sys.Fs,std.sys.Env} fails {bloodshot.Error} {
     let g=bloodshot.Geometry3D {}
-    let rig=make_seed(mut g) catch {baku.BaError {status,said}=>{fail bloodshot.err(.Verify,"Seed geometry failed ($status) $said")}}
+    let rig=make_seed(mut g)
     if std.sys.Env.var_non_empty("REA_SEED_MODEL") is .Some(path) {rig.actor=model(path,mut g)?}
     let seq=bloodshot.Seq.new()
     let _=seq.beat("Look inside")
@@ -163,7 +163,7 @@ pub fn build_scene() -> bloodshot.Scene<Seed> needs {baku.Baku,std.sys.Fs,std.sy
 }
 
 pub fn main() -> u8 {
-    provide {baku.Baku,bloodshot.FilmHost} {
+    provide {bloodshot.FilmHost} {
         try {bloodshot.run_cli(build_scene()?)} catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
     }
 }

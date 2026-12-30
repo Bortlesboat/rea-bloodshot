@@ -41,14 +41,14 @@ test ! -e bad
 # Concurrent updates must preserve the other editor's setting.
 "$rea" prefs --workspace room reader text >p1 &
 left=$!
-"$rea" prefs --workspace room route Baku >p2 &
+"$rea" prefs --workspace room route mesh >p2 &
 right=$!
 wait "$left"
 wait "$right"
 "$rea" prefs --workspace room >prefs
-ok prefs '.reader=="text" and .route=="Baku"'
+ok prefs '.reader=="text" and .route=="mesh"'
 "$rea" prefs --workspace room reader --unset >prefs
-ok prefs '.=={"route":"Baku"}'
+ok prefs '.=={"route":"mesh"}'
 reject prefs --workspace room reader pending
 mkdir crossed
 ln -s "$tmp/room/preferences.json" crossed/preferences.json
@@ -157,7 +157,7 @@ for rule in '.audio_start_ns=1' '.audio_sha256="other"' '.clock_sha256=""' '.sou
 done
 echo 'PASS  cut-spanning words, signed pre-roll, script checks and review history in Blood'
 "$rea" plan take --reviewed final --workspace room -o plan >summary
-ok plan/plan.json '.jobs[0].route=="manual" and .jobs[1].route=="Baku" and .jobs[1].title=="Arrival"'
+ok plan/plan.json '.jobs[0].route=="manual" and .jobs[1].route=="mesh" and .jobs[1].title=="Arrival"'
 "$rea" videomd take --reviewed final -o handoff >summary
 cmp final/decisions.json handoff/decisions.json
 cmp final/production.json handoff/production.json

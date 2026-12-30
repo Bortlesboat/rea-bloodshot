@@ -17,7 +17,7 @@ done
 if [[ " ${probe[*]} " == *' -v '* ]]; then exec "$host/bin/clang-20" "${probe[@]}"; fi
 case " $* " in
   *' -c '*|*' -E '*|*' --version '*|*' -S '*|*' -fsyntax-only '*|*' -MM '*|*' -M '*) ;;
-  *) set -- "$@" "-L$host/lib/x86_64-linux-gnu" "-L$native/ffmpeg/lib" "-L$WGPU_HOME/lib" "-L$baku_host/lib" \
-       "-Wl,--disable-new-dtags,-rpath,$host/lib/x86_64-linux-gnu:$native/ffmpeg/lib:$WGPU_HOME/lib:$baku_host/lib" ;;
+  *) set -- "$@" "-L$host/lib/x86_64-linux-gnu" "-L$native/ffmpeg/lib" "-L$WGPU_HOME/lib" \
+       "-Wl,--disable-new-dtags,-rpath,$host/lib/x86_64-linux-gnu:$native/ffmpeg/lib:$WGPU_HOME/lib" ;;
 esac
 exec "$host/bin/clang-20" "$@"

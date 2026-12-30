@@ -17,7 +17,7 @@ uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB f
 ./rea test --release
 # Exercise mixed-script layout through the actual Linux text atlas.
 ./rea engine test --only project_generator
-./tests/baku
+./tests/geometry
 ./tests/direct-private
 ./tests/timed-patch --film
 ./tests/inspect

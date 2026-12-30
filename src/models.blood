@@ -4,7 +4,6 @@ namespace rea
 priv struct Versions {
     @std.Json(rename: "Blood") compiler:str
     @std.Json(rename: "Bloodshot") engine:str
-    @std.Json(rename: "Baku") sdk:str
     verified:bool
     voice_engine:bool=false
     voice_models:Vec<str>=[]
@@ -67,7 +66,6 @@ priv fn list_models() needs {std.sys.Fs,std.sys.Env,std.sys.Stdio,std.sys.Proces
     let versions=Versions {
         compiler:bloodshot.read_text_file("$root/scripts/BLOOD_VERSION")?.trim()
         engine:bloodshot.read_text_file("$root/scripts/BLOODSHOT_REV")?.trim()
-        sdk:bloodshot.read_text_file("$root/baku/revision")?.trim()
         verified:(try tool("$root/scripts/verify-stack",[],65536)).is_ok()
     }
     let dir="$root/target/speech"

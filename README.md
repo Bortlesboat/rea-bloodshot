@@ -1,6 +1,6 @@
 # Rea for Bloodshot
 
-Turn a local video into an editable [Bloodshot](https://github.com/anomalyco/bloodshot) project. See which frames the first drawing got right, inspect the differences and verify the recovered master against the source. You can also [author an original film](#make-an-original-film) with [Blood](https://github.com/anomalyco/blood) and the [Baku 3D SDK](docs/baku.md).
+Turn a local video into an editable [Bloodshot](https://github.com/anomalyco/bloodshot) project. See which frames the first drawing got right, inspect the differences and verify the recovered master against the source. You can also [author an original film](#make-an-original-film) with [Blood](https://github.com/anomalyco/blood) and [native Bloodshot geometry](docs/engine.md).
 
 [First render](#first-render) · [Friendship Day](films/friendship/) · [Lamp benchmark](films/friendship/results.md) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
 
@@ -10,7 +10,7 @@ Turn a local video into an editable [Bloodshot](https://github.com/anomalyco/blo
 
 ## First render
 
-Use Ubuntu 24.04 x86-64 with a C and C++ toolchain, a linker and current APT indexes including Universe. Software Vulkan works. [Check host requirements](docs/commands.md#host-and-packages) before the first install, which builds a native Rust host and downloads pinned dependencies.
+Use Ubuntu 24.04 x86-64 with a C and C++ toolchain, a linker and current APT indexes including Universe. Software Vulkan works. [Check host requirements](docs/commands.md#host-and-packages) before the first install, which downloads the pinned toolchain, packages, fonts and codec libraries.
 
 ```sh
 git clone https://github.com/blooplabs-ai/rea-bloodshot.git
@@ -21,7 +21,7 @@ cd rea-bloodshot
 ./rea stack
 ```
 
-The repository is private. Use a GitHub account with access. From an existing checkout start with `./rea doctor`. The command list, `./rea help direct` and `./rea doctor` work offline before installation. Setup needs the network. The stack check prints the pins and evaluates three poses, including a reverse seek. The core renderer runs locally without a service account.
+The repository is private. Use a GitHub account with access. From an existing checkout start with `./rea doctor`. The command list, `./rea help direct` and `./rea doctor` work offline before installation. Setup needs the network. The stack check prints the pins and exercises native 3D mesh construction. The core renderer runs locally without a service account.
 
 ### Run the included example
 
@@ -77,7 +77,7 @@ This project independently implements the local workflow described in the [Rea V
 
 The [reader](src/import_reader.blood) checks the picture clock. The [scanner](src/scan.blood) proposes shots and tracks motion. [Bloodshot draws the scene](src/scene.blood) and [Rea measures each frame](src/proof.blood). The [delivery step](src/delivery.blood) replays the approved project and checks the output. [Follow one frame through the pipeline](docs/commands.md#take-it-into-bloodshot).
 
-[anomalyco/bloodshot](https://github.com/anomalyco/bloodshot) is the upstream renderer. Rea has its own Git history. Setup uses [the pinned commit](scripts/BLOODSHOT_REV). [Inspect upstream changes](docs/commands.md#how-a-take-works) and follow the [upgrade procedure](docs/baku.md) when changing the pin.
+[anomalyco/bloodshot](https://github.com/anomalyco/bloodshot) is the upstream renderer. Rea has its own Git history. Setup uses [the pinned commit](scripts/BLOODSHOT_REV). [Inspect upstream changes](docs/commands.md#how-a-take-works) and follow the [upgrade procedure](docs/engine.md) when changing the pin.
 
 ## Make an original film
 
@@ -103,7 +103,7 @@ Open the report before deciding what to change. A survey helps [edit cut points]
 
 ## Installation and limits
 
-[Host requirements and configuration](docs/commands.md#installation-and-limits) cover the tested Ubuntu setup, Blood 0.0.26, FFmpeg, software Vulkan and fonts. [Check the Baku setup](docs/baku.md) if the Rust host fails to build.
+[Host requirements and configuration](docs/commands.md#installation-and-limits) cover the tested Ubuntu setup, Blood 0.0.26, FFmpeg, software Vulkan and fonts. Check the [engine guide](docs/engine.md) for offline reuse, version upgrades and mesh tests.
 
 Use a local file with strictly increasing presentation timestamps. Allow space for a lossless intermediate, key images, corrections and the master. The [input limits](docs/commands.md#input-limits) describe large canvases, odd dimensions, variable frame timing and transparency.
 

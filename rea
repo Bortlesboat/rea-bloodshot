@@ -10,16 +10,15 @@ if [[ $# == 2 && ( $1 == help || $2 == --help || $2 == -h ) ]]; then
     if [[ $1 == help ]]; then topic=$2; fi
     case "$topic" in
         doctor) exec "$root/scripts/doctor" --help ;;
-        baku) exec "$root/baku/host" --help ;;
         setup-speech) exec "$root/scripts/setup-speech" --help ;;
         setup) usage='setup
-Build the pinned Blood, Baku and Bloodshot stack. Run ./rea doctor first. Setup needs the network.' ;;
+Build the pinned Blood and Bloodshot stack. Run ./rea doctor first. Setup needs the network.' ;;
         setup-ocr) usage='setup-ocr
 Install local OCR tools for reading lettering in a take.' ;;
         setup-tools) usage='setup-tools
 Install optional analysis and interchange dependencies in target/studio.' ;;
         stack) usage='stack
-Verify the installed compiler and native host, then evaluate three poses including a reverse seek.' ;;
+Verify the pinned compiler, Bloodshot source and a native mesh.' ;;
         direct) usage='direct DIRECTORY [--build|--build-to FILE|--dev|--shot-map|--test|--check|--lint] [--] [film arguments]
 Compile a trusted Bloodshot scene. Media paths are relative to DIRECTORY.
 Use --shot-map with a film that exports build_scene(). For example,
@@ -42,29 +41,19 @@ if [[ ${1:-} == setup-tools ]]; then
     shift
     exec "$root/scripts/studio/setup" "$@"
 fi
-if [[ ${1:-} == baku ]]; then
-    shift
-    exec "$root/baku/host" "$@"
-fi
-# Bootstrap before sourcing the Bloodshot environment. The upstream Baku
-# host has a different compiler pin and must never inherit our clang wrapper.
-prefix="$root/target/baku-$(cat "$root/baku/revision")"
 # Read the literal help block from the same source as the native command
 # on an uninstalled checkout. Never evaluate its contents as shell code.
-if [[ ! -f "$prefix/checksums" && ( $# == 0 || ( $# == 1 && ( $1 == --help || $1 == -h || $1 == help ) ) ) ]]; then
+if [[ $# == 0 || ( $# == 1 && ( $1 == --help || $1 == -h || $1 == help ) ) ]]; then
     exec awk '/^priv const HELP: str = """$/ {body=1; next}
         body && /^    """$/ {finished=1; exit}
         body {sub(/^    /,""); print}
         END {if (!finished) exit 2}' "$root/src/main.blood"
 fi
-if [[ ${1:-} == setup || ! -f "$prefix/checksums" ]]; then
-    "$root/baku/setup" >&2
-fi
-if [[ ${1:-} == stack ]]; then
-    [[ $# == 1 ]] || { echo 'Usage: ./rea stack' >&2; exit 2; }
-    "$root/baku/host" doctor
-fi
 . "$root/scripts/environment"
+if [[ $1 == stack ]]; then
+    [[ $# == 1 ]] || { echo 'Usage: ./rea stack' >&2; exit 2; }
+    "$root/scripts/verify-stack"
+fi
 case "${1:-}" in
     setup-ocr)
         exec "$root/scripts/setup-ocr" ;;
@@ -79,9 +68,6 @@ case "${1:-}" in
 esac
 if rea_needs_build; then
     "$root/scripts/build" ensure >&2
-fi
-if [[ ${1:-} == stack ]]; then
-    "$root/scripts/verify-stack"
 fi
 if [[ $# == 2 && "$1" == help ]]; then
     # Only change the arguments after dispatching build and setup commands.

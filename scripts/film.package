@@ -4,8 +4,6 @@ Package {
     ffi: .Some { value: Ffi { symbols: [] } }
     caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
     deps: [
-        Dep { name: "baku", allow_ffi: true }
-        Dep { name: "rea3d", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
         Dep { name: "bloodshot", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "audio", caps: [.Fs] }

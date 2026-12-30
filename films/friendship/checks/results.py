@@ -90,7 +90,7 @@ def report(directory):
         "on the floor. The Bloodshot draft still shows it perched at the top of the letter. "
         "The [directed remakes](README.md#native-drawing) use 365 hand-authored poses, a common exposure sheet "
         "and two drawing implementations. The Rea Video version adds a custom OpenCV scene to its generated "
-        "renderer. The other uses Blood and Baku in Bloodshot. The remakes share the set measurements, "
+        "renderer. The other uses native Bloodshot geometry. The remakes share the set measurements, "
         "letter paths and original stereo sound effects. Their scores describe extra production work.",
         "",
         "| Version | BGRA MAE ↓ | YUV SSIM ↑ | Worst frame by MAE | Exact frames |",

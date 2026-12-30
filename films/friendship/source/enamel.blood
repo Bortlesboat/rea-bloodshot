@@ -148,7 +148,7 @@ priv fn varnish(mut b:Board,l:Lens,id:u64,d:f64) {
     b.ring(other,w.by(1.32),v.by(0.53),0.0,1.0,translucent(0xffffff,strength*0.72),translucent(0xffffff,0.0),28)
 }
 
-// Project the evaluated Baku surfaces. Each enamel band is single-sided.
+// Project the Bloodshot meshes. Each enamel band is single-sided.
 // Draw the rear collar before the wider bands when the mouth faces us.
 pub fn shade(mut b:Board,mesh:bloodshot.Mesh3D,p:Pose,id:u64,t:f64,d:f64) {
     let c=coat(id)

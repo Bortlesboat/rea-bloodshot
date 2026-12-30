@@ -60,7 +60,7 @@ The input to each program is the same silent, flattened MP4. Side A is [Rea Vide
 
 Use the [root setup](../../README.md#first-render) and [reference setup](checks/README.md#prepare-the-reference) first. On Ubuntu, the comparison film also uses the `fonts-dejavu-core` and `fonts-noto-mono` packages and the licensed [body face](../llm/source/fonts/Body600.ttf). Run the commands below from the repository root. Use a clean checkout, a new directory per run and an available set of CPUs. Keep the checkouts fixed until scoring finishes.
 
-[Choose a free CPU list](checks/README.md#check-the-host) first. The examples use CPUs 2 through 5 when `REA_PAIR_CPUS` is unset. Run `films/two-renders/render doctor` before a long render. It checks both clean checkouts, the reference installation and models, the selected CPUs, offline isolation, film fonts and the Bloodshot and Baku handoff. It also checks the sculpture if `REA_SEED_MODEL` is set. [Resolve setup failures](checks/README.md#check-the-host) before choosing a source.
+[Choose a free CPU list](checks/README.md#check-the-host) first. The examples use CPUs 2 through 5 when `REA_PAIR_CPUS` is unset. Run `films/two-renders/render doctor` before a long render. It checks both clean checkouts, the reference installation and models, the selected CPUs, offline isolation, film fonts and the native Bloodshot renderer. It also checks the sculpture if `REA_SEED_MODEL` is set. [Resolve setup failures](checks/README.md#check-the-host) before choosing a source.
 
 ### Try the whole workflow without private artwork
 
@@ -127,7 +127,7 @@ The [edit clock](source/clock.blood) gives the input, both first exports and the
 The branded scene requires the approved 16-part Bloop GLB from the private artwork library. The [renderer](render) verifies its digest. Pass an absolute path in `REA_SEED_MODEL`. Only the author making the input needs the sculpture.
 
 ```sh
-export REA_SEED_MODEL=/absolute/path/to/Bloop-Baku-Blue.glb
+export REA_SEED_MODEL=/absolute/path/to/Bloop-Blue.glb
 export REA_PAIR_CPUS="${REA_PAIR_CPUS:-2-5}"
 films/two-renders/render doctor
 films/two-renders/render seed target/seed

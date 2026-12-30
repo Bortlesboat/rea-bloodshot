@@ -23,7 +23,7 @@ Run these commands from the checkout root. Use fresh output names when trying a 
 | Collect shot notes | `./rea review take --standalone --title "Cut one" -o director.html` | A single file with full-size pictures and [editable shot decisions](production.md#direct-the-shot). Add `--speech speech --audio-previews` for private listening checks. |
 | Send a review copy | `./rea study take --title "First edit" -o book` | An offline shot editor, PDF, timed evidence and replay instructions. |
 
-**All 31 operations in the [command comparison](coverage.md) have Blood entry points.** Bloodshot renders the film. Baku supplies the 3D SDK. Blood also handles [camera measurements](production.md#read-the-camera-path), tracking, shot history, [parallel rebuilds](production.md#rebuild-only-dependent-shots), verification and editorial exports. FFmpeg and FFprobe handle codecs, stream metadata and independent decoding. The HTML controls work offline with JavaScript. Run `./rea help review` or `./rea COMMAND --help` to inspect the options.
+**All 31 operations in the [command comparison](coverage.md) have Blood entry points.** Bloodshot supplies the drawing, 3D geometry, lighting, timeline and renderer. Blood also handles [camera measurements](production.md#read-the-camera-path), tracking, shot history, [parallel rebuilds](production.md#rebuild-only-dependent-shots), verification and editorial exports. FFmpeg and FFprobe handle codecs, stream metadata and independent decoding. The HTML controls work offline with JavaScript. Run `./rea help review` or `./rea COMMAND --help` to inspect the options.
 
 `survey` writes `VIDEO.md`, an offline shot book and timestamped evidence. For a portable review, export your changes from `director.html` and run `./rea apply-review take review_answers.json --by editor -o revised`.
 
@@ -69,7 +69,7 @@ git fetch --no-tags upstream dev
 git diff --stat "$(cat scripts/BLOODSHOT_REV)" upstream/dev
 ```
 
-These commands are optional. If `upstream` is already configured, skip the first line. A fetch never changes the version that Rea builds. Review [the upgrade procedure](baku.md#update-deliberately) before adopting a new commit.
+These commands are optional. If `upstream` is already configured, skip the first line. A fetch never changes the version that Rea builds. Review [the upgrade procedure](engine.md#update-deliberately) before adopting a new commit.
 
 ## Make an original film
 
@@ -207,7 +207,7 @@ Setup verifies the checksum of [Blood 0.0.26](https://github.com/anomalyco/blood
 
 `BLOODSHOT_ROOT` can point at a Git checkout of the pinned commit. Rea archives the commit into a build directory under `target/`, sets the workspace toolchain and applies a [compatibility patch](../scripts/blood-0.0.26.patch) there. The patch handles the I/O error variant, makes a text copy explicit, restores older entry points and declares the UI message storage constraints required by Blood 0.0.26. For software H.264 exports with `print_roll` enabled, the patch also [fixes the number of encoding workers](verification.md#h264-print-reproducibility) to match the approved film settings.
 
-A Linux font fallback in the build copy keeps text measurements and painted glyphs consistent when a title mixes Latin and East Asian characters. A fresh Linux setup includes Droid Sans Fallback. On an older local install, rerun `./rea setup` to stage the fallback under `target/native`. The installer preserves existing files. Check mixed-script alignment with `./rea engine test --only project_generator`. Local changes in the upstream checkout stay untouched and are excluded from the build. The cache key includes the engine commit, compiler version, patch digest and Baku revision. See `scripts/environment` for overrides and `./rea engine help` for the upstream CLI.
+A Linux font fallback in the build copy keeps text measurements and painted glyphs consistent when a title mixes Latin and East Asian characters. A fresh Linux setup includes Droid Sans Fallback. On an older local install, rerun `./rea setup` to stage the fallback under `target/native`. The installer preserves existing files. Check mixed-script alignment with `./rea engine test --only project_generator`. Local changes in the upstream checkout stay untouched and are excluded from the build. The cache key includes the engine commit, compiler version and patch digest. See `scripts/environment` for overrides and `./rea engine help` for the upstream CLI.
 
 ### Input limits
 
@@ -229,7 +229,6 @@ Set overrides for a single command or shell. Leave these unset for a first insta
 | --- | --- |
 | `REA_NATIVE` | Supplies an existing Linux dependency tree. A nonempty value skips the native installer. |
 | `BLOOD_BIN` and `BLOOD_STD_STORE` | Choose the film compiler and matching standard store. Both must pass the pinned checksums. |
-| `REA_BAKU_SOURCE` | Uses a clean Baku checkout at [the specified revision](../baku/revision). Baku builds with its own compiler. |
 | `BLOODSHOT_ROOT` | Supplies the pinned Bloodshot checkout. The installer archives the committed tree. |
 | `BLOOD_CACHE_DIR` | Overrides the compiler cache at `$XDG_CACHE_HOME/rea-bloodshot` or `~/.cache/rea-bloodshot`. Use an absolute path outside the checkout. |
 | `LP_NUM_THREADS` | Controls the llvmpipe software renderer. The launcher defaults to four workers. |
@@ -239,7 +238,7 @@ Set overrides for a single command or shell. Leave these unset for a first insta
 
 | Symptom | What to do |
 | --- | --- |
-| Setup fails before the first build | Run `./rea doctor`. Check `build-essential`, `flock` and the Ubuntu package indexes. The [Baku guide](baku.md) covers constrained build hosts. |
+| Setup fails before the first build | Run `./rea doctor`. Check `build-essential`, `flock` and the Ubuntu package indexes. The [engine guide](engine.md) covers constrained build hosts. |
 | A compiler or source pin differs | Inspect the overrides above. Start a clean shell and rerun `./rea setup` and `./rea stack`. Preserve the failing log and avoid changing checksums. |
 | Output already exists or an edit is stale | Pick a fresh output directory. Keep the old take, review and build receipt until the replacement verifies. |
 | No subtitle is detected | Install `./rea setup-ocr`, then try `--ocr eng --ocr-band auto` with `study`. Inspect `packaging/ocr.json` and give an explicit rectangle if discovery chose the wrong row. |
@@ -259,7 +258,7 @@ The README strip comes from frames 10, 28, 53 and 88 of the actual Transit movie
 )
 ```
 
-See the [measured results and limits](verification.md) for the tested inputs and versions. On Linux x86-64, `./tests/release` runs the native checks, Baku fixtures, private film builds, mixed-script titles, review and timeline imports, Studio, OCR, seven labeled video cases and the codec and large-frame suite. It installs the optional local tools. To include the local speech and script checks, run `REA_TEST_NATIVE_ASR=1 REA_TEST_ASR=1 ./tests/release`. This builds the optional decoder and fetches the checked `base.en` model if needed. You can run a subset of the checks individually.
+See the [measured results and limits](verification.md) for the tested inputs and versions. On Linux x86-64, `./tests/release` runs the native checks, native mesh fixtures, private film builds, mixed-script titles, review and timeline imports, Studio, OCR, seven labeled video cases and the codec and large-frame suite. It installs the optional local tools. To include the local speech and script checks, run `REA_TEST_NATIVE_ASR=1 REA_TEST_ASR=1 ./tests/release`. This builds the optional decoder and fetches the checked `base.en` model if needed. You can run a subset of the checks individually.
 
 ```sh
 ./rea demo --render Transit.rgb.mov --backend ffmpeg

@@ -5,11 +5,7 @@ version="$(cat "$root/scripts/BLOOD_VERSION")"
 patch_key="$(sha256sum "$root/scripts/blood-$version.patch" | cut -c1-12)"
 engine_key="$revision-$version-$patch_key"
 engine="$root/target/engine-$engine_key"
-baku_revision="$(cat "$root/baku/revision")"
-baku_host="$root/target/baku-$baku_revision"
-workspace_key="$engine_key-$baku_revision"
-export LIBRARY_PATH="$baku_host/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
-export LD_LIBRARY_PATH="$baku_host/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+workspace_key="$engine_key"
 tc="$root/target/toolchains/blood-$version/bin"
 BLOODSHOT_ROOT="${BLOODSHOT_ROOT:-}"
 export BLOOD_TOOLCHAIN=local
@@ -58,6 +54,6 @@ fi
 # checkout should not queue a full link for each waiting process.
 rea_needs_build() {
     [[ ! -x "$root/target/rea" || "$root/scripts/studio/evaluation.html" -nt "$root/target/rea" || "$root/scripts/studio/review.html" -nt "$root/target/rea" ]] ||
-        [[ -n "$(find "$root/src" "$root/scripts" "$root/baku/rea3d" "$root/baku/revision" \
+        [[ -n "$(find "$root/src" "$root/scripts" \
             -path "$root/scripts/studio" -prune -o -newer "$root/target/rea" -print -quit)" ]]
 }

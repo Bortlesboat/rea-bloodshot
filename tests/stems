@@ -18,7 +18,7 @@ reject() {
 }
 "$rea" models >inventory
 jq -e '.native.verified and .automatic_uploads==false and
-        (.native.Bloodshot|length==40) and (.native.Baku|length==40)' inventory >/dev/null
+        (.native.Bloodshot|length==40)' inventory >/dev/null
 HF_HUB_CACHE="$PWD/empty-cache" "$rea" models | jq -e '.optional.speech_cache==[]' >/dev/null
 test ! -e empty-cache
 # A valid local snapshot uses symlinks and can outlive the inference runtime.

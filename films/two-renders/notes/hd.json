@@ -46,7 +46,7 @@
         "role": "Original motion",
         "action": "Follow the two metal rings past the face and leaves. The sculpture stays recognizable even when the mechanism briefly hides it.",
         "camera": "The original 24 fps plate runs once, with every exposure held for two or three frames on the 60 fps timeline.",
-        "note": "Seed is an original Bloop shot. Baku supplies the geometry. Bloodshot renders the 96 exposures. Only the flattened 1920 by 1080 picture goes to the two programs.",
+        "note": "Seed is an original Bloop shot. Bloodshot renders the 96 exposures. Only the flattened 1920 by 1080 picture goes to the two programs.",
         "moments": [
           {
             "frame": 240,

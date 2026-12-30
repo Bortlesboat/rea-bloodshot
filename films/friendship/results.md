@@ -1,5 +1,7 @@
 # Seven lamps on one clock
 
+This table records the [original comparison](https://github.com/blooplabs-ai/rea-bloodshot/tree/0a43101ff716d0099c8cd48db2d2df7c93950b08/films/friendship). The figures belong to that revision.
+
 Rea Video finished the automatic workflow faster. Its four-run median was **153.88 s** versus **971.25 s** for Rea for Bloodshot. On this shot, the Bloodshot workflow took 6.31 times as long and had 1.37% lower mean absolute error. Both missed the jump. The largest part of the picture is a stationary blue wall.
 
 Import accounts for the speed gap. Rea for Bloodshot took **898.00 s** to analyze the clip at the median, compared with **32.83 s** for Rea Video. Once that was done, drawing and encoding took **75.02 s** in the Bloodshot workflow and **119.44 s** in Rea Video. This points to import as a useful place to start profiling this workload.

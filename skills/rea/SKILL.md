@@ -1,6 +1,6 @@
 ---
 name: rea
-description: Analyze video references, recover editable Bloodshot scenes and author 3D with Baku's native Blood SDK. Use for Rea, blood-rea, rea-blood, REA Video, shot matching, adaptation and verified timeline export.
+description: Analyze video references, recover editable Bloodshot scenes and author 3D with native Bloodshot meshes. Use for Rea, blood-rea, rea-blood, REA Video, shot matching, adaptation and verified timeline export.
 ---
 
 # Rea for Bloodshot
@@ -9,9 +9,9 @@ Use the checkout containing this skill. Run `scripts/rea` beside this file, or `
 
 ## Use the native Blood stack for every film
 
-1. Load the Blood skill or read `blood guide`. Run `./rea setup` once and `./rea stack` to check the exact compilers, host, SDK and animated mesh. Follow [the stack guide](../../docs/baku.md) to fix setup failures. Keep upstream pins intact throughout a benchmark.
-2. Write production code in [Blood](https://github.com/anomalyco/blood). Use [Baku](https://github.com/anomalyco/baku) through its Blood SDK for 3D objects, cameras, rigs, physics and animation. Use `./rea baku run scene.blood` or `rea3d.scene()` in a direct film. Never switch to Blender, a legacy Baku language or a global scene executable.
-3. Use [Bloodshot](https://github.com/anomalyco/bloodshot) for the timeline, drawing, rendering and checks. Keep reviewed 2D timing and real 3D geometry separate. Check scale, winding, UVs, evaluated shape keys and random seeks before long renders. Render a few contacts, occlusions and cuts at full resolution before the whole film.
+1. Load the Blood skill or read `blood guide`. Run `./rea doctor`, `./rea setup` and `./rea stack` to verify the pinned compiler and engine. Follow the [engine guide](../../docs/engine.md) for upgrades. Keep the pins fixed during benchmarks.
+2. Write production code in [Blood](https://github.com/anomalyco/blood). Build 3D objects in `bloodshot.Geometry3D`. Animate them with time-indexed transforms and light them in `stage.scene3d`. Run `./rea direct examples/fold --test` to verify a reverse seek.
+3. Use [Bloodshot](https://github.com/anomalyco/bloodshot) for the timeline, drawing, rendering and checks. Keep reviewed 2D timing and real 3D geometry separate. Check scale, winding, UVs, indexed poses and random seeks before long renders. Render a few contacts, occlusions and cuts at full resolution before the whole film.
 4. For a new issue, isolate the smallest reproducible case. Add a test and a measured result to the repository. Keep examples synthetic. Review the actual delivery as well as the master.
 
 Use the [cutout example](../../examples/sticker/) for a separate Bloodshot matte, outline and shadow. Include the shadow footprint in the allowed edit region and test the original subject separately.

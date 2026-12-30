@@ -32,7 +32,7 @@ The estimator reuses the normalized RGB change measured during scanning. It skip
 
 ## Author the patch
 
-For 3D work use the [Baku Blood scene workflow](baku.md). Keep the original mesh groups with their UVs, name each instance at export and check the returned face order before shading. A plain Baku document lacks the native mesh reader. Use `rea3d.scene()` in a direct film. Verify the pose at contact, in the middle of a fast movement and on a held exposure before drawing every frame.
+For 3D work use the [native scene workflow](engine.md). Keep indexed meshes, normals and material groups editable. Verify the pose at contact, in the middle of a fast movement and on a held exposure before drawing every frame.
 
 Protect the swept area of lettering, including the edge of each shadow. Recheck that rectangle on every affected lossless frame. Keep exposure adjustments in a separate patch and reference the first master during the second audit. An edit can introduce new flashes even when the source already has them.
 

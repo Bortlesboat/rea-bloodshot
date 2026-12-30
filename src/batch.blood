@@ -130,7 +130,7 @@ priv fn batch_identity(b:Breakdown,version:u64,source:str,clock:str) fails {bloo
 
 priv fn route_ok(name:str) -> bool {
     name=="shapes" || name=="layers" || name=="tracked plate" || name=="plate" ||
-        name=="Baku" || name=="typography" || name=="manual"
+        name=="mesh" || name=="typography" || name=="manual"
 }
 
 @derive(std.Json)

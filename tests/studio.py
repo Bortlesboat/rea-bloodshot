@@ -484,7 +484,7 @@ def editorial():
     assert rea("review", "stills", "--workspace", "show", "-o", "review")["reader"] == "pictures"
     assert read("review/review_tasks.json")["tasks"][1]["id"] == "s24"
     doc = read("review/review_answers.json")
-    doc["answers"][1]["changes"] = {"label": "Red reveal", "action": "Cross the stage", "route": "Baku"}
+    doc["answers"][1]["changes"] = {"label": "Red reveal", "action": "Cross the stage", "route": "mesh"}
     save("reply.json", doc)
     doc["answers"][1]["changes"] = {"label": "Conflict"}
     save("conflict.json", doc)
@@ -518,7 +518,7 @@ def editorial():
     assert choices["options"]["silent"]
     first, second = choices["jobs"][:2]
     assert (first["route"], first["route_source"]) == ("manual", "preference")
-    assert (second["route"], second["route_source"]) == ("Baku", "review")
+    assert (second["route"], second["route_source"]) == ("mesh", "review")
     assert (second["title"], second["action"]) == ("Red reveal", "Cross the stage")
     assert rea("remake-run", "stills", "combined", "--dry-run")["render_frames"] == N
     rea("videomd", "corrected", "--check")

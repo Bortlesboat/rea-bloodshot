@@ -37,39 +37,21 @@ priv fn blade(open:f32) -> bloodshot.Mesh3D {
     move m
 }
 
-priv fn developed(scene:baku.Scene,mut g:bloodshot.Geometry3D,name:str,move m:bloodshot.Mesh3D)
-    -> bloodshot.MeshId needs {baku.Baku} fails {baku.BaError} {
-    let space=rea3d.Space {}
-    let body=rea3d.attach(scene,name,m,space)?
-    rea3d.evaluate(body,space,mut m)?
-    g.add(move m)
-}
-
-priv fn make_seed(mut g:bloodshot.Geometry3D) -> Seed needs {baku.Baku,std.sys.Fs,std.sys.Env} fails {baku.BaError} {
-    let scene=rea3d.scene()?
-    defer scene.close()?
-    let pearl=developed(scene,mut g,"Cobalt",bloodshot.Mesh3D.sphere(1.0,4))?
-    let pupil=developed(scene,mut g,"Enamel",bloodshot.Mesh3D.sphere(1.0,2))?
-    let rotor=developed(scene,mut g,"Rotor",bloodshot.Mesh3D.ring(0.934,1.032,0.119,0.022,128))?
-    let bezel=developed(scene,mut g,"Bezel",bloodshot.Mesh3D.ring(1.183,1.265,0.15,0.027,144))?
-    let trim=developed(scene,mut g,"Fillet",bloodshot.mesh_torus(1.261,0.009,128,12))?
-    let track=developed(scene,mut g,"Race",bloodshot.mesh_torus(1.022,0.015,112,12))?
-    let base=developed(scene,mut g,"Porcelain",bloodshot.Mesh3D.ring(0.58,1.16,0.13,0.038,128))?
-    let set=developed(scene,mut g,"Infinity",bloodshot.Mesh3D.cyclorama(32.0,12.0,-7.0,3.0,12.0))?
+priv fn make_seed(mut g:bloodshot.Geometry3D) -> Seed {
+    let pearl=g.add(bloodshot.Mesh3D.sphere(1.0,4))
+    let pupil=g.add(bloodshot.Mesh3D.sphere(1.0,2))
+    let rotor=g.add(bloodshot.Mesh3D.ring(0.934,1.032,0.119,0.022,128))
+    let bezel=g.add(bloodshot.Mesh3D.ring(1.183,1.265,0.15,0.027,144))
+    let trim=g.add(bloodshot.mesh_torus(1.261,0.009,128,12))
+    let track=g.add(bloodshot.mesh_torus(1.022,0.015,112,12))
+    let base=g.add(bloodshot.Mesh3D.ring(0.58,1.16,0.13,0.038,128))
+    let set=g.add(bloodshot.Mesh3D.cyclorama(32.0,12.0,-7.0,3.0,12.0))
     let lamp=g.add(bloodshot.Mesh3D.panel())
-    let space=rea3d.Space {}
-    let first=blade(0.0)
-    let last=blade(1.0)
-    let handle=rea3d.attach(scene,"Cotyledon",first,space)?
-    let open=handle.shape_key("Unfold",rea3d.points(last.positions,space)?)?
-    let _=open.key(0,0.0)?.key(24,1.0)?
+    // Sample the same continuous blade function in any order.
     let leaves:Vec<bloodshot.MeshId>=[]
     for k in 0..25u64 {
-        scene.frame(k.to_u32())?
-        let fresh=first.clone()
-        rea3d.evaluate(handle,space,mut fresh)?
-        leaves.push(g.add(move fresh))
+        leaves.push(g.add(blade(k.to_f32()/24.0)))
     }
-    let podium=developed(scene,mut g,"Plinth",bloodshot.Mesh3D.cylinder(0.84,0.19,96,true))?
+    let podium=g.add(bloodshot.Mesh3D.cylinder(0.84,0.19,96,true))
     Seed {pearl,pupil,rotor,bezel,trim,track,base,set,lamp,podium,leaves:move leaves}
 }

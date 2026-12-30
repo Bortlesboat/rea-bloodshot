@@ -55,11 +55,11 @@ cd "$STAGE"
 
 The measurement tool checks the recording identity and reads an empty stage at frame 23. It measures the colour of the cyclorama at 238 locations and traces the lettering as vector outlines with holes. The set, poses and compiled program are sufficient for rendering with the pinned host libraries. The program has no video decoder input. The original clip and automatic previews are never staged in the drawing directory.
 
-Baku evaluates the seven turned reflectors. Blood projects their geometry with orthographic shading, draws the articulated linkages and handles the independent swivel, foot roll, floor lighting and letter contacts. Bloodshot supplies timing, shutter integration, compositing and output. The analytical lighting model approximates the reflections. This is a new drawing, and it will differ from the studio original.
+Bloodshot generates seven indexed surfaces of revolution. Blood projects their geometry with orthographic shading, draws the articulated linkages and handles the independent swivel, foot roll, floor lighting and letter contacts. Bloodshot supplies timing, shutter integration, compositing and output. The analytical lighting model approximates the reflections. This is a new drawing, and it will differ from the studio original.
 
 ## Second directed render and sound
 
-The upstream Rea Video project produces an editable `code/render.py` and `code/spec.json`. The adapter checks the measured renderer revision and copies it into a **new** project. It adds a 2D vector scene handler using the same OpenCV toolkit, frame loop and H.264 encoder. The source repository, generated automatic cutouts and measured movies stay untouched. The illustration, projection and lighting on this side are implemented separately from the Baku renderer. Blood exports the common exposure sheet. Both projects also share the stage measurements, wordmark paths, and effects.
+The upstream Rea Video project produces an editable `code/render.py` and `code/spec.json`. The adapter checks the measured renderer revision and copies it into a **new** project. It adds a 2D vector scene handler using the same OpenCV toolkit, frame loop and H.264 encoder. The source repository, generated automatic cutouts and measured movies stay untouched. The illustration, projection and lighting on this side are implemented separately from the Bloodshot renderer. Blood exports the common exposure sheet. Both projects also share the stage measurements, wordmark paths, and effects.
 
 Set `TAKE` to the `video-1/take` folder from the unmodified paired run, and `film` and `STAGE` as above. From the stage directory run the following.
 
@@ -140,7 +140,7 @@ Keep the automatic split silent. The sound effects are timed to the directed per
 | 405–494 | Automatic playback and the frame-error traces |
 | 495–734 | Time to MP4, then mean error and structural similarity |
 | 735–839 | One matched view of source frame 231 |
-| 840–959 | The joint positions and the projected Baku lamp |
+| 840–959 | The joint positions and the projected mesh |
 | 960–1725 | Both completed remakes at 1× with the source in the centre crop |
 | 1726–1785 | End mark |
 
@@ -183,11 +183,11 @@ inspect_friendship() {
 A="$STAGE/Rea-Video.mp4"
 B="$STAGE/Bloodshot.mp4"
 inspect_friendship score "$MOVIE" video "$A" "$GATE/ink-score"
-inspect_friendship score "$MOVIE" bloodshot "$B" "$GATE/baku-score"
+inspect_friendship score "$MOVIE" bloodshot "$B" "$GATE/mesh-score"
 inspect_friendship panels "$GATE/Side-by-Side.mp4" "$A" "$MOVIE" "$B" "$STAGE/presentation.json"
 inspect_friendship exposures "$STAGE/marked.mp4" "$A" "$STAGE/order.json"
 inspect_friendship exposures "$STAGE/drawing.mp4" "$B" "$STAGE/order.json"
-inspect_friendship viewer "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/baku-score" "$GATE/review" \
+inspect_friendship viewer "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/mesh-score" "$GATE/review" \
     --poses "$STAGE/presentation.json"
 ```
 
@@ -207,7 +207,7 @@ The extended film runs for 2,566 pictures or 85.533 seconds. It keeps the origin
 | 735 | Median import, median render and peak resident memory |
 | 885 | Median time to MP4 and whole-frame error |
 | 1125 | The missed jump at frame 231 |
-| 1230 | Joint diagram and Baku projection |
+| 1230 | Joint diagram and mesh projection |
 | 1350 | Rea Video’s entrance |
 | 1470 | Bloodshot’s reunion |
 | 1590 | Complete remakes and matched details, uninterrupted |
@@ -223,7 +223,7 @@ cp "$STAGE/draw" "$SHOW/cut"
 cp "$GATE"/*.ttf "$GATE/lamps.wav" "$SHOW/"
 cp "$OPENING" "$SHOW/original.mp4"
 cp "$EFFECTS" "$SHOW/opening.wav"
-"$film/checks/records" "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/baku-score" "$SHOW"
+"$film/checks/records" "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/mesh-score" "$SHOW"
 cd "$SHOW"
 sha256sum original.mp4 opening.wav >original.sha256
 REA_LAMP_PREMIERE=solo ./extras --plan >plan.json

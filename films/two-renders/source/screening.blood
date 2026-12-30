@@ -58,7 +58,7 @@ pub fn reel_card(mut g:Glass,r:Premiere,s:bloodshot.Sample) {
     let ink=if comparison {PAPER} else {accent(j)}
     let title=if comparison {"Side by side"} else {brand(j)}
     let label=if comparison {"SYNCHRONIZED PLAYBACK"} else if j==0 {"DIRECTED TAKE   /   01"} else {"DIRECTED TAKE   /   02"}
-    let detail=if comparison {"Watch the jump and the fade."} else if j==0 {"Drawn in 2D with OpenCV"} else {"Modelled in Blood with Baku"}
+    let detail=if comparison {"Watch the jump and the fade."} else if j==0 {"Drawn in 2D with OpenCV"} else {"Built in Bloodshot"}
     let opening=phase(t,0.0,0.19)
     let span=lift(t,0.04,0.56)
     let shift=(1.0-focus)*22.0

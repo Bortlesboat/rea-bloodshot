@@ -28,7 +28,7 @@ priv fn Bearing.tick(mut filter:Bearing,input:f64,hz:f64,resistance:f64)->f64 {
 }
 
 // Two independent layers of rolling air. The faders are driven by the
-// angular velocity of the same two Baku pivots as the picture.
+// angular velocity of the same two animated pivots as the picture.
 // Match mechanism() in seed/main.blood. Both pivots use smoothstep from
 // 70 to 2,500 ms. Its normalized angular speed is 4u(1-u).
 priv fn bearings(mut tr:audio.sfx.Track) {

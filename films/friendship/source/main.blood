@@ -54,12 +54,12 @@ pub fn read_keys()->Keys needs {std.sys.Fs} fails {bloodshot.Error} {
     let raw=bloodshot.read_text_file("keys.json")?
     std.json.decode<Keys>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
 }
-pub fn build_scene()->bloodshot.Scene<SetRig> needs {baku.Baku,std.sys.Env,std.sys.Fs} fails {bloodshot.Error} {
+pub fn build_scene()->bloodshot.Scene<SetRig> needs {std.sys.Env,std.sys.Fs} fails {bloodshot.Error} {
     let keys=read_keys()?
     let environment=bloodshot.read_text_file("set.json")?
     let set=std.json.decode<Set>(environment) catch {e=>fail bloodshot.err(.Cli,e.format())}
     checked(keys,set)?
-    let lamps=shades() catch {baku.BaError {status,said}=>fail bloodshot.err(.Verify,"Baku evaluation $status $said")}
+    let lamps=shades()
     let seq=bloodshot.Seq.new()
     let _=seq.beat("Quiet set")
     seq.seek(instant(29))
@@ -86,7 +86,7 @@ pub fn build_scene()->bloodshot.Scene<SetRig> needs {baku.Baku,std.sys.Env,std.s
         cuts:[],audio:[],auto_glide:false}
 }
 pub fn main()->u8 {
-    provide {baku.Baku,bloodshot.FilmHost} {
+    provide {bloodshot.FilmHost} {
         try {
             if std.os.args()==["--mix"] {mix_down()?}
             else if std.os.args()==["--blocking"] {blocking(false)?}

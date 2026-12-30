@@ -69,7 +69,7 @@ priv fn video_review(root:str,out:str,b:Breakdown)
 priv fn review_page(out:str,book:Production,b:Breakdown,c:Clock,r:Revisions,reader:str,options:BookArgs,spoken:Vec<Vec<Moment>>,extras:Vec<ReviewExtras>)
     needs {std.sys.Fs} fails {bloodshot.Error} {
     let data=QuestionBook {source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),
-        reader:reader.clone(),title:options.title.clone(),fields:edit_fields(),routes:["shapes","layers","tracked plate","plate","Baku","typography","manual"],
+        reader:reader.clone(),title:options.title.clone(),fields:edit_fields(),routes:["shapes","layers","tracked plate","plate","mesh","typography","manual"],
         certainty:["unknown","possible","likely","confirmed"]}
     let answers=Answers {version:1,source_sha256:b.source_sha256.clone(),clock_sha256:b.clock_sha256.clone(),answers:[]}
     for j in 0..book.shots.len() {

@@ -27,7 +27,6 @@ trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2; tail -10 "$work/log" >&2
     root="$work/linked checkout"
     mkdir -p "$root/target"
     ln -s "$checkout/scripts" "$root/scripts"
-    ln -s "$checkout/baku" "$root/baku"
     ln -s "$engine" "$root/target/engine-$engine_key"
     expected="$(cd -P -- "$engine" && pwd -P)/scripts/bloodshot"
     . "$root/scripts/environment"

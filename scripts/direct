@@ -23,31 +23,21 @@ fi
 caller=$PWD
 cd "$work"
 if [[ ! -f .engine || "$(cat .engine)" != "$workspace_key" ]]; then
-    for tree in src pkg baku; do
+    for tree in src pkg; do
         if [[ -d "$tree" ]]; then mv "$tree" "$tree.old-$$"; fi
-        if [[ $tree == baku ]]; then
-            cp -R "$baku_host/bindings/blood" "$tree"
-        else
-            cp -R "$engine/$tree" "$tree"
-        fi
+        cp -R "$engine/$tree" "$tree"
     done
     printf '%s\n' "$workspace_key" >.engine
 fi
 # Recreate membership on each invocation, even after a killed compiler.
 # Ordinary films may have no build_scene() and must not see the exporter.
-members='"baku", "rea3d", "film",'
+members='"film",'
 if [[ ${1:-} == --shot-map || ( ${1:-} == --dev && ${2:-} == --shot-map ) ]]; then
     members+=' "shotmap",'
 fi
 sed "s/\"tools\",/$members/" "$engine/workspace.blood" >workspace.blood
 grep -qF "$members" workspace.blood
-mkdir -p film rea3d
-for file in rea3d/*.blood; do
-    [[ ! -e "$file" || -f "$root/baku/rea3d/${file##*/}" ]] || rm -f "$file"
-done
-for file in "$root/baku/rea3d"/*.blood; do
-    cmp -s "$file" "rea3d/${file##*/}" || cp -- "$file" "rea3d/"
-done
+mkdir -p film
 for old in film/*.blood; do
     [[ ! -f "$old" || -f "$source_dir/${old##*/}" || "$old" == film/package.blood ]] || unlink "$old"
 done

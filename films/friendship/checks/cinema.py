@@ -19,7 +19,7 @@ CUTS = [0, 90, 450, 735, 885, 1125, 1230, 1350, 1414, 2180, 2244, 3010, 3074, 38
 TITLES = [
     "Can code capture this jump?", "Two Rex sessions", "From the reference to automatic drafts",
     "Import, drawing and memory", "Time to MP4 and image error", "The missing jump", "Inside the rig",
-    "Take 1 | OpenCV", "Rea Video", "Take 2 | Blood and Baku", "Rea for Bloodshot",
+    "Take 1 | OpenCV", "Rea Video", "Take 2 | Bloodshot", "Rea for Bloodshot",
     "Two projectors", "Side by side", "Did they keep the jump?", "Two Renders",
 ]
 TAKES = (8, 10, 12)

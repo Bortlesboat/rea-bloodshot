@@ -8,15 +8,11 @@ if [[ "$(uname -sm)" == 'Linux x86_64' ]]; then
     sha256sum -c --strict --quiet - <<EOF
 f6f1c44da629d35f7fc79dfb3fe16bbc4ed8aaeaba0877659229b579e2413f40  $BLOOD_BIN
 20cb6ff2bc0701e208424acc598615955917a9f5d0e2bec102db88945e90a587  $BLOOD_STD_STORE/sysroot.k2
-94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654  $baku_host/compiler/blood
-a03bbe161e9e86bcfdc99735ba41288688cd59157e6ce8d5674aa0b778cb42c4  $baku_host/compiler/std-store/sysroot.k2
 EOF
 fi
 [[ "$("$BLOOD_BIN" --version)" == "blood $version "* ]] || {
     echo "Expected Blood $version" >&2; exit 1
 }
-cmp "$root/baku/revision" "$baku_host/revision"
-(cd "$baku_host" && sha256sum -c --strict --quiet checksums)
 [[ "$(cat "$engine/.rea-revision")" == "$engine_key" ]] || {
     echo 'Bloodshot revision or compatibility patch differs' >&2; exit 1
 }

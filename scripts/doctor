@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A cold checkout must be able to explain its host requirements without
-# bootstrapping Rust, contacting a registry or creating a project.
+# bootstrapping the compiler, contacting a registry or creating a project.
 set -Eeuo pipefail
 umask 077
 root="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
@@ -25,7 +25,7 @@ done
 if ! command -v jq >/dev/null; then
     echo 'NOTE  Install jq before running tests/quickstart or the two-tool comparison.'
 fi
-for key in REA_NATIVE BLOOD_BIN BLOOD_STD_STORE REA_BAKU_SOURCE BLOODSHOT_ROOT; do
+for key in REA_NATIVE BLOOD_BIN BLOOD_STD_STORE BLOODSHOT_ROOT; do
     if [[ -n "${!key:-}" ]]; then
         printf 'NOTE  %s is set. Unset it to use the bundled setup.\n' "$key"
     fi

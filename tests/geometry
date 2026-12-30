@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Exercise native mesh construction, random access and a real image export.
+set -Eeuo pipefail
+umask 077
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/environment"
+"$root/rea" stack
+"$root/rea" direct "$root/examples/fold" --test
+folder=$(mktemp -d "$root/target/fold.XXXXXXXX")
+trap 'rm -rf -- "$folder"' EXIT
+"$root/rea" direct "$root/examples/fold" --build-to "$folder/fold"
+cd "$folder"
+./fold --size 320x180 --stills proof --at f24,f0,f12
+./fold --size 320x180 --stills again --at f12
+cmp proof/f12.png again/f12.png
+for i in 0 12 24; do
+    test "$(ffprobe -v error -show_entries stream=width,height -of csv=p=0 "proof/f$i.png")" = 320,180
+done
+if cmp -s proof/f0.png proof/f24.png; then echo 'Fold never moved' >&2; exit 1; fi
+for manifest in "$root/target/workspace/workspace.blood" "$root/target/direct/workspace.blood"; do
+    grep -q '"src"' "$manifest"
+done
+echo 'PASS  Native mesh, 25 exposures, reverse seek and deterministic stills'
