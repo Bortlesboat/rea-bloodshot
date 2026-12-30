@@ -20,8 +20,8 @@ priv fn lump(mut g:Glass,x:f64,y:f64,l:f64,depth:f64,ink:u32,yaw:f64,tilt:f64,th
         let k=voxel_point(x,y+l,depth-thickness,yaw,tilt)
         let p=voxel_point(x+l,y+l,depth-thickness,yaw,tilt)
         let o=voxel_point(x,y,depth-thickness,yaw,tilt)
-        let rim=hue(0x334659)
-        let shadow=hue(0x172032)
+        let rim=hue(0x546981)
+        let shadow=hue(0x40546a)
         let base=hue(0x597086)
         g.quad(o,a,d,k,rim,base,base,rim)
         g.quad(k,d,e,p,shadow,rim,rim,shadow)
@@ -40,8 +40,8 @@ pub fn inside(mut g:Glass,c:Reel,t:f64) {
     let ease=1.0-u
     let spin=0.46*ease
     let tilt=0.31*ease
-    let s=10.6+0.9*ease
-    let side=s-1.9*ease+0.04*u
+    let s=10.6+0.4*ease
+    let side=s-1.1*ease+0.04*u
     let lift_z=0.77+0.23*cos(t*2.31)
     // Orthogonal row order follows the projected depth of the slab.
     for j in 0..48 {
@@ -50,7 +50,7 @@ pub fn inside(mut g:Glass,c:Reel,t:f64) {
             let p=j*64+col
             let rgb=c.detail[p]
             let h=(rgb&255u32).to_f64()+((rgb>>8)&255u32).to_f64()+((rgb>>16)&255u32).to_f64()
-            let z=165.0*(h/765.0-0.50)+38.0*hash(p.to_f64())+28.0*sin(0.14*col.to_f64()+5.1*t)
+            let z=165.0*(h/765.0-0.50)+16.0*hash(p.to_f64())+14.0*sin(0.14*col.to_f64()+3.6*t)
             lump(mut g,(col.to_f64()-32.0)*s,(j.to_f64()-24.0)*s,side,z*ease*lift_z,rgb,spin,tilt,14.0*ease)
         }
     }

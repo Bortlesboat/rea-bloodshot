@@ -77,7 +77,7 @@ check "$hd" 1920 60 1860
 check "$proof" 3840 30 766
 check "$clip" 3840 30 766
 uv run --offline --no-config --no-project --python "$reader" python -IB \
-    "$here/alignment.py" "$work/film" "$proof" >"$checks/panels.json"
+    "$here/alignment.py" "$work/film" "$proof" --feature "$film" >"$checks/panels.json"
 uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
     "$here/view.py" "$work/film" "$delivery/Compare.html"
 sha256sum --check --quiet sealed.sha256

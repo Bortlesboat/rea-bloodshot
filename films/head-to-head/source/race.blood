@@ -2,12 +2,12 @@ namespace film
 
 // A track dolly pulls out of a single command to show both sessions.
 // The two abbreviated command names are the actual stages in the receipt.
-priv fn entry(mut g:Glass,c:Reel,s:str,x:f64,y:f64,t:f64,col:u32) {
+priv fn entry(mut g:Glass,c:Reel,s:str,x:f64,y:f64,t:f64,col:u32,alpha:f64) {
     let char=std.num.min(s.len,(limit(t/0.58)*s.len.to_f64()).floor().to_u64())
-    small(mut g,c,">",x,y,38.0,0.0,col,1.0)
-    if char>0 {small(mut g,c,s[0..char],x+55.0,y,38.0,0.0,FROST,1.0)}
+    small(mut g,c,">",x,y,38.0,0.0,col,alpha)
+    if char>0 {small(mut g,c,s[0..char],x+55.0,y,38.0,0.0,FROST,alpha)}
     if char<s.len {
-        g.flat(x+56.0+char.to_f64()*24.10,y-20.0,15.0,40.0,col,1.0)
+        g.flat(x+56.0+char.to_f64()*24.10,y-20.0,15.0,40.0,col,0.60*alpha)
     }
 }
 
@@ -31,11 +31,12 @@ pub fn rex(mut g:Glass,c:Reel,t:f64) {
         g.flat(x,y+80.0,860.0,1.3,col,0.41)
         small(mut g,c,"REX    /    0${side+1}",x+43.0,y+40.5,24.0,0.0,col,1.0)
         for j in 0..3 {g.disc(x+756.0+j.to_f64()*27.0,y+40.0,6.1,6.1,col,0.3+j.to_f64()*0.25,false)}
-        ink(mut g,c,repo(side),x+43.0,y+146.0,49.0,0.0,PAPER,1.0)
+        ink(mut g,c,repo(side),x+43.0,y+146.0,49.0,0.0,PAPER,0.50+0.50*lift(t,0.27,0.84))
         let first=if side==0 {"rea-video decompose"} else {"./rea cels"}
         let second=if side==0 {"rea-video code-remake"} else {"./rea draw-cels"}
-        entry(mut g,c,first,x+45.0,y+254.0,t+0.17-side.to_f64()*0.14,col)
-        entry(mut g,c,second,x+45.0,y+355.0,t-0.53-side.to_f64()*0.13,col)
+        let letters=if side==0 {0.14+0.86*lift(t,0.48,0.88)} else {1.0}
+        entry(mut g,c,first,x+45.0,y+254.0,t+0.17-side.to_f64()*0.14,col,letters)
+        entry(mut g,c,second,x+45.0,y+355.0,t-0.53-side.to_f64()*0.13,col,letters)
         let p=lift(t,0.18,1.58)
         g.flat(x,y+443.0,p*860.0,3.0,col,1.0)
         g.glow(x+860.0*p,y+445.0,101.0,12.0,col,0.89*(1.0-lift(t,1.55,2.22)))
@@ -78,7 +79,7 @@ pub fn race(mut g:Glass,c:Reel,t:f64) {
         let done=elapsed+0.0000001>=m.median_s
         let w=width*measured/upper
         run_label(mut g,c,k,86.0,y,53.0,1.0)
-        ink(mut g,c,"${fixed(measured)} s",1833.0,y,73.0,1.0,if done {col} else {PAPER},1.0)
+        ink(mut g,c,"${fixed(m.median_s)} s",1833.0,y,73.0,1.0,if done {col} else {PAPER},1.0)
         g.flat(87.0,y+69.0,width,54.0,0x1d2837,0.85)
         band(mut g,87.0,y+69.0,w,54.0,col,1.0)
         if done {

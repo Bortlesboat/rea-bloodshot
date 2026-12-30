@@ -1,13 +1,14 @@
 """Check the two panels of the encoded proof against their respective MP4s.
 
-Run this after packaging. It decodes actual screen pixels independently of
-the render code. A low error and a preference for zero lag across both
+Also check the edited 60 fps panels. Decode the screen pixels independently
+of the render code. A low error and a preference for zero lag across both
 outputs can catch a swapped input, stuck player or shifted cut. Identical
 holds do not support an inference about the displayed frame number.
 """
 import argparse
 import hashlib
 import json
+import math
 import subprocess
 from pathlib import Path
 
@@ -21,19 +22,19 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def luma(path, screen=False):
+def luma(path, screen=False, count=COUNT):
     w = W * (2 if screen else 1)
     region = "crop=3840:1080:0:540," if screen else ""
-    vf = f"{region}scale={w}:{H}:flags=area+accurate_rnd,extractplanes=y"
+    vf = f"{region}scale={w}:{H}:flags=area+accurate_rnd,format=yuv420p,extractplanes=y"
     data = subprocess.check_output([
         "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "3",
         "-filter_threads", "2", "-protocol_whitelist", "file", "-i", str(path),
         "-map", "0:v:0", "-an", "-vf", vf, "-fps_mode", "passthrough",
         "-threads:v", "1", "-f", "rawvideo", "-"
     ])
-    if len(data) != COUNT * w * H:
+    if len(data) != count * w * H:
         raise ValueError("wrong number of decoded luma samples")
-    return np.frombuffer(data, np.uint8).reshape(COUNT, H, w)
+    return np.frombuffer(data, np.uint8).reshape(count, H, w)
 
 
 def distances(a, b):
@@ -59,10 +60,86 @@ def score(panel, expected):
     }
 
 
+# Independent editorial decision list. Coordinates are in 1920 x 1080.
+# Each row gives output start/end (exclusive), first input, and each slot.
+SCENES = {
+    "opening": (0, 180, 159, ("video", "cels")),
+    "motion": (888, 1068, 159, ("source", "video", "cels")),
+    "arrivals": (1410, 1566, 366, ("video", "cels")),
+    "blackout": (1566, 1662, 698, ("source", "video", "cels")),
+}
+
+
+def viewport(scene, k, f):
+    if scene == "opening":
+        # The two lenses tighten by 98 source pixels on a quintic ease.
+        t = min(1, max(0, (f / 60 - 0.15) / 2.81))
+        span = 2080 - 98 * t**3 * (10 - 15*t + 6*t*t)
+        return 68+k*904, 227, 880, 626, 1210, 805, span
+    if scene == "motion":
+        return 80+k*596, 351, 568, 390, 1210, 800, 2176
+    if scene == "arrivals":
+        return 54+k*920, 361, 892, 501.75, 1920, 1080, 3840
+    return 80+k*596, 396, 568, 319.5, 1920, 1080, 3840
+
+
+def feature_panel(movie, ref, scene, tool):
+    """Measure visible decoded pixels, never rendered titles or player state."""
+    import cv2
+    cv2.setNumThreads(1)
+    first, end, initial, screens = SCENES[scene]
+    k = screens.index(tool)
+    moving = scene != "blackout"
+    offsets = range(-2, 3) if moving else (0,)
+    errors = {d: [] for d in offsets}
+    for f in range(first, end):
+        i = initial + ((f-first)//2 if moving else 0)
+        x, y, w, h, cx, cy, span = viewport(scene, k, f)
+        # Compare on the 480x270 area grid, ignoring only the illuminated rim.
+        left, top = math.ceil(x/4)+2, math.ceil(y/4)+2
+        right, bottom = math.floor((x+w)/4)-2, math.floor((y+h)/4)-2
+        actual = movie[f, top:bottom, left:right]
+        yy, xx = np.mgrid[top:bottom, left:right].astype(np.float32)
+        xx = (cx + ((xx+0.5)*4-x-w/2)*span/w)/8 - 0.5
+        yy = (cy + ((yy+0.5)*4-y-h/2)*span/w)/8 - 0.5
+        for d in offsets:
+            target = cv2.remap(ref[i+d], xx, yy, cv2.INTER_LINEAR)
+            errors[d].append(float(cv2.absdiff(actual, target).mean()))
+    avg = {k: float(np.mean(v)) for k, v in errors.items()}
+    # The automatic stock lamp is held still. Do not infer frame timing from a hold.
+    dynamic = moving and tool != "video"
+    verdict = min(avg, key=avg.get) if dynamic else None
+    return {"output_frames": [first, end-1], "source_frames": [initial, initial + ((end-first-1)//2 if moving else 0)],
+            "mean_abs_luma": avg[0], "max_frame_mean_abs_luma": max(errors[0]),
+            "worst_frame": first + int(np.argmax(errors[0])),
+            "offset_cost": avg, "preferred_offset": verdict,
+            "motion_required": dynamic}
+
+
+def feature(film, path, ref):
+    movie = luma(path, count=1860)
+    results = {}
+    for tool in ("video", "cels", "source"):
+        file = film / (tool + ".mp4")
+        sha = ref["input_sha256"] if tool == "source" else ref["runs"][tool]["sha256"]
+        if digest(file) != sha:
+            raise ValueError("unexpected film input")
+        video = luma(file)
+        for scene, (_, _, _, screens) in SCENES.items():
+            if tool in screens:
+                results[f"{scene}/{tool}"] = feature_panel(movie, video, scene, tool)
+    passed = all(d["mean_abs_luma"] < 3 and d["max_frame_mean_abs_luma"] < 6
+                 and d["preferred_offset"] in (None, 0) for d in results.values())
+    return {"passed": passed, "sha256": digest(path), "panels": results,
+            "frames_with_pictures": sum(e-s for s, e, _, _ in SCENES.values()),
+            "offset_units": "30 fps source frames. Null means a still or a stock drawing with insufficient motion."}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("film", type=Path)
     parser.add_argument("proof", type=Path)
+    parser.add_argument("--feature", type=Path)
     args = parser.parse_args()
     ref = json.loads((args.film / "comparison.json").read_text())
     screen = luma(args.proof, True)
@@ -81,6 +158,9 @@ def main():
         result["panels"][tool] = {"sha256": sha, **data}
     ok = all(d["preferred_offset"] == 0 and d["mean_abs_luma"] < 3 and d["max_frame_mean_abs_luma"] < 6
              for d in result["panels"].values())
+    if args.feature:
+        result["feature"] = feature(args.film, args.feature, ref)
+        ok = ok and result["feature"]["passed"]
     print(json.dumps({"passed": ok, **result}, indent=2, allow_nan=False))
     if not ok:
         raise ValueError("inspect the proof for drift or color mismatch")
