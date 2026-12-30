@@ -1,0 +1,13 @@
+{
+  "network": false,
+  "user_home": false,
+  "source_movie": false,
+  "project_files": 2,
+  "frames": 766,
+  "rea_sha256": "4673055501c83a65bab15463d3f2ff35b65a9fde39a35cd16a311bdf0736c456",
+  "ffmpeg_sha256": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+  "sheet_sha256": "79c52bf9ccbd80ab6eb95050c0b491723a02ff5b0dda3e0b27527580b218b4ef",
+  "geometry_sha256": "1b706ca4a4eac1a383ea9e9742c9dbea67763d5bc0949ac7b9e39ab0036996e0",
+  "picture_sha256": "bd766c0ef75bee647f4ae2d45ca7d8ed975df527a9d9709ab8e94aa81f5c06ec",
+  "byte_identical": true
+}

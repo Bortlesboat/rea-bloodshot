@@ -20,6 +20,61 @@ Open `Compare.html` locally for a [frame inspector](checks/view.py). Press **Pla
 
 All effects are generated in Blood, including the lamp hinges and landings, the terminal switches, the mechanical timer and the final latch. The soundtrack contains no audio from the reference.
 
+## Release benchmark
+
+[Rea Bloodshot 2b66ea2](https://github.com/blooplabs-ai/rea-bloodshot/commit/2b66ea22ac99e4798afb9e2ee42a2cf8c9898348) used [Bloodshot 0644528](https://github.com/anomalyco/bloodshot/commit/06445288c85eda4ed9cca72636174b2d3c7916fc) and Blood 0.0.26. The baseline used an unmodified [JuneYaooo/rea-video fc2879f](https://github.com/JuneYaooo/rea-video/commit/fc2879f92e7392311aa312bbba2fe5c1a7c30362). Both tools received one silent lossless H.264 input, 766 frames at 3840 × 2160 and 30 fps. The input came from the supplied lamp animation. The [summary](evidence/comparison.json) records its SHA-256 digest.
+
+![Time to first MP4 and mean pixel error, stock Rea Video versus Cels](evidence/results.webp)
+
+### Time to the first automatic MP4
+
+| Workflow | Run 1 | Run 2 | Run 3 | Run 4 | Median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rea Video | 191.74 s | 206.73 s | 157.81 s | 135.72 s | 174.775 s |
+| Rea Bloodshot Cels | 32.25 s | 35.17 s | 30.28 s | 30.37 s | 31.310 s |
+
+The difference between medians was **143.465 s**. Even the slowest Cels run (35.17 s) finished before the fastest Rea Video run (135.72 s). Cels used **82.1% less elapsed time**. The ratio of unrounded medians was **5.58×**. The clock in the film rounds this to 5.6×.
+
+The [eleven job records](evidence/runs.json) include a routing pilot and one warm-up per tool, all excluded from the medians. The measured pairs ran sequentially, alternating which tool went first. Both sides ran on logical CPUs 2–5 of a shared Linux AMD EPYC VM. Other builds and exports used the remaining CPUs. Timing varied with load. The [first series](#first-series) measured 4.48×. The [second series](#replication-before-the-crop-fix) measured 4.08×. The film uses the series on the fixed engine. All twelve measured runs per tool produced the same respective MP4 bytes.
+
+| Stage or cost | Rea Video | Rea Bloodshot Cels |
+| --- | ---: | ---: |
+| Median import and fit | 31.380 s | 9.945 s |
+| Median draw and encode | 142.805 s | 21.640 s |
+| Median CPU time | 326.575 s | 91.765 s |
+| Highest recorded process RSS | 1.92 GiB | 2.54 GiB |
+| Silent first MP4 | 2.24 MiB | 5.20 MiB |
+| Mean absolute BGRA error, 0–255 | 6.0791 | 0.9743 |
+| Mean YUV SSIM | 0.97364 | 0.99693 |
+
+Separate stage medians can sum to a different value than the median total. CPU time adds user and system time across both stages, then takes the median over four runs. RSS is the highest single process measurement reported by GNU time. The editable Cels project includes a 113.45 MiB geometry file and a small exposure sheet. On average, 88.7% of the 32 × 32 tiles kept their previous fills after the opening frame.
+
+Rea Video ran its offline `decompose` and `code-remake` commands with the automatic scene classification. The baseline skipped remote vision, surveys, text and speech recognition, audio separation, packaging and self-comparison. Cels ran `./rea cels` and `./rea draw-cels`. This is a specialized 2D workflow for a fixed camera. It fits colored rectangles and updates changed tiles. Rea Video builds scene elements instead. The two projects give an editor different kinds of control. Neither side received a hand-edited label or a corrective pass. Both output H.264 at CRF 18 within the same four-CPU affinity mask. Their x264 defaults differed. The bitstreams report six encoder threads for Rea Video and twelve for Cels. Setup, source normalization, independent scoring, sound effects and the production of the comparison film are outside the clock.
+
+### What changed on screen
+
+Cels reduced the mean absolute difference from the input by **83.97%**. Its [frame error](evidence/frames.csv) was lower on 722 frames, tied on 44 and higher on zero. Excluding frame 698, the biggest stock miss, still gives an 83.68% reduction. During the jump alone the reduction was 74.01%.
+
+The [motion test](evidence/motion.json) compares adjacent pictures from frame 159 through 248 in the same 864 × 1440 crop. It counts a change when at least 0.25% of the pixels change by 12 or more luma levels. The source changed on 71 of the 89 transitions. Cels matched all 71 with zero extra transitions. Rea Video matched zero. The counts stayed the same at thresholds of 8 and 20. This measures visible movement. It cannot distinguish every pose or recover a 3D rig.
+
+For a stricter check, we also asked whether **the same pixels got brighter or darker together** on each transition. The [pixel test](checks/pixels.py) covers every pixel of the crop across all 89 transitions, including those below the area cutoff. A match requires both the input and the output to rise by the threshold, or both to fall by it, at the same location. There is no tolerance for a shift in space or time.
+
+| Luma threshold | Source changes | Drawn by Cels | Matched by Cels | Matched by Rea Video |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 5,077,276 | 5,038,957 | 4,881,753 (96.1%) | 0 |
+| 12 | 4,297,611 | 4,241,065 | 4,111,980 (95.7%) | 0 |
+| 20 | 3,014,733 | 2,965,672 | 2,866,043 (95.1%) | 0 |
+
+At the middle threshold, 97.0% of changes drawn by Cels matched the input. Rea Video had four changed pixels across the 89 transitions. None matched. See the [per-transition intersections](evidence/overlap.json) and [per-frame counts](evidence/motion.json). The count treats a change at the same location on two successive transitions as two events.
+
+The [isolated replay](evidence/replay.json) reconstructed all 766 frames from the two project files without the original video or a network connection. The MP4 matched the timed output byte for byte. The score measures how closely the drawing approximates the source.
+
+### General workflow check
+
+For a [separate check](evidence/control.json), both tools ran `decompose` and `code-remake` once, offline, on the same four CPUs. Rea Bloodshot’s general scene workflow took **1,125.04 s** (1,050.40 s to decompose and 74.64 s to draw). Stock Rea Video took **404.53 s**, longer than any of its four measured release runs. This is one observation per tool on a shared host. Neither result enters the Cels medians. The general Bloodshot output matched the [first control](evidence/first/control.json) byte for byte.
+
+The speed and motion gains on this shot come from choosing Cels for the job. Cels reuses unchanged fills between frames. For a scene graph, camera controls or a rig, use a different route and benchmark that task separately.
+
 ## Replication before the crop fix
 
 The second set ran on [Rea Bloodshot be4accf](https://github.com/blooplabs-ai/rea-bloodshot/commit/be4accffe1be7b562ab60f4fc521a46b3b720eb4) with [Bloodshot 9be9c1b](https://github.com/anomalyco/bloodshot/commit/9be9c1b008b9f858e079470298a2df0077ae06f1). It used the same input, stock checkout, CPU allocation and command lines as the first set. The [eleven receipts](evidence/second/runs.json) include the routing pilot and both warm-ups. The [frame scores](evidence/second/frames.csv) and [motion measurements](evidence/second/motion.json) match the first series byte for byte.
@@ -70,7 +125,7 @@ films/head-to-head/render short target/jump
 films/head-to-head/render package target/jump target/jump-delivery
 ```
 
-The [preparer](checks/report.py) reads the time receipts and every frame measurement. It matches preview hashes, reconstructs the [fixed-region test](../friendship/checks/jump.py), then reads the actual SVG fills. [The scene](source/main.blood) refuses to use these titles if the measured outcome changes. Preparation checks the mix and render plan before sealing the inputs. Each render verifies the seal twice. The [packager](checks/package) verifies packet clocks, stream-copy integrity, audio and the decoded render. An independent [panel check](checks/alignment.py) crops the final side-by-side movie and compares both halves against the corresponding automatic MP4 at five offsets. A mean luma error under three and a best match at zero offset are required. Identical holds cannot establish a unique frame number. The 1080p review file is a high-quality downscale of the 4K master with its AAC packets copied intact.
+The [preparer](checks/report.py) reads the time receipts and every frame measurement. It matches preview hashes, reconstructs the [fixed-region test](../friendship/checks/jump.py), then reads the actual SVG fills. [The scene](source/main.blood) refuses to use these titles if the measured outcome changes. Preparation checks the mix and render plan before sealing the inputs. Each render verifies the seal twice. The [packager](checks/package) verifies packet clocks, stream-copy integrity, audio and the decoded render. An independent [panel check](checks/alignment.py) crops the final side-by-side movie and compares both halves against the corresponding automatic MP4 at five offsets. The check requires mean luma error under three and worst-frame mean error under six. Moving panels also have to match best at zero offset. Identical holds cannot establish a unique frame number. The 1080p review file is a high-quality downscale of the 4K master with its AAC packets copied intact.
 
 The [full command arguments](../../tests/paired_summary.py) include the reference tool’s offline flags. They disable multimodal services, speech, OCR, stems, packaging and other optional analysis. The stock mode runs offline `decompose` and `code-remake` with no label overrides. The Rea Bloodshot mode runs [`cels` and `draw-cels`](../../docs/cels.md). Both use their own reconstruction algorithms and H.264 CRF 18. Their color conversion, threading and project formats differ. The comparison is specific to this animated shot. Camera motion, textured live footage and pixel recovery call for different choices.
 
@@ -78,7 +133,7 @@ The [full command arguments](../../tests/paired_summary.py) include the referenc
 
 The [exporter](checks/bundle.py) creates `First-Renders.zip` with both silent, unmodified MP4s and their measurements. `Cels-Project.zip` contains the exact timed drawing and exposure sheet. Unpack it beside the repository and run `./rea draw-cels ../take -o proof` from the checkout to replay the whole film without the source. The separate `Flight.svg` is the individual illustration shown in the close-up.
 
-Open `Verification.zip` for the time receipts, `frames.csv`, encoded panel comparisons and decoded sound and picture checks. `delivery.json` lists the SHA-256 digest of each deliverable, including the individual movies and the optional vertical cut. Run `sha256sum -c SHA256SUMS` from the delivery directory to recheck it locally.
+Open `Verification.zip` for the time receipts, `frames.csv`, pixel motion in `overlap.json`, encoded panel comparisons and decoded sound and picture checks. `delivery.json` lists the SHA-256 digest of each deliverable, including the individual movies and the optional vertical cut. Run `sha256sum -c SHA256SUMS` from the delivery directory to recheck it locally.
 
 The optional `short` command renders the vertical edit. Packaging includes it when a sealed vertical render exists. `Cover.png` shows the actual jump. `Results.png` is a media-free Bloodshot still using the same medians and error scores as the film.
 

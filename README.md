@@ -6,9 +6,9 @@ For flat animation with a fixed camera, [Cels](docs/cels.md) produces an editabl
 
 [First render](#first-render) · [The Jump Test](films/head-to-head/) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Benchmarks](#what-the-tests-show) · [Setup](#installation-and-limits) · [Checks](#reproduce-the-checks)
 
-[![Four shots from Transit. An orbit, a moving set of bars, a disc behind a grille and a red closing frame.](docs/transit.png)](examples/transit.blood)
+[![The Jump Test. Rea Bloodshot Cels took 31.31 seconds to reach a first 4K movie. Rea Video took 174.78 seconds.](films/head-to-head/evidence/results.webp)](films/head-to-head/)
 
-*Four frames from [Transit](examples/transit.blood), the included example. The first run renders it, rebuilds it and checks all 96 frames.*
+On [one 766-frame 4K animation](films/head-to-head/), Rea Bloodshot Cels reached the first automatic MP4 in **31.31 seconds**. Stock Rea Video took **174.78 seconds**. Cels ran **5.58× as fast** at the median of four runs per tool and cut mean pixel error by **84.0%**. Peak process memory rose from 1.92 to 2.54 GiB. [See all timings and frame scores](films/head-to-head/#release-benchmark).
 
 ## First render
 
@@ -26,6 +26,10 @@ cd rea-bloodshot
 The repository is private. Use a GitHub account with access. From an existing checkout start with `./rea doctor`. The command list, `./rea help direct` and `./rea doctor` work offline before installation. Setup needs the network. The stack check prints the pins and exercises native 3D mesh construction. The core renderer runs locally without a service account.
 
 ### Run the included example
+
+[![Four shots from Transit. An orbit, a moving set of bars, a disc behind a grille and a red closing frame.](docs/transit.png)](examples/transit.blood)
+
+*Four frames from [Transit](examples/transit.blood), the included example. The first run renders it, rebuilds it and checks all 96 frames.*
 
 ```sh
 ./rea demo --render target/transit.rgb.mov --backend ffmpeg
@@ -75,12 +79,13 @@ Use `./rea help COMMAND` for command options. The [command guide](docs/commands.
 
 ## What the tests show
 
-[The Jump Test](films/head-to-head/) uses a short 4K animation to compare automatic first renders. Read the two workflows, the four measurements on each side and the motion test before applying these results to your own project.
+[The Jump Test](films/head-to-head/) compares the first uncorrected drawings from one silent 4K clip. Both tools had the same input and CPU allocation. The [separate general workflow check](films/head-to-head/#general-workflow-check) shows why the choice of algorithm matters.
 
 **[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Try both on Transit](films/two-renders/checks/#try-both-on-transit), [rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Screen your own clip](films/two-renders/#screen-your-own-clip) with the same camera move, Rex sessions and side-by-side playback. [Open the verified release](films/two-renders/#watch-a-verified-copy) or [scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
 
 | Test | Result and scope |
 | --- | --- |
+| [The Jump Test](films/head-to-head/#release-benchmark) | Cels finished in 31.31 s versus 174.78 s at the median. During the jump, Cels matched 71 of 71 visible changes and Rea Video matched zero. Cels uses more memory and produces a larger file. |
 | [Earlier Friendship Day test](films/friendship/results.md) | Before Cels, on the same 766-frame 4K shot, Rea Video took 153.88 s and Rea for Bloodshot took 971.25 s at the median. Both automatic drafts missed the jump. [Two hand-keyed versions](films/friendship/#second-directed-render-and-sound) restored the timing. |
 | [First exports](films/two-renders/results.md) | On the four-second 4K shot, Rea Video finished in 32.49 s. Rea for Bloodshot took 132.46 s with 83.7% lower mean BGRA error. On the smaller Transit animation, Rea for Bloodshot finished first. [See both tools’ largest misses](films/two-renders/results.md#inspect-both-misses). |
 | [Cut detection](docs/verification.md#nine-production-films) | On nine films, Rea found 94 of 97 labeled cuts on the exact frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |

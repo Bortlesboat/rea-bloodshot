@@ -10,9 +10,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-# This first experiment completed on the pin in effect at its launch.
-# Later trials use the current pin. Never combine the two timing series.
-ARCHIVE = {"049ab2fb9a0ec6d42dfe292842b1330227986070": "bff3b01c24acaa8564f964c62149c5c6db4de633"}
+# Keep the experiment pins immutable as the project moves forward. The
+# intermediate build was superseded before its separate diagnostic.
+FIRST = "049ab2fb9a0ec6d42dfe292842b1330227986070"
+SECOND = "be4accffe1be7b562ab60f4fc521a46b3b720eb4"
+RELEASE = "2b66ea22ac99e4798afb9e2ee42a2cf8c9898348"
+PINS = {
+    FIRST: "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    SECOND: "9be9c1b008b9f858e079470298a2df0077ae06f1",
+    RELEASE: "06445288c85eda4ed9cca72636174b2d3c7916fc",
+}
 CHECK = runpy.run_path(str(ROOT / "tests/paired_summary.py"))
 need, digest, save = [CHECK[k] for k in ("need", "digest", "save")]
 
@@ -40,6 +47,16 @@ def build(a):
         writer.writerow(("frame", "stock_mae", "cels_mae", "stock_ssim_yuv", "cels_ssim_yuv"))
         for i, (v, b) in enumerate(zip(stock, cels, strict=True)):
             writer.writerow((i, v["mae"], b["mae"], v["ssim_yuv"], b["ssim_yuv"]))
+    if a.overlap:
+        save(folder / "overlap.json", read(a.overlap))
+    if a.replay:
+        proof = read(a.replay)
+        need(not re.search(r"/(home|tmp|Users|mnt)/", json.dumps(proof)), "unexpected replay path")
+        save(folder / "replay.json", proof)
+    if read(folder / "comparison.json")["harness"] == SECOND:
+        need(a.diagnostics is None, "no general control belongs to this pre-fix build")
+        return
+    need(a.diagnostics, "general control directory required")
     controls = {}
     for tool in "bloodshot", "video":
         raw = a.diagnostics / ("diag-" + tool)
@@ -55,17 +72,57 @@ def close(a, b, why):
     need(math.isclose(a, b, rel_tol=0, abs_tol=1e-8), why)
 
 
+def check_overlap(data, motion):
+    need(data["source"] == motion["source"]["sha256"] and data["thresholds"] == [8, 12, 20],
+         "invalid overlap input")
+    for name in ("video", "cels"):
+        run = data["runs"][name]
+        need(run["sha256"] == motion[name]["sha256"], "invalid overlap drawing")
+        ref = motion["source"]["changed_pixels"]
+        out = motion[name]["changed_pixels"]
+        hit = run["matched_pixels"]
+        need(len(hit) == 89 and all(len(r) == 3 for r in hit), "invalid overlap extent")
+        for a, b, h in zip(ref, out, hit, strict=True):
+            need(all(type(n) is int and 0 <= n <= min(x, y) for n, x, y in zip(h, a, b, strict=True))
+                 and h[0] >= h[1] >= h[2], "inconsistent overlap")
+        same, original, drawn = (sum(row[1] for row in series) for series in (hit, ref, out))
+        print(f"{name} at 12 luma levels: {same} matched, {original} reference, {drawn} drawn")
+
+
+def summarize(records, frames):
+    """Recompute the CPU and robustness figures from the raw rows."""
+    times = {}
+    for side in ("video", "cels"):
+        jobs = [records[f"{side}-{i}"] for i in range(1, 5)]
+        cpu = [sum(s["user_s"] + s["sys_s"] for s in j["steps"]) for j in jobs]
+        need(min(cpu) > 0, "missing process time")
+        times[side] = statistics.median(cpu)
+    print(f"Median CPU seconds {times['video']:.3f} vs {times['cels']:.3f}")
+
+    rows = [(float(f["stock_mae"]), float(f["cels_mae"])) for f in frames]
+    lower = sum(v > c for v, c in rows)
+    tied = sum(v == c for v, c in rows)
+    print(f"Cels mean error lower on {lower}, tied on {tied}, higher on {len(rows) - lower - tied} frames")
+
+    def drop(subset):
+        video, cels = zip(*subset, strict=True)
+        return (1 - math.fsum(cels) / math.fsum(video)) * 100
+    peak = max(range(len(rows)), key=lambda i: rows[i][0])
+    without = rows[:peak] + rows[peak+1:]
+    print(f"Mean error reduction without peak frame {peak}: {drop(without):.3f}%")
+    print(f"Mean error reduction on jump frames 159–248: {drop(rows[159:249]):.3f}%")
+
+
 def verify(folder):
     table = read(folder / "comparison.json")
     records = read(folder / "runs.json")
-    control = read(folder / "control.json")
     need(set(records) == set(CHECK["schedule"](False, "cels")), "exactly 11 receipts required")
     need(CHECK["validate"](records, table["input_sha256"], False, "cels") is False, "routing changed")
     anchor = records["auto-video"]
     for key in "cpus", "cpu_model", "engine", "harness":
         need(anchor[key] == table[key], f"environment changed {key}")
     need(table["ffmpeg_sha256"] == anchor["ffmpeg"] and table["stock"] == anchor["revision"], "wrong versions")
-    pin = ARCHIVE.get(anchor["harness"], (ROOT / "scripts/BLOODSHOT_REV").read_text().strip())
+    pin = PINS.get(anchor["harness"], (ROOT / "scripts/BLOODSHOT_REV").read_text().strip())
     need(table["engine"] == pin, "wrong engine pin")
     with (folder / "frames.csv").open() as file:
         frames = list(csv.DictReader(file))
@@ -94,6 +151,17 @@ def verify(folder):
     need(evidence["edits"] == 0 and evidence["frames"] == 766 and evidence["mode"] == "cels", "wrong cel mode")
     close(table["held_tile_pct_after_first"], (1 - (evidence["updates"] - 8160) / (765 * 8160)) * 100,
           "held tiles")
+    if table["harness"] == RELEASE:
+        need((folder / "replay.json").is_file(), "missing isolation report")
+    if (folder / "replay.json").is_file():
+        replay = read(folder / "replay.json")
+        need(replay["network"] is False and replay["user_home"] is False and replay["source_movie"] is False
+             and replay["byte_identical"] is True and replay["frames"] == 766 and replay["project_files"] == 2,
+             "replay included unexpected inputs")
+        need(replay["rea_sha256"] == anchor["rea_binary"] and replay["ffmpeg_sha256"] == anchor["ffmpeg"] and
+             replay["geometry_sha256"] == evidence["geometry_sha256"] and replay["picture_sha256"] == new["sha256"]
+             and re.fullmatch("[0-9a-f]{64}", replay["sheet_sha256"]), "replay digest mismatch")
+        print("PASS  Isolated two-file replay matches the measured binary, geometry, codec and output")
     jump = table["jump"]
     need(jump["window"] == [159, 248] and jump["roi_xywh"] == [768, 96, 864, 1440] and
          jump["order"] == ["source", "video", "cels"], "jump definition")
@@ -112,46 +180,71 @@ def verify(folder):
              "motion result changed")
         close(sum(track["sum_abs_luma_difference"]) / (90 * 864 * 1440),
               jump["mean_abs_luma_error"][name], "wrong regional error")
+    if table["harness"] == RELEASE:
+        check_overlap(read(folder / "overlap.json"), motion)
+    summarize(records, frames)
+    print("PASS  Four timed pairs, two warm-ups, automatic pilot and 766 frame scores per tool")
+    print(f"Median {old['median_s']:.3f}s vs {new['median_s']:.3f}s, {table['speed_ratio']:.3f}x speed ratio")
+    print("Matched changes", jump["matched_transitions"], "additional", jump["additional"])
+    if table["harness"] == SECOND:
+        need(not (folder / "control.json").exists(), "unexpected control for intermediate build")
+        return
+    control = read(folder / "control.json")
     need(set(control) == {"video", "bloodshot"}, "missing control run")
+    expected = "18f02469c04195ee978226e32403654f807bdf5b" if table["harness"] == FIRST else table["harness"]
+    need(control["bloodshot"]["rea_binary"] == control["video"]["rea_binary"], "different control binaries")
     for side, entry in control.items():
         need(entry["tool"] == side and entry["clean"] and entry["status"] == "complete" and not entry["code_label"],
              "invalid control run")
+        need(entry["schema"] == "paired.v3" and entry["harness"] == expected and
+             entry["revision"] == (expected if side == "bloodshot" else table["stock"]), "wrong control revision")
+        if table["harness"] != FIRST:
+            need(entry["rea_binary"] == anchor["rea_binary"], "control used a different program")
         for field in ("cpu_model", "cpus", "engine", "ffmpeg", "input_sha256"):
             need(entry[field] == anchor[field], f"different control {field}")
         need([s["stage"] for s in entry["steps"]] == ["decompose", "code-remake"], "incorrect control stages")
         for step in entry["steps"]:
             need(step["argv"] == CHECK["expected_command"](side, step["stage"]) and step["exit"] == 0,
                  "control command changed")
+        need(0 < entry["elapsed_s"] <= (int(entry["end_ns"]) - int(entry["begin_ns"])) / 1e9 + 0.05,
+             "control finished before its measured steps")
+        need(all(all(math.isfinite(s[k]) and s[k] >= 0 for k in ("elapsed_s", "user_s", "sys_s"))
+                 and s["max_rss_kib"] > 0 for s in entry["steps"]), "invalid control resources")
+        need(entry["max_rss_kib"] == max(s["max_rss_kib"] for s in entry["steps"]), "wrong control RSS")
         close(sum(s["elapsed_s"] for s in entry["steps"]), entry["elapsed_s"], "incorrect control total")
+    need(int(control["video"]["begin_ns"]) >= int(control["bloodshot"]["end_ns"]) or
+         int(control["bloodshot"]["begin_ns"]) >= int(control["video"]["end_ns"]), "controls overlapped")
     need(control["video"]["picture_sha256"] == old["sha256"], "different stock output in control")
-    print("PASS  Four timed pairs, two warm-ups, automatic pilot, two control jobs and 766 frame scores per tool")
-    print(f"Median {old['median_s']:.3f}s vs {new['median_s']:.3f}s, {table['speed_ratio']:.3f}x speed ratio")
-    print("Matched changes", jump["matched_transitions"], "additional", jump["additional"])
+    print("PASS  Two separate general workflow controls")
+
+
+def crosscheck(current, previous, harness):
+    verify(previous)
+    old, new = (read(p / "comparison.json") for p in (previous, current))
+    need(old["harness"] == harness and new["harness"] == RELEASE, "wrong experiment order")
+    for key in "cpus", "cpu_model", "ffmpeg_sha256", "input_sha256", "stock":
+        need(old[key] == new[key], f"replication changed {key}")
+    for key in "video", "cels":
+        need(old["runs"][key]["sha256"] == new["runs"][key]["sha256"], f"changed {key} output")
+    for key in "frames.csv", "motion.json":
+        need((previous / key).read_bytes() == (current / key).read_bytes(), f"different {key}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     evidence = HERE.parent / "evidence"
-    default = evidence if (evidence / "comparison.json").exists() else evidence / "first"
-    parser.add_argument("directory", nargs="?", type=Path, default=default)
+    parser.add_argument("directory", nargs="?", type=Path, default=evidence)
     parser.add_argument("--film", type=Path)
     parser.add_argument("--diagnostics", type=Path)
+    parser.add_argument("--replay", type=Path)
+    parser.add_argument("--overlap", type=Path)
     args = parser.parse_args()
-    if args.film or args.diagnostics:
-        if not args.film or not args.diagnostics:
-            parser.error("provide both evidence inputs")
+    if args.film:
         build(args)
+    elif args.diagnostics or args.replay or args.overlap:
+        parser.error("provide --film to assemble evidence")
     verify(args.directory)
-    archive = args.directory / "first"
-    if archive.exists():
-        verify(archive)
-        old = read(archive / "comparison.json")
-        new = read(args.directory / "comparison.json")
-        need(old["harness"] in ARCHIVE and new["harness"] != old["harness"], "wrong experiment order")
-        for key in "cpus", "cpu_model", "ffmpeg_sha256", "input_sha256", "stock":
-            need(old[key] == new[key], f"replication changed {key}")
-        for key in "video", "cels":
-            need(old["runs"][key]["sha256"] == new["runs"][key]["sha256"], f"changed {key} output")
-        need((archive / "frames.csv").read_bytes() == (args.directory / "frames.csv").read_bytes(),
-             "different frame measurements")
-        print("PASS  Both revisions produced identical first renders and per-frame scores")
+    if args.directory.resolve() == evidence or (args.directory / "first").exists():
+        crosscheck(args.directory, args.directory / "first", FIRST)
+        crosscheck(args.directory, args.directory / "second", SECOND)
+        print("PASS  Three revisions produced identical first renders, motion and per-frame scores")

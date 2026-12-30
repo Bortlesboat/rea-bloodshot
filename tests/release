@@ -10,7 +10,8 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=2
 ./tests/quickstart
 uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB tests/guide.py
 uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB films/two-renders/checks/table.py
-uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB films/head-to-head/checks/receipts.py films/head-to-head/evidence/first
+uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB films/head-to-head/checks/receipts.py
+uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB films/head-to-head/checks/receipts_test.py
 ./tests/compiler
 ./rea check
 ./rea lint

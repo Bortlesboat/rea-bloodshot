@@ -2,6 +2,27 @@
 
 This is the historical test ledger. For the current engine and supported commands, start with the [engine guide](engine.md). Historical dependency versions describe the checkouts that produced the recorded measurements.
 
+## The Jump Test, 30 December 2026
+
+The [release benchmark](../films/head-to-head/#release-benchmark) measures the first automatic 4K MP4 on one fixed-camera animation. It uses [Rea Bloodshot 2b66ea2](https://github.com/blooplabs-ai/rea-bloodshot/commit/2b66ea22ac99e4798afb9e2ee42a2cf8c9898348), [Bloodshot 0644528](https://github.com/anomalyco/bloodshot/commit/06445288c85eda4ed9cca72636174b2d3c7916fc), Blood 0.0.26 and [Rea Video fc2879f](https://github.com/JuneYaooo/rea-video/commit/fc2879f92e7392311aa312bbba2fe5c1a7c30362). Both tested workflows were local. A native Bloodshot scene also reproduced the seven articulated lamps in a separate [authored animation](../films/friendship/). Hand animation and the edit of the benchmark film are outside the clock.
+
+| Check | Outcome |
+| --- | --- |
+| Four paired trials | The median was 174.775 s for Rea Video and 31.310 s for Rea Bloodshot Cels. The [raw records](../films/head-to-head/evidence/runs.json) include both stages of every run. |
+| Pixel and movement checks | Mean absolute BGRA error fell from 6.0791 to 0.9743. Cels matched 71 of 71 changes in the fixed jump crop, with no extras. [All 766 frame scores](../films/head-to-head/evidence/frames.csv) match both earlier series. |
+| Source-free replay | The [offline check](../films/head-to-head/evidence/replay.json) mounted a two-file project and runtime with no home folder, source footage or network. The first MP4 and replay were byte-identical. A second run from the ZIP also reproduced frame 213 as SVG. |
+| Upstream | One of 3,424 tests failed on 9be9c1b. After [the Linux crop fix](https://github.com/anomalyco/bloodshot/commit/06445288c85eda4ed9cca72636174b2d3c7916fc), all 3,437 tests and nine frame parity checks passed on the CPU host. |
+| Rea | The [release checks](../tests/release) passed all 203 tests in both build modes, validated 46 VIDEO.md files and independently decoded 896 frames across 46 masters. The [film code](../films/head-to-head/source/) passed three tests and lint. |
+
+Check the recorded timings, command lines, frame scores, controls and replication without downloading any movie. From the repository root, run
+
+```sh
+uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB films/head-to-head/checks/receipts.py
+uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB films/head-to-head/checks/receipts_test.py
+```
+
+The second command deliberately alters copies of the measurements and requires the checker to reject them. These checks establish internal consistency. To measure your own machine or check the pictures directly, follow [Reproduce](../films/head-to-head/#reproduce).
+
 ## Opening and renderer checks, 30 December 2026
 
 The [opening](../films/two-renders/README.md#render-the-opening) is a separate 14-second film about the test method. It has no source video, benchmark results or imported sound. The [first opening](https://github.com/blooplabs-ai/rea-bloodshot/tree/d1c8cc9c0be5b788c0492eabd537c5f9eed7464e/films/two-renders) uses Bloodshot `f537a73`.

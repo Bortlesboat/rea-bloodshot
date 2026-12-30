@@ -92,6 +92,8 @@ uv run --offline --no-config --no-project --python "$reader" python -IB \
     "$here/alignment.py" "$work/film" "$proof" "${options[@]}" >"$checks/panels.json"
 uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
     "$here/view.py" "$work/film" "$delivery/Compare.html"
+uv run --offline --no-config --no-project --python "$reader" python -IB \
+    "$here/pixels.py" "$work/film" >"$checks/overlap.json"
 sha256sum --check --quiet sealed.sha256
 uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
     "$here/delivery.py" "$delivery"

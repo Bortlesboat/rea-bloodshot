@@ -54,4 +54,6 @@ export REA_VIDEO_ROOT="$PWD/../rea-video" REA_PAIR_CPUS=0-3
 
 This runs a stock automatic pilot, warms each side once, then alternates order across four matched pairs. It rejects assisted routing, changed commands, failed processes, altered output bytes and presentation mismatches. Read `runs/pair/film.json` and `runs/pair/runs.json` together. Each total is the sum of both CLI wall times for one run. Take the median of totals. The separately reported stage medians need not sum to that value. Installation, input preparation, scoring, manual animation and sound design are outside the timings.
 
+See [The Jump Test](../films/head-to-head/#release-benchmark) for a worked comparison with Rea Video. On that clip, 88.7% of tiles kept their previous geometry on an average frame after the first one. Cels reached the first MP4 in 31.31 s at the median of four runs. The [general scene workflow](../films/head-to-head/#general-workflow-check) was much slower on that material. Use the measurements for this input when deciding which trade-offs to test on your own film.
+
 The [fitter](../src/cels.blood), [player](../src/cel_replay.blood) and [SVG exporter](../src/cel_svg.blood) are Blood code. The rest of the repository's measurement and recovery workflow remains available for other material.
