@@ -160,7 +160,7 @@ $('slider').max=limit
 $('endTime').textContent=getTime((limit+1)/fps)
 const cleanName=(tag,value,cls='')=>{const el=document.createElement(tag);el.textContent=value;el.className=cls;return el}
 const narrow=matchMedia('(max-width:600px)')
-let mode=narrow.matches?'b':'all', indexes=[], pos=0, token=0, origin=0, waiting=false, ready=false, views=[]
+let mode=narrow.matches?'b':'all', indexes=[], pos=recordings[0].start??0, token=0, origin=0, waiting=false, ready=false, views=[]
 let f, cursor, dots, shots=[], generation=0, current=-1, width, height, gap
 const peak=errors=>errors.reduce((a,b)=>Math.max(a,b),0)
 const ceil=5*Math.max(1,...recordings.map(({film})=>Math.ceil(Math.max(peak(film.video.errors),peak(film.bloodshot.errors))/5)))
@@ -171,44 +171,47 @@ function path(tag,attrs){
     $('chart').append(el);return el
 }
 
-function readings({steps,probe_s,tags}){
+function readings({steps,probe_s,tags,directed=false}){
     for(const key of ['rows','log','history','chart'])$(key).replaceChildren()
-    $('mode').textContent=f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
+    $('mode').textContent=directed?'Directed remakes':f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
     $('meta').textContent=f.width+' × '+f.height+' / '+Number(fps.toFixed(4))+' fps / '+f.frames+' frames '
     $('scale').textContent=width+' × '+height
-    $('meta').append(cleanName('span',f.assisted?'Manual label on Rea Video':'Automatic routes'))
-    $('summaryTitle').textContent=f.rehearsal?'Rehearsal results':'Median time and picture scores'
-    $('methods').textContent=(f.assisted?'Rea Video declined the first pass ('+getTime(probe_s)+'). Its assisted time includes relabeling and excludes that pass. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' The first exports use source imagery. Rea for Bloodshot fits motion to source pixels and checks the MP4 before its timer stops. Stored corrections are excluded.'
+    $('meta').append(cleanName('span',directed?'Hand-keyed motion':f.assisted?'Manual label on Rea Video':'Automatic routes'))
+    $('summaryTitle').textContent=directed?'Directed picture scores':f.rehearsal?'Rehearsal results':'Median time and picture scores'
+    $('methods').textContent=directed?'These animations use shared hand-keyed motion and two different drawing methods. The automatic timings and quality scores are in the other view.':(f.assisted?'Rea Video declined the first pass ('+getTime(probe_s)+'). Its assisted time includes relabeling and excludes that pass. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' The first exports use source imagery. Rea for Bloodshot fits motion to source pixels and checks the MP4 before its timer stops. Stored corrections are excluded.'
     if(tags.slice(1).some(row=>row.some((v,k)=>v!==tags[0][k]))) $('methods').textContent+=' Color metadata differs from the input.'
     for(const [i,side] of sides.entries()){
         const m=f[side], tr=document.createElement('tr')
         const th=cleanName('th',names[i+1],codes[i+1])
         th.scope='row'
-        tr.append(th,cleanName('td',getTime(m.median_s)),cleanName('td',f.runs>1?fixed(Math.min(...m.times))+'–'+getTime(Math.max(...m.times)):'—','wide'),cleanName('td',fixed(m.mae)),cleanName('td',m.ssim.toFixed(4),'wide'))
+        tr.append(th,cleanName('td',directed?'Untimed':getTime(m.median_s)),cleanName('td',f.runs>1?fixed(Math.min(...m.times))+'–'+getTime(Math.max(...m.times)):'—','wide'),cleanName('td',fixed(m.mae)),cleanName('td',m.ssim.toFixed(4),'wide'))
         const jump=cleanName('button',id(m.worst_frame)+' ↗','jump '+codes[i+1])
         jump.setAttribute('aria-label',names[i+1]+' worst frame '+m.worst_frame)
         jump.onclick=()=>{pause();pos=m.worst_frame;switchMode(codes[i+1]);$('view').scrollIntoView({block:'nearest'})}
         const end=document.createElement('td');end.append(jump);tr.append(end);$('rows').append(tr)
+        if(directed)continue
         const section=document.createElement('div')
         section.append(cleanName('strong',names[i+1],codes[i+1]))
         steps[side].forEach((p,j)=>section.append(cleanName('div','Run '+(j+1)+' · Import '+getTime(p.decompose)+(p.correct!==undefined?' · Label '+getTime(p.correct):'')+' · Render '+getTime(p['code-remake'])+' · Total '+getTime(m.times[j]),'mono')))
         section.style.margin='14px 0';$('log').append(section)
     }
     function note(label,value){$('history').append(cleanName('dt',label),cleanName('dd',value))}
-    note('Rea Video routing probe',getTime(probe_s)+' · '+(f.assisted?'declined':'completed')+' · excluded from timed runs')
+    if(!directed)note('Rea Video routing probe',getTime(probe_s)+' · '+(f.assisted?'declined':'completed')+' · excluded from timed runs')
     const vs=f.video.errors, bs=f.bloodshot.errors
     const wins=(a,b)=>a.filter((v,i)=>v<b[i]).length
     const left=wins(vs,bs), right=wins(bs,vs)
     note('Frames with lower MAE',names[1]+' '+left+' · '+names[2]+' '+right+' · Tied '+(f.frames-left-right))
     sides.forEach((s,i)=>{
         const m=f[s]
-        note(names[i+1],fixed(m.peak_rss_kib/1024)+' MiB peak RSS · '+m.bytes.toLocaleString('en-US')+' bytes · '+m.exact_after_encode+'/'+f.frames+' exact after encoding')
+        note(names[i+1],(directed?'':fixed(m.peak_rss_kib/1024)+' MiB peak RSS · ')+m.bytes.toLocaleString('en-US')+' bytes · '+m.exact_after_encode+'/'+f.frames+' exact after encoding')
     })
     note('Picture clock',f.rate+' fps · '+f.frames+' frames · '+((limit+1)/fps).toFixed(6)+' s')
     note('Color tags','Primaries / Transfer / Matrix / Range')
     tags.forEach((row,i)=>note(names[i],row.some(Boolean)?row.map(v=>v||'—').join(' / '):'Unspecified'))
-    note('Processor',f.cpu_model+' · CPUs '+f.cpus);note('Bloodshot revision',f.engine);note('Input SHA-256',f.input_sha256)
-    sides.forEach((side,i)=>{note(names[i+1],f[side].revision);note('Output SHA-256',f[side].sha256)})
+    if(!directed)note('Processor',f.cpu_model+' · CPUs '+f.cpus)
+    note('Bloodshot revision',f.engine)
+    note('Input SHA-256',f.input_sha256)
+    sides.forEach((side,i)=>{note(names[i+1]+(directed?' base':'')+' revision',f[side].revision);note('Output SHA-256',f[side].sha256)})
     for(let y of [4,38,72])path('line',{x1:0,x2:950,y1:y,y2:y,stroke:'#34404b','stroke-width':1})
     sides.forEach((s,j)=>{
         const coords=f[s].errors.map((e,i)=>graphX(i)+','+value(e)).join(' ')

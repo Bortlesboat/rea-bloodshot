@@ -55,6 +55,7 @@ pub struct Record {
 pub struct Stock {pub plate:bloodshot.VideoPlate,pub dates:Vec<u64>}
 pub struct Cinema {
     pub cover:bool=false
+    pub friendship:bool=false
     pub filename:str
     pub body:Type
     pub roman:Type
@@ -195,6 +196,9 @@ priv fn play(mode:str) -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.
     }
     let a=check_reading(r.video,r.runs,r.frames)?
     let b=check_reading(r.bloodshot,r.runs,r.frames)?
+    if (std.sys.Env.var("REA_FRIENDSHIP_FEATURE") ?? "")=="1" {
+        return feature(mode,r,grid,5.0*std.num.max(1.0,(std.num.max(a,b)/5.0).ceil()))?
+    }
     let filename=bloodshot.read_text_file("input-name")?
     let supplied=filename=="clip.mp4"
     if !supplied && (r.frames!=96 || r.rate!="24" || r.width*9!=r.height*16) {

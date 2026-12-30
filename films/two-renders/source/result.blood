@@ -47,9 +47,10 @@ pub fn results(mut g:Glass,c:Cinema,t:f64,timing:bool) {
     let label=if timing {"Time to MP4"} else {"Distance from the source"}
     let ceiling=std.num.max(0.00001,if timing {std.num.max(v.median_s,b.median_s)} else {std.num.max(v.mae,b.mae)})
     let k=if timing {0.0} else {4.0}
-    let rank=if c.record.rehearsal {"REHEARSAL    /    ONE TRIAL"} else if timing {
+    let method=if c.record.rehearsal {"REHEARSAL    /    ONE TRIAL"} else if timing {
         "MEDIAN    /    ${c.record.runs} TRIALS EACH    /    CPU SET ${c.record.cpus}"
     } else {"MEAN ABSOLUTE BGRA ERROR    /    ${c.record.frames} FRAMES"}
+    let rank=if c.friendship {"AUTOMATIC   /   $method"} else {method.clone()}
     air(mut g,t+28.0+k,0.83)
     let retreat=phase(t,0.0,4.0)
     g.cam=Camera {zoom:1.048-0.136*retreat,y:536.0+10.0*retreat}
@@ -60,13 +61,18 @@ pub fn results(mut g:Glass,c:Cinema,t:f64,timing:bool) {
     reading(mut g,c,b,t,1,timing,ceiling)
     let phrase=if timing {
         if fixed(v.median_s)==fixed(b.median_s) {"The displayed times are equal."}
+        else if c.friendship {
+            let side=if v.median_s>b.median_s {0u64} else {1u64}
+            let ratio=ceiling/std.num.min(v.median_s,b.median_s)
+            "${brand(side)} took ${fixed(ratio)} times as long."
+        }
         else if v.median_s<b.median_s {"Rea Video took less time."} else {"Rea for Bloodshot took less time."}
     } else {
         if (v.mae-b.mae).abs()<0.01 {"The drawings had comparable error."}
         else {
             let side=if v.mae<b.mae {0u64} else {1u64}
             let percent=100.0*(1.0-std.num.min(v.mae,b.mae)/ceiling)
-            let lead=if percent>=1.0 && percent<99.5 {"${percent.round().to_u64()}% lower"} else {"lower"}
+            let lead=if c.friendship {"${fixed(percent)}% lower"} else if percent>=1.0 && percent<99.5 {"${percent.round().to_u64()}% lower"} else {"lower"}
             "${brand(side)} had $lead error."
         }
     }

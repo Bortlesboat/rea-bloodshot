@@ -230,3 +230,53 @@ pub fn title_sound()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error
     closing(mut mix.foley,0.0)
     finish_mix(mut mix,840)?
 }
+
+// Dovetail excerpts on integral 30 Hz boundaries. Our reference is silent.
+// The two comparisons use only the lamp performance rendered by our Foley rig.
+priv fn lay_down(mut tr:audio.sfx.Track,b:audio.Buffer,clip:u64,dst:u64,duration:u64,level:f64) {
+    let n=duration*1600
+    for i in 0..n {
+        let edge=std.num.min(i,n-1-i).to_f64()
+        let gain=(level*lift(edge,0.0,1056.0)).to_f32()
+        for k in 0..2 {
+            tr.samples[2*(dst*1600+i)+k]+=gain*b.samples[2*(clip*1600+i)+k]
+        }
+    }
+}
+pub fn feature_mix()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+    let sound=bloodshot.read_wav("lamps.wav")?
+    if sound.frames()!=1225600 || sound.sample_rate!=48000u32 {
+        fail bloodshot.err(.Audio,"expected 766 frames of lamp effects")
+    }
+    let mix=bloodshot.MixGraph.new(frame30(FEATURE_END),48000u32)
+    mix.target_lufs= -17.0
+    mix.max_dbtp= -2.1
+    mix.early_reflections_mix=0.053
+    mix.foley.add_room_tone(-55.0)
+    let lead=audio.sfx.Track.new(at(10.8),48000u32)
+    intro(mut lead,7.0)
+    lead.friction(at(4.02),2784.0,291.0,978.0,-0.27,0.15,0.027)
+    mix.foley.mix_buffer(lead.to_buffer(),at(3.0),0.0)
+    lay_down(mut mix.foley,sound,JUMP,0,90,0.72)
+    // Reuse the same landing cue under the reference to identify the jump.
+    lay_down(mut mix.foley,sound,JUMP,210,90,0.56)
+    switch_down(mut mix.foley,13.524,-0.13,0.19,1.0)
+    mix.foley.friction(at(13.530),2930.0,539.0,247.0,0.11,-0.15,0.041)
+    for k in 0..9 {
+        let x=k.to_f64()
+        mix.foley.tap(at(13.561+x/3.1),1438.4,0.22,41.2,0.057,0.12,0.019)
+    }
+    numbers(mut mix.foley,16.5,1.0)
+    numbers(mut mix.foley,20.5,-1.0)
+    mix.foley.sweep(at(24.2),358.0,769.0,84.0,1.9,-0.2,0.16,0.13)
+    mix.foley.strike(at(24.501),.Wood,341.8,85.0,0.66,-0.1,0.255)
+    mix.foley.brush(at(24.538),155.0,2147.1,0.26,0.065)
+    mix.foley.sweep(at(24.557),3190.0,93.6,327.1,1.2,-0.16,0.23,0.045)
+    mix.foley.friction(at(27.79),416.0,456.0,2807.1,-0.1,0.4,0.064)
+    mix.foley.clack(at(28.012),3u32,468.0,-0.21,0.122)
+    lay_down(mut mix.foley,sound,JUMP,840,120,0.58)
+    mix.foley.brush(at(31.82),262.0,1338.1,-0.14,0.046)
+    lay_down(mut mix.foley,sound,0,DUO_IN,766,0.73)
+    closing(mut mix.foley,DUO_OUT.to_f64()/30.0-12.0)
+    finish_mix(mut mix,FEATURE_END*2)?
+}

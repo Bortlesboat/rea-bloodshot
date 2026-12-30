@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Nothing is drawn here. Join the seven renders of a single Blood timeline
+# at their cut points and prove that neither picture nor AAC packets changed.
+set -Eeuo pipefail
+umask 077
+if [[ $# != 3 || ! -d $1 || ! -d $2 || -e $3 || -L $3 ]]; then
+    echo "Usage: checks/assemble GATE PART_DIRECTORY NEW.mp4" >&2
+    exit 2
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+gate=$(realpath -e -- "$1")
+parts=$(realpath -e -- "$2")
+out=$(realpath -m -- "$3")
+tmp=$(mktemp -d "$(dirname "$out")/.assembling-XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$gate"
+sha256sum --check --status inputs.sha256
+sha256sum --check --status soundtrack.sha256
+jq -e '.schema=="two-renders.v1" and .runs==4 and (.rehearsal|not) and (.assisted|not)
+    and .frames==766 and .rate=="30" and (.video.times|length)==4 and (.bloodshot.times|length)==4' film.json >/dev/null
+jq -e '.passed and .frames==2857600 and .sample_rate==48000' feature-mix.json >/dev/null
+jq -e '.fps==30 and .frames==1786 and .starts==[0,90,210,300,405,495,615,735,840,960,1726]' feature-plan.json >/dev/null
+size=$(cat width)
+[[ $size == 3840 || $size == 1920 ]]
+cd "$tmp"
+hashes() {
+    ffprobe -v error -protocol_whitelist file -select_streams "$1:0" -show_packets \
+        -show_data_hash sha256 -show_entries packet=data_hash -of csv=p=0 "$2" |
+        grep -Eo 'SHA256:[a-f0-9]{64}'
+}
+stream() {
+    ffprobe -v error -protocol_whitelist file -show_streams -show_data_hash sha256 -of json "$1"
+}
+shape() {
+    jq -e --argjson n "$1" --argjson w "$size" '
+      .streams[0] | (.time_base|split("/")|map(tonumber)) as $t |
+      .codec_name=="h264" and .width==$w and .width*9==.height*16 and .pix_fmt=="yuv420p" and
+      (.nb_frames|tonumber)==$n and .avg_frame_rate=="30/1" and .start_pts==0 and
+      (.duration_ts*$t[0]*30 == $n*$t[1])' >/dev/null
+}
+counts=(90 405 240 105 120 766 60)
+for i in 0 1 2 3 4 5 6; do
+    "$here/roll" "$gate" "$parts" "$i" "$size" verify
+    src="$parts/$i.mp4"
+    stream "$src" | jq -e '(.streams|length)==1' >/dev/null
+    ffmpeg -nostdin -v error -xerror -protocol_whitelist file -i "$src" \
+        -map 0:v -c:v copy -map_metadata -1 -movie_timescale 48000 "$i.mp4"
+    stream "$i.mp4" >"$i.json"
+    shape "${counts[i]}" <"$i.json"
+    jq -erc '.streams[0] | [.codec_name,.extradata_hash,.time_base,.color_space,.color_range,.color_primaries,.color_transfer]' \
+        "$i.json" >"$i.config"
+    cmp 0.config "$i.config"
+    hashes v "$src" >>pictures
+    printf "file '%s.mp4'\n" "$i" >>list
+done
+[[ $(wc -l <pictures) == 1786 ]]
+ffmpeg -nostdin -v error -xerror -protocol_whitelist file -i "$gate/foley.wav" \
+    -map 0:a:0 -c:a aac -b:a 288k -ar 48000 -movie_timescale 48000 track.m4a
+ffmpeg -nostdin -v error -xerror -protocol_whitelist file -f concat -safe 1 -auto_convert 0 \
+    -i list -protocol_whitelist file -i track.m4a -map 0:v:0 -map 1:a:0 -map_metadata -1 -c copy \
+    -metadata title="Two Renders – Friendship Day" -movflags +faststart -movie_timescale 48000 feature.mp4
+stream feature.mp4 >feature.json
+shape 1786 <feature.json
+jq -e '(.streams|length)==2 and (.streams[1]|.codec_name=="aac" and .start_pts==0 and
+       .duration_ts==2857600 and .sample_rate=="48000" and .channels==2)' feature.json >/dev/null
+hashes v feature.mp4 >actual
+cmp pictures actual
+hashes a track.m4a >effects
+[[ $(wc -l <effects) -gt 2790 ]]
+cmp effects <(hashes a feature.mp4)
+ffprobe -v error -show_frames -select_streams v:0 -show_entries frame=pts,duration -of json feature.mp4 |
+    jq -e '.frames | .[0].duration as $dt | length==1786 and $dt>0 and
+        (to_entries | all(.value.duration==$dt and .value.pts==.key*$dt))' >/dev/null
+ffmpeg -nostdin -v error -xerror -i feature.mp4 -map 0:v:0 -map 0:a:0 -f null -
+ln feature.mp4 "$out"
+sha256sum "$out"

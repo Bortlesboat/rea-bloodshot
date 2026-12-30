@@ -10,6 +10,8 @@ root=$(realpath "$here/../../..")
     exit 2
 }
 pair=$(realpath -e -- "$1")
+uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
+    "$root/films/two-renders/checks/check_pair.py" "$pair"
 jq -e '.schema=="two-renders.v1" and .width==3840 and .height==2160 and .frames==766 and
     .rate=="30" and (.assisted|not) and ((.runs==4 and (.rehearsal|not)) or
     (.runs==1 and .rehearsal))' "$pair/film.json" >/dev/null

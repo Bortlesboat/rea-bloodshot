@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# FFmpeg can omit the H.264 primaries and transfer when a raw BGR pipe
+# supplies the input. Only run on the directed, already BT.709-encoded
+# output. Leave all video coding layer NAL units unchanged.
+set -Eeuo pipefail
+umask 077
+[[ $# == 2 && -f $1 && ! -e $2 && ! -L $2 ]] || {
+    echo 'Usage: checks/tag-video ILLUSTRATED.mp4 NEW.mp4' >&2
+    exit 2
+}
+readout() {
+    ffprobe -v error -protocol_whitelist file -show_streams -of json "$1" |
+        jq -er 'select((.streams|length)==1) | .streams[0] | select(
+             .codec_name=="h264" and .pix_fmt=="yuv420p" and .color_range=="tv"
+             and .color_space=="bt709" and .nb_frames=="766" and .avg_frame_rate=="30/1") |
+             [(.color_primaries // "unknown"),(.color_transfer // "unknown")] | join(" ")'
+}
+slices() {
+    ffmpeg -nostdin -xerror -v error -protocol_whitelist file -i "$1" -map 0:v:0 \
+        -c:v copy -bsf:v filter_units=pass_types=1-5 -f streamhash -hash SHA256 -
+}
+input=$(realpath -e -- "$1")
+output=$(realpath -m -- "$2")
+temp=$(mktemp -d "$(dirname "$output")/.color-XXXXXXXX")
+trap 'rm -rf -- "$temp"' EXIT
+cd "$temp"
+[[ $(readout "$input") =~ ^(unknown|bt709)\ (unknown|bt709)$ ]]
+ffmpeg -nostdin -xerror -v error -protocol_whitelist file -i "$input" -map 0:v:0 -c:v copy \
+    -bsf:v 'h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0' \
+    -color_trc bt709 -colorspace bt709 -color_primaries bt709 -color_range tv \
+    -movflags +faststart -movie_timescale 48000 tagged.mp4
+[[ $(readout tagged.mp4) == 'bt709 bt709' ]]
+slices "$input" >before
+slices tagged.mp4 >after
+grep -Eq '^0,v,SHA256=[a-f0-9]{64}$' before
+cmp before after
+ln tagged.mp4 "$output"
+cat after

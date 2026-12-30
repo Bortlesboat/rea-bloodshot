@@ -1,0 +1,244 @@
+namespace film
+
+// 30 Hz from the first gate to the last. The UI's helpers still use the
+// original 60 Hz schedule, so feed them twice the source ordinal.
+pub const JUMP:u64=159
+pub const DUO_IN:u64=960
+pub const DUO_OUT:u64=1726
+pub const FEATURE_END:u64=1786
+
+pub fn reel_marks()->Vec<u64> {[0u64,90,210,300,405,495,615,735,840,DUO_IN,DUO_OUT]}
+pub struct Armature {pub foot:P,pub elbow:P,pub shade:P,pub roll:f64}
+pub struct Feature {
+    pub c:Cinema
+    pub comparison:Duet
+    pub track:Vec<Armature>
+    pub keys:u64
+}
+
+priv fn small_print(mut g:Glass,c:Cinema,left:str,right:str) {
+    g.marque(72.0,49.0,12.0,PAPER,0.95)
+    g.text(c.mono,left,109.0,49.0,23.0,2.25,0.0,SILT,1.0)
+    g.text(c.mono,right,1859.0,49.0,23.0,2.25,1.0,PAPER,1.0)
+    g.flat(59.0,89.0,1802.0,1.0,SILT,0.28)
+}
+priv fn enlarge(mut g:Glass,stock:Stock,i:u64,cx:f64,cy:f64,x:f64,y:f64,w:f64,h:f64,z:f64) {
+    let box=on_gate(x+w*0.5-z*cx,y+h*0.5-z*cy,1600.0*z,900.0*z,g.scale)
+    g.present(stock,i,box,on_gate(x,y,w,h,g.scale))
+}
+priv fn jump_cut(mut g:Glass,c:Cinema,i:u64,t:f64) {
+    air(mut g,t+4.0,0.86)
+    let push=phase(t,0.0,3.0)
+    small_print(mut g,c,"BLOOP LABS    /    FRIENDSHIP DAY","HAND-KEYED PREVIEW    /    1x")
+    let w=880.0
+    for j in 0..2 {
+        let ink=accent(j)
+        let x=60.0+920.0*j.to_f64()
+        let y=208.0
+        g.glow(x+0.5*w,652.0,w,565.0,ink,0.14)
+        g.center(c.roman,brand(j),x+w*0.5,149.0,70.0,ink,1.0)
+        bezel(mut g,x,y,w,684.0,ink)
+        enlarge(mut g,c.films[3+j],i,512.0,365.0,x,y,w,684.0,1.196-0.156*push)
+    }
+    g.text(c.mono,"${three(i)}   /   765",60.0,983.0,26.0,1.5,0.0,SILT,1.0)
+    g.center(c.body,"Can code capture this jump?",960.0,975.0,62.0,PAPER,1.0)
+    tickbar(mut g,1520.0,983.0,336.0,push,CYAN,90)
+}
+
+// No aggregate timing enters this shot. The labels come from the first
+// pair's revisions and the exact input used to launch the two sessions.
+priv fn sessions(mut g:Glass,c:Cinema,t:f64) {
+    let proof=prefix(c.record.input_sha256,12)
+    let left=prefix(c.record.video.revision,8).clone()
+    let right=prefix(c.record.bloodshot.revision,8).clone()
+    let badge="${c.record.frames} FRAMES"
+    let card=TitleCard {file:"clip.mp4",left:move left,right:move right,hint:"INPUT    $proof",badge:move badge,first_pass:true}
+    pullback(mut g,c.body,c.mono,c.roman,card,t)
+}
+priv fn miss(mut g:Glass,c:Cinema,t:f64) {
+    air(mut g,25.0+t,0.74)
+    small_print(mut g,c,"AUTOMATIC DRAFTS    /    SAME CROP","FRAME 231    /    HELD")
+    g.center(c.roman,"Both missed the jump.",960.0,196.0,112.0,PAPER,1.0)
+    let u=phase(t,0.0,3.5)
+    for j in 0..3 {
+        let x=60.0+610.0*j.to_f64()
+        let ink=if j==0 {PAPER} else {accent(j-1)}
+        let title=if j==0 {"Source"} else {brand(j-1)}
+        let w=580.0
+        g.center(c.body,title,x+0.5*w,319.0,45.0,ink,1.0)
+        bezel(mut g,x,370.0,w,524.0,ink)
+        enlarge(mut g,c.films[j],231,506.0,346.0,x,370.0,w,524.0,0.825+u*0.066)
+    }
+    g.center(c.body,"Most of the frame is still. A high score can hide lost motion.",960.0,985.0,45.0,PAPER,1.0)
+}
+
+priv fn paper(p:P)->P {xy(500.0+(p.x-507.0)*1.036,613.0+(p.y-346.0)*1.036)}
+priv fn skeleton(mut g:Glass,r:Feature,f:u64,t:f64) {
+    let i=f+JUMP
+    let a=r.track[i]
+    let foot=paper(a.foot)
+    let elbow=paper(a.elbow)
+    let shade=paper(a.shade)
+    let visible=lift(t,0.0,0.37)
+    air(mut g,t+13.0,0.92)
+    small_print(mut g,r.c,"DIRECTED REMAKES    /    OUTSIDE THE BENCHMARK","${r.keys} KEY POSES    /    30 FPS")
+    g.center(r.c.roman,"We animated seven lamps by hand.",960.0,196.0,99.0,PAPER,1.0)
+    let w=880.0
+    let y=302.0
+    let h=622.0
+    bezel(mut g,60.0,y,w,h,GOLD)
+    g.flat(60.0,y,w,h,0x0c192a,1.0)
+    g.glow(foot.x,foot.y,403.0,323.0,CYAN,0.125)
+    for j in 1..14 {
+        let x=60.0+w*j.to_f64()/14.0
+        g.flat(x,y,1.0,h,SILT,0.19)
+    }
+    for j in 1..10 {
+        g.flat(60.0,y+h*j.to_f64()/10.0,w,1.0,SILT,0.19)
+    }
+    g.flat(65.0,paper(xy(0.0,575.0)).y,w-10.0,1.2,SILT,0.53)
+    for k in JUMP..(JUMP+119) {
+        let p=paper(r.track[k].shade)
+        let q=paper(r.track[k+1].shade)
+        let l=if k>i {0.175} else {0.68}
+        g.line(p,q,2.8,GOLD,l*visible)
+        if k%6==0 {g.disc(p.x,p.y,4.5,4.5,GOLD,l,false)}
+    }
+    for n in [3u64,6,9] {
+        let old=r.track[std.num.max(JUMP+n,i)-n]
+        let opacity=0.29-0.022*n.to_f64()
+        g.line(paper(old.foot),paper(old.elbow),3.4,CYAN,opacity)
+        g.line(paper(old.shade),paper(old.elbow),3.4,CYAN,opacity)
+    }
+    for j in 0..2 {
+        let start=if j==0 {foot} else {elbow}
+        let end=if j==0 {elbow} else {shade}
+        g.line(start,end,9.0,PAPER,0.91)
+        g.line(start,end,3.0,GOLD,0.91)
+    }
+    let dx=49.2*cos(a.roll)
+    let dy=49.2*sin(a.roll)
+    g.line(xy(foot.x-dx,foot.y-dy),xy(foot.x+dx,foot.y+dy),9.0,PAPER,1.0)
+    for dot in [foot,elbow,shade] {
+        g.disc(dot.x,dot.y,11.0,11.0,DARK,1.0,false)
+        g.disc(dot.x,dot.y,7.0,7.0,GOLD,1.0,false)
+    }
+    g.glow(shade.x,shade.y,84.0,84.0,GOLD,0.45)
+    g.disc(shade.x,shade.y,19.0,19.0,PAPER,0.92,true)
+    g.mono(r.c.mono,"F ${three(i)}",96.0,356.0,26.0,SILT,1.0)
+    bezel(mut g,980.0,y,w,h,CYAN)
+    enlarge(mut g,r.c.films[4],i,507.0,346.0,980.0,y,w,h,1.036)
+    g.center(r.c.body,"Joint positions",500.0,988.0,47.0,GOLD,1.0)
+    g.center(r.c.body,"Baku model in Bloodshot",1420.0,988.0,47.0,CYAN,1.0)
+}
+priv fn run_feature(mut g:Glass,r:Feature,f:u64,t:f64) {
+    let c=r.c
+    if f<90 {jump_cut(mut g,c,f+JUMP,t)}
+    else if f<210 {sessions(mut g,c,t-3.0)}
+    else if f<300 {projection(mut g,c,2*(f-210+JUMP),0,t)}
+    else if f<405 {route(mut g,c,t-10.0)}
+    else if f<495 {
+        paired(mut g,c,2*(f-405+JUMP),t)
+        g.text(c.mono,"AUTOMATIC DRAFTS",960.0,67.0,25.0,2.0,0.5,PAPER,1.0)
+    }
+    else if f<615 {results(mut g,c,t-16.5,true)}
+    else if f<735 {results(mut g,c,t-20.5,false)}
+    else if f<840 {miss(mut g,c,t-24.5)}
+    else if f<DUO_IN {skeleton(mut g,r,f-840,t-28.0)}
+    else if f<DUO_OUT {duoframe(mut g,r.comparison,f-DUO_IN)}
+    else {seal(mut g,c.roman,c.body,c.mono,"Rea Video and Rea for Bloodshot",t-DUO_OUT.to_f64()/30.0)}
+}
+impl bloodshot.Painter for Feature {
+    fn draw(r:Feature,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let style=v.style(ui.Style {bg:.Some(hue(DARK))})
+        v.stack("feature",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
+            stage.layered_tri_limit=.Some(32768)
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+            let g=Glass {scale:stage.canvas.w.to_f64()/1920.0,data:std.mem.take(mut stage.tris)}
+            g.data.reserve(32768)
+            g.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
+            let f=std.num.min(sample.frame,FEATURE_END-1)
+            let t=if f>=90 && f<210 {sample.t_ns.to_f64()*0.000000001} else {f.to_f64()/30.0}
+            run_feature(mut g,r,f,t)
+            if g.data.len()>32768 {stage.record_dropped(1)}
+            stage.tris=std.mem.take(mut g.data)
+            stage.layer_end(v)
+            show_stocks(g,mut stage,mut v)
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct PoseBook {pub ticks:u64,pub rate:u64,pub tracks:Vec<Vec<Vec<f64>>>}
+
+priv fn reference_arms()->Vec<Armature> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let raw=bloodshot.read_text_file("poses.json")?
+    let points=std.json.decode<Vec<Vec<Vec<f64>>>>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    if points.len()!=766 {fail bloodshot.err(.Verify,"missing motion samples")}
+    let track:Vec<Armature>=[]
+    for frame in points {
+        if frame.len()!=4 || frame[2].len()!=74 {fail bloodshot.err(.Verify,"wrong pose size")}
+        let v=frame[2]
+        track.push(Armature {foot:xy(v[5],v[6]),elbow:xy(v[8],v[9]),shade:xy(v[10],v[11]),roll:v[7]})
+    }
+    move track
+}
+priv fn take(s:Stock)->Stock {Stock {plate:s.plate,dates:s.dates.clone()}}
+
+pub fn feature(mode:str,r:Record,grid:FilmClock,ceiling:f64)->u8
+    needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+    std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    if r.assisted || r.frames!=766 || r.width!=3840 || r.height!=2160 || r.rate!="30" ||
+        r.input_sha256!="c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4" {
+        fail bloodshot.err(.Verify,"Friendship Day needs its measured silent reference and two automatic runs")
+    }
+    let marks=reel_marks()
+    if mode=="--plan" {
+        bloodshot.measure_stdout("{\"fps\":30,\"frames\":${FEATURE_END},\"starts\":${std.json.encode(marks)}}\n")?
+        return 0
+    }
+    if mode=="--mix" {return feature_mix()?}
+    let source=bloodshot.read_text_file("keys.json")?
+    let keyframes=std.json.decode<PoseBook>(source) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    if keyframes.ticks!=766 || keyframes.rate!=30 || keyframes.tracks.len()!=7 {fail bloodshot.err(.Verify,"expected seven motion tracks")}
+    let keys=0u64
+    for rows in keyframes.tracks {keys+=rows.len()}
+    let handles=Vec.new_linear<bloodshot.VideoSource>()
+    defer {for s in move handles {s.close()}}
+    let stocks:Vec<Stock>=[]
+    for path in ["source.mp4","automatic-video.mp4","automatic-bloodshot.mp4","directed-video.mp4","directed-bloodshot.mp4"] {
+        stocks.push(open_lamp(path,mut handles)?)
+    }
+    let comparison=Duet {mono:Type.load("Mono.ttf",18u8)?,roman:Type.load("Roman.ttf",17u8)?,
+        stock:[take(stocks[3]),take(stocks[4]),take(stocks[0])],focus:lamp_focus()?,automatic:false}
+    let c=Cinema {filename:"clip.mp4",friendship:true,body:Type.load("Body600.ttf",16u8)?,
+        mono:Type.load("Mono.ttf",18u8)?,roman:Type.load("Roman.ttf",17u8)?,grid:grid.clone(),
+        record:r.clone(),films:move stocks,ceiling}
+    let rig=Feature {c:move c,comparison:move comparison,track:reference_arms()?,keys}
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
+        scale:.OneX,fps:bloodshot.Fps(30u32),shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(135u16)}
+    let seq=bloodshot.Seq.new()
+    let names=["The jump","Two Rex sessions","The source","Automatic routing","Automatic playback",
+        "Automatic elapsed time","Automatic error","Inspect 231","Seven performances","Full comparison","End mark"]
+    let cuts:Vec<u64>=[]
+    for j in 0..marks.len() {
+        let t=frame30(marks[j])
+        seq.seek(t)
+        let _=seq.beat(names[j])
+        if j>0 {cuts.push(t)}
+    }
+    seq.seek(frame30(FEATURE_END))
+    let scene=bloodshot.Scene<Feature> {title:"Two renders / Friendship Day",spec,duration_ns:frame30(FEATURE_END),
+        tl:seq.compile_timeline()?,rig:move rig,cuts:move cuts,audio:[bloodshot.AudioClip.single("foley.wav")],auto_glide:false}
+    bloodshot.run_cli(scene)
+}
+
+test "the full take is uncut and the three excerpts use the same jump" {
+    let beats=reel_marks()
+    assert beats.len()==11 && beats[0]==0 && beats[5]==495 && beats[7]==735
+    assert beats[9]==960 && beats[10]-beats[9]==766 && FEATURE_END-beats[10]==60
+    for j in [0u64,2,4] {
+        assert beats[j+1]-beats[j]==90 && JUMP<=231 && 231<JUMP+beats[j+1]-beats[j]
+    }
+    assert FEATURE_END*1600==2857600 && frame30(FEATURE_END)==stamp(FEATURE_END*2)
+}

@@ -83,6 +83,7 @@ pub struct TitleCard {
     pub badge:str=""
     pub rehearsal:bool=false
     pub commands:bool=false
+    pub first_pass:bool=false
 }
 
 pub fn opening(mut g:Glass,c:Cinema,t:f64) {
@@ -117,7 +118,7 @@ pub fn pullback(mut g:Glass,body:Type,mono:Type,roman:Type,card:TitleCard,t:f64)
     input_prompt(mut g,body,mono,card,t,0)
     input_prompt(mut g,body,mono,card,t,1)
     let note=lift(t,2.04,2.76)
-    let question=if card.commands {"Can the faster one keep the detail?"} else {"Which drawing keeps the motion?"}
+    let question=if card.first_pass {"First, let each tool draw it on its own."} else if card.commands {"Can the faster one keep the detail?"} else {"Which drawing keeps the motion?"}
     g.center(body,question,960.0,910.0+21.0*(1.0-note),55.0,PAPER,note)
     let foot=if card.commands {"TWO REX SESSIONS     /     COMMANDS ABBREVIATED"} else {"REX SESSION REPLAY     /     COMMANDS ABBREVIATED"}
     g.text(mono,foot,960.0,996.0,21.0,2.2,0.5,SILT,note)
@@ -154,7 +155,9 @@ priv fn routing_column(mut g:Glass,c:Cinema,side:u64,t:f64) {
         } else {"code_render"}
     } else {"${c.record.bloodshot.evidence.anchors.len()} keys   /   ${c.record.bloodshot.evidence.mesh} local fits"}
     g.mono(c.mono,result,l,y+359.0+(1.0-decision)*24.0,36.0,PAPER,decision)
-    let line=if side==0 {if c.record.video.evidence.draw.len()==1 && c.record.video.evidence.draw[0]=="cutout" {
+    let line=if c.friendship && side==0 {"${c.record.video.evidence.draw.len()} cutout shots"}
+    else if c.friendship {"${c.record.bloodshot.evidence.anchors.len()} key pictures"}
+    else if side==0 {if c.record.video.evidence.draw.len()==1 && c.record.video.evidence.draw[0]=="cutout" {
         "One moving cutout"
     } else {"Code renderer"}}
     else {"Fits motion to source pixels"}
@@ -168,7 +171,8 @@ pub fn route(mut g:Glass,c:Cinema,t:f64) {
     g.center(c.roman,"How they drew it",960.0,206.0,137.0,PAPER,sweep(t,0.0,0.47))
     routing_column(mut g,c,0,t)
     routing_column(mut g,c,1,t)
-    let note=if c.record.assisted {"Rea Video skipped this shot until we changed its label."}
+    let note=if c.friendship {"We supplied only the video. Both tools used pixels from it."}
+        else if c.record.assisted {"Rea Video skipped this shot until we changed its label."}
         else {"Both tools chose their own drawing method."}
     g.center(c.body,note,960.0,970.0,40.0,PAPER,lift(t,1.41,1.95))
     g.cam=Camera {}

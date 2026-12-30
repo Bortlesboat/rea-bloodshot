@@ -47,7 +47,7 @@ pub fn projection(mut g:Glass,c:Cinema,f:u64,which:u64,t:f64) {
     let note=if which==0 {"$subject     /     ${c.record.width} x ${c.record.height}     /     ${c.record.rate} FPS"}
         else if which==1 && c.record.assisted {"MANUAL LABEL    /    FIRST DRAWING"}
         else {"AUTOMATIC    /    FIRST DRAWING"}
-    let caption=if which==0 && subject=="INPUT" {"Watch the motion."}
+    let caption=if which==0 && c.friendship {"Watch the jump."} else if which==0 && subject=="INPUT" {"Watch the motion."}
         else if which==0 {"Watch the rings close."}
         else if which==1 && c.record.assisted {"Label set to code_render."}
         else if which==1 {"Native code render."}

@@ -70,10 +70,11 @@ uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/py
 uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/python" \
     python -IB illustration/render.py -o illustrated.mp4
 "$film/checks/mux" drawing.mp4 foley.m4a Bloodshot.mp4
-"$film/checks/mux" illustrated.mp4 foley.m4a Rea-Video.mp4
+"$film/checks/tag-video" illustrated.mp4 marked.mp4
+"$film/checks/mux" marked.mp4 foley.m4a Rea-Video.mp4
 ```
 
-The directed Rea Video export keeps the generated frame loop and uses an explicit limited-range BT.709 conversion with CRF 13 for the final encode. Only the editable copy receives the new lighting curves, joints and encoder settings. Benchmark runs always use the untouched renderer.
+The directed Rea Video export keeps the generated frame loop and uses an explicit limited-range BT.709 conversion with CRF 13 for the final encode. For raw RGB inputs, FFmpeg can omit the transfer and primaries even when the matrix is specified. `checks/tag-video` sets the two H.264 flags and verifies that all encoded slice bytes are identical. Only the editable copy receives the new lighting curves, joints and encoder settings. Benchmark runs always use the untouched renderer.
 
 The 4K Bloodshot master takes additional shutter samples in fast sections. Add `--shutter-range 27..100:8 --shutter-range 158..245:12 --shutter-range 361..430:8 --shutter-range 529..551:8` to the drawing command for that export. The HD master and Rea Video use four samples. The 2D adapter may reuse a rendered frame during a perfectly stationary hold. Use `--size 1920` on the staging command for HD.
 
@@ -85,7 +86,7 @@ The two directed runtimes include different degrees of manual work and may overl
 
 The inspector in [duet.blood](../two-renders/source/duet.blood) mounts two complete movies above three matched crops. All five images advance together. The centre crop comes from the submitted reference. A single smoothed camera follows the white lamp and opens up for the group. The counter is zero based, from 0 through 765.
 
-Set `PAIR` to a checked result directory from [the paired test](../../tests/paired), `STAGE` to the working folder above and `GATE` to a new private directory. Install DejaVu Serif and Noto Sans Mono or point `REA_ROMAN` and `REA_MONO` to those font files. Run from the repository root.
+Set `PAIR` to a checked result directory from [the paired test](../../tests/paired-run), `STAGE` to the working folder above and `GATE` to a new private directory. Install DejaVu Serif and Noto Sans Mono or point `REA_ROMAN` and `REA_MONO` to those font files. Run from the repository root.
 
 ```sh
 film="$PWD/films/friendship"
@@ -109,3 +110,66 @@ REA_FRIENDSHIP_DUET=automatic ./show --size 1920x1080 --shutter-samples 4 \
 ```
 
 Keep the automatic split silent. The sound effects are timed to the directed performances. A remux with `-movie_timescale 48000` retains all picture packets when the original container rounds the last exposure to milliseconds. The inspector rejects incomplete clocks before projecting any images.
+
+## The comparison film
+
+[feature.blood](../two-renders/source/feature.blood) uses one 30 Hz clock for the entire 1,786-picture edit. It plays the same jump in the finished animation, the reference and the first automatic drafts. The two Rex windows are a time-compressed illustration of the recorded stages, with abbreviated commands, repository names and revisions. At frame 231 of the input, the lamp is airborne. Both automatic drawings miss that pose. The motion diagram shows the actual coordinates fed to the two custom productions.
+
+| Edit frames, inclusive | Picture |
+| --- | --- |
+| 0–89 | Both hand-keyed lamps in motion |
+| 90–209 | Pull back to two Rex sessions |
+| 210–299 | The same 90 source frames |
+| 300–404 | First automatic drawing methods |
+| 405–494 | Automatic playback and the frame-error traces |
+| 495–734 | Time to MP4, then mean error and structural similarity |
+| 735–839 | One matched view of source frame 231 |
+| 840–959 | The joint positions and the projected Baku lamp |
+| 960–1725 | Both completed remakes at 1× with the source in the centre crop |
+| 1726–1785 | End mark |
+
+Use `tests/paired-run "$MOVIE" "$TRIALS" all` for a single-machine repeat. The two-session run used the same [individual steps](../../tests/paired), a shared CPU set, and a baton between the two runners so the trials never overlapped. `tests/paired-summary` already checks run order, tool revisions, input, route, timing receipts and picture clocks. A single-pair rehearsal is useful for framing. Only the four-trial report can render the production results or pass the final assembly.
+
+For the complete film, stage a fresh gate with `checks/prepare` and build `show` as above. Use the full-size directed masters, the same fonts and the stereo WAV produced by `draw --mix`. Keep `STAGE`, `GATE` and `PARTS` as absolute paths. The commands below run in the gate.
+
+```sh
+unset REA_FRIENDSHIP_DUET
+export REA_FRIENDSHIP_FEATURE=1
+cp "$film/keys.json" .
+cp "$STAGE/foley.wav" lamps.wav
+./show --plan >feature-plan.json
+./show --mix >feature-mix.json
+sha256sum lamps.wav foley.wav feature-mix.json >soundtrack.sha256
+jq -e '.passed and .frames==2857600 and .sample_rate==48000' feature-mix.json
+./show --size 1920x1080 --lint --json >feature-lint.json
+jq -e '.clean and .frames==1786' feature-lint.json
+mkdir "$PARTS"
+for index in 0 1 2 3 4 5 6; do
+    "$film/checks/roll" "$GATE" "$PARTS" "$index" "$(cat width)" render
+done
+"$film/checks/assemble" "$GATE" "$PARTS" "$GATE/Two-Renders.mp4"
+"$film/checks/mux" "$PARTS/5.mp4" "$STAGE/foley.m4a" "$GATE/Side-by-Side.mp4"
+```
+
+The chapter boundaries come from the Bloodshot scene. Splitting long jobs keeps the same 30 Hz time base and allows the data-independent sections to render while other trials run. Each reel has a signature covering the binary, typography and relevant footage, measurements and settings. A changed input invalidates that reel. Assembly checks all 1,786 encoded picture packets, their decoded frame dates and every AAC packet. The separate comparison uses the same encoded pictures as the full film.
+
+## Inspect the pictures
+
+Use the Rea Video environment with NumPy and OpenCV. These commands are independent readback only. The first two use the same full-resolution reader as the paired test and export no times. The panel check decodes every projected frame and tests detail positions, label order and one-frame slips. Its motion test rejects whole-frame luma offsets so the fade cannot be mistaken for spatial motion. The absolute layout measurement still includes the fade.
+
+```sh
+inspect_friendship() {
+    local module=$1
+    shift
+    uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/python" \
+        python -IB "$film/checks/$module.py" "$@"
+}
+A="$STAGE/Rea-Video.mp4"
+B="$STAGE/Bloodshot.mp4"
+inspect_friendship score "$MOVIE" video "$A" "$GATE/ink-score"
+inspect_friendship score "$MOVIE" bloodshot "$B" "$GATE/baku-score"
+inspect_friendship panels "$GATE/Side-by-Side.mp4" "$A" "$MOVIE" "$B" "$STAGE/poses.json"
+inspect_friendship viewer "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/baku-score" "$GATE/review"
+```
+
+Open `Friendship-Day-Frame-Review.html` locally to compare either version against the input. The two tabs preserve the frame number. Arrow keys step frame by frame. Drag the divider for a two-film wipe. The offline preview uses one 640 × 360 inspection image per film per frame. The accompanying CSV and plotted scores use all 3840 × 2160 pixels. Keep all media, review pages, generated artwork, encodes and local run folders private and outside Git.
