@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Use the verified trial outputs. Keep any input media outside the repository.
+set -Eeuo pipefail
+umask 077
+base=$(cd -P -- "$(dirname -- "$0")" && pwd)
+root=$(cd -P -- "$base/../.." && pwd)
+. "$root/scripts/environment"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+usage() {
+    cat <<'EOF'
+Usage
+  films/head-to-head/render prepare TRIALS NEW_WORK
+  films/head-to-head/render film|proof WORK
+  films/head-to-head/render package WORK NEW_DELIVERY
+
+Run ./tests/paired-run INPUT TRIALS all --cels first.
+Set REA_VIDEO_ROOT to the verified Rea Video checkout.
+EOF
+}
+if [[ $# == 1 && $1 == --help ]]; then usage; exit 0; fi
+if [[ $# == 3 && $1 == prepare ]]; then
+    trials=$(realpath -e -- "$2")
+    work=$(realpath -m -- "$3")
+    [[ ! -e $3 && ! -L $3 ]] || { echo 'Choose a fresh work directory' >&2; exit 2; }
+    mkdir -- "$work"
+    cd "$work"
+    test -n "${REA_VIDEO_ROOT:-}"
+    reader=$(realpath -e -- "$REA_VIDEO_ROOT/.venv/bin")/python
+    [[ -x $reader ]]
+    test "$(sha256sum <"$trials/cels-1/take/fills.bin" | cut -d' ' -f1)" = \
+        "$(jq -er '.cels.evidence.geometry_sha256' "$trials/pair/film.json")"
+    "$root/rea" cel-svg "$trials/cels-1/take" 213 -o flight.svg
+    uv run --offline --no-config --no-project --python "$reader" python -IB \
+        "$base/checks/report.py" "$trials/pair" "$work/flight.svg" "$work/film"
+    "$root/rea" direct "$base/../friendship/source" --build-to "$work/sound"
+    unshare --user --map-current-user --net ./sound --mix >lamp-mix.json
+    jq -e '.passed and .frames==1225600 and .sample_rate==48000' lamp-mix.json >/dev/null
+    mv foley.wav film/lamps.wav
+    cp "$base/../llm/source/fonts/Body600.ttf" film/Body600.ttf
+    cp /usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf film/Mono.ttf
+    "$root/rea" direct "$base/source" --test
+    "$root/rea" direct "$base/source" --lint
+    "$root/rea" direct "$base/source" --build-to "$work/projector"
+    mkdir proof
+    for item in source.mp4 video.mp4 cels.mp4 race.json detail.json lamps.wav Body600.ttf Mono.ttf; do
+        ln "film/$item" "proof/$item"
+    done
+    for mode in film proof; do
+        (
+            cd "$mode"
+            export REA_JUMP=$mode
+            frames=1860
+            samples=1488000
+            if [[ $mode == proof ]]; then frames=766; samples=1225600; fi
+            jq -e '.rehearsal==false' race.json >/dev/null
+            unshare --user --map-current-user --net ../projector --mix >mix.json
+            jq -e --argjson count "$samples" '.passed and .finite and .frames==$count and
+                .sample_rate==48000 and .clipped_samples==0 and .click_count==0' mix.json >/dev/null
+            unshare --user --map-current-user --net ../projector --size 3840x2160 --shutter-samples 4 \
+                --shutter-kernel box --shutter-deg 120 --lint --json >lint.json
+            jq -e --argjson count "$frames" '.clean and .frames==$count and .findings.total==0' lint.json >/dev/null
+            sha256sum ../projector race.json detail.json Body600.ttf Mono.ttf source.mp4 video.mp4 cels.mp4 \
+                lamps.wav foley.wav lint.json mix.json >sealed.sha256
+        )
+    done
+    cd film
+    REA_JUMP=cover unshare --user --map-current-user --net ../projector --size 3840x2160 \
+        --shutter-samples 4 --shutter-kernel box --shutter-deg 120 --stills cover --at f0
+    echo "Prepared the film and proof"
+    exit 0
+fi
+if [[ $# == 2 && ( $1 == film || $1 == proof ) ]]; then
+    export REA_JUMP=$1
+    cd -P -- "$2/$1"
+    test ! -e image.mp4
+    sha256sum --check --quiet sealed.sha256
+    jq -e '.rehearsal==false' race.json >/dev/null
+    unshare --user --map-current-user --net /usr/bin/time -o render.json \
+        -f '{"elapsed_s":%e,"user_s":%U,"sys_s":%S,"max_rss_kib":%M,"exit":%x}' \
+        ../projector --size 3840x2160 --shutter-samples 4 --shutter-kernel box --shutter-deg 120 \
+        --no-audio --backend ffmpeg --crf 13 --render image.mp4
+    sha256sum --check --quiet sealed.sha256
+    sha256sum image.mp4 render.json >silent.sha256
+    exit 0
+fi
+if [[ $# == 3 && $1 == package ]]; then
+    exec "$base/checks/package" "$2" "$3"
+fi
+usage >&2
+exit 2

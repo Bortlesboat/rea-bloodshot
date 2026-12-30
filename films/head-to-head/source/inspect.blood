@@ -1,0 +1,80 @@
+namespace film
+
+// The selected 128x96 patch is read from the real frame-213 SVG, before
+// video encoding. Each square has the paint of one 2x2 part of that crop.
+priv fn voxel_point(x:f64,y:f64,z:f64,spin:f64,tilt:f64)->P {
+    let ax=cos(spin)*x+sin(spin)*z
+    let depth=cos(spin)*z-sin(spin)*x
+    let ay=cos(tilt)*y-sin(tilt)*depth
+    let az=cos(tilt)*depth+sin(tilt)*y
+    let lens=1490.0/(1490.0-az)
+    xy(1410.0+ax*lens,587.0+ay*lens)
+}
+
+priv fn lump(mut g:Glass,x:f64,y:f64,l:f64,depth:f64,ink:u32,yaw:f64,tilt:f64,thickness:f64) {
+    let a=voxel_point(x,y,depth,yaw,tilt)
+    let b=voxel_point(x+l,y,depth,yaw,tilt)
+    let d=voxel_point(x,y+l,depth,yaw,tilt)
+    let e=voxel_point(x+l,y+l,depth,yaw,tilt)
+    if thickness>0.08 {
+        let k=voxel_point(x,y+l,depth-thickness,yaw,tilt)
+        let p=voxel_point(x+l,y+l,depth-thickness,yaw,tilt)
+        let o=voxel_point(x,y,depth-thickness,yaw,tilt)
+        let rim=hue(0x334659)
+        let shadow=hue(0x172032)
+        let base=hue(0x597086)
+        g.quad(o,a,d,k,rim,base,base,rim)
+        g.quad(k,d,e,p,shadow,rim,rim,shadow)
+    }
+    let paint=hue(ink)
+    g.quad(a,b,e,d,paint,paint,paint,paint)
+}
+
+pub fn inside(mut g:Glass,c:Reel,t:f64) {
+    field(mut g,t+20.9,0.88)
+    mast(mut g,c,"INSIDE REA BLOODSHOT    /    CELS","FRAME 213    /    VECTOR FILLS")
+    ink(mut g,c,"Only changed tiles get redrawn.",80.0,191.0,81.0,0.0,PAPER,1.0)
+    bezel(mut g,80.0,292.0,740.0,610.0,ICE)
+    plate(mut g,c,2,213,80.0,292.0,740.0,610.0,1200.0,675.0,910.0)
+    let u=lift(t,0.24,1.96)
+    let ease=1.0-u
+    let spin=0.46*ease
+    let tilt=0.31*ease
+    let s=10.6+0.9*ease
+    let side=s-1.9*ease+0.04*u
+    let lift_z=0.77+0.23*cos(t*2.31)
+    // Orthogonal row order follows the projected depth of the slab.
+    for j in 0..48 {
+        for x in 0..64 {
+            let col=63-x
+            let p=j*64+col
+            let rgb=c.detail[p]
+            let h=(rgb&255u32).to_f64()+((rgb>>8)&255u32).to_f64()+((rgb>>16)&255u32).to_f64()
+            let z=165.0*(h/765.0-0.50)+38.0*hash(p.to_f64())+28.0*sin(0.14*col.to_f64()+5.1*t)
+            lump(mut g,(col.to_f64()-32.0)*s,(j.to_f64()-24.0)*s,side,z*ease*lift_z,rgb,spin,tilt,14.0*ease)
+        }
+    }
+}
+
+pub fn detail_labels(mut g:Glass,c:Reel,t:f64) {
+    let a=lift(t,0.0,0.24)
+    let s=740.0/910.0
+    let x=450.0+(1246.0-1200.0)*s
+    let y=597.0+(402.0-675.0)*s
+    let dx=x+128.0*s
+    let dy=y+96.0*s
+    for pad in 0..2 {
+        let col=if pad==0 {INK} else {MINT}
+        let w=if pad==0 {6.0} else {2.5}
+        g.line(xy(x,y),xy(dx,y),w,col,a)
+        g.line(xy(dx,y),xy(dx,dy),w,col,a)
+        g.line(xy(dx,dy),xy(x,dy),w,col,a)
+        g.line(xy(x,dy),xy(x,y),w,col,a)
+        g.line(xy(dx,(y+dy)*0.5),xy(847.0,(y+dy)*0.5),w,col,a)
+        g.line(xy(847.0,(y+dy)*0.5),xy(964.0,533.0),w,col,a)
+        g.line(xy(964.0,533.0),xy(1038.0,533.0),w,col,a)
+    }
+    let label="${tenth(c.stats.held)}% of tiles held between frames"
+    small(mut g,c,"128 x 96    /    MAGNIFIED",1412.0,906.0,22.0,0.5,MINT,1.0)
+    ink(mut g,c,label,960.0,1004.0,46.0,0.5,ICE,1.0)
+}

@@ -1,0 +1,263 @@
+namespace film
+
+// The film reads the checked report, both first attempts and the silent
+// reference. The hand-keyed 3D performance never enters this composition.
+pub const END:u64=1860
+pub const PROOF_END:u64=1532
+pub const ICE:u32=0x75e3ff
+pub const AZURE:u32=0x237aff
+pub const AMBER:u32=0xffab65
+pub const LIGHT:u32=0xb2c0d3
+pub const INK:u32=0x070b13
+pub const RULE:u32=0x303d52
+pub const FROST:u32=0xeaf7ff
+pub const MINT:u32=0xc6ff75
+
+pub fn stamp(f:u64)->u64 {bloodshot.frame_to_ns(f,bloodshot.Fps(60u32))}
+pub fn two(x:u64)->str {if x<10 {"0$x"} else {"$x"}}
+pub fn three(x:u64)->str {if x<100 {"0${two(x)}"} else {"$x"}}
+pub fn fixed(x:f64)->str {
+    let n=(x*100.0+0.000000001).round().to_u64()
+    "${n/100}.${two(n%100)}"
+}
+pub fn tenth(x:f64)->str {
+    let n=(x*10.0+0.000000001).round().to_u64()
+    "${n/10}.${n%10}"
+}
+pub fn four(x:f64)->str {
+    let n=(x*10000.0+0.000000001).round().to_u64()
+    "${n/10000}.${two(n/100%100)}${two(n%100)}"
+}
+pub fn accent(side:u64)->u32 {if side==0 {AMBER} else {ICE}}
+pub fn name(side:u64)->str {if side==0 {"Rea Video"} else {"Rea Bloodshot"}}
+pub fn repo(side:u64)->str {if side==0 {"JuneYaooo/rea-video"} else {"blooplabs-ai/rea-bloodshot"}}
+
+@derive(std.Json)
+pub struct Run {
+    pub revision:str
+    pub picture:str
+    pub times:Vec<f64>
+    pub median_s:f64
+    pub fit_s:f64
+    pub draw_s:f64
+    pub memory_gib:f64
+    pub mae:f64
+    pub ssim:f64
+    pub trace:Vec<f64>
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub schema:str
+    pub rehearsal:bool
+    pub input_sha256:str
+    pub runs:Vec<Run>
+    pub flags:Vec<Vec<u64>>
+    pub hits:Vec<u64>
+    pub extra:Vec<u64>
+    pub held:f64
+    pub cpu_count:u64
+    pub engine:str
+}
+
+pub struct Stock {pub plate:bloodshot.VideoPlate,pub dates:Vec<u64>}
+pub struct Reel {
+    pub proof:bool
+    pub cover:bool
+    pub body:Type
+    pub mono:Type
+    pub stats:Report
+    pub films:Vec<Stock>
+    pub detail:Vec<u32>
+    pub speed:f64
+    pub saved:f64
+    pub lower:f64
+    pub ceiling:f64
+}
+
+priv fn open_plate(file:str,mut handles:Vec<bloodshot.VideoSource>)->Stock
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    let source=bloodshot.VideoSource.open(file)?
+    let plate=source.plate()
+    let meta=source.info
+    handles.push_linear(move source)
+    let duration=stamp(PROOF_END).to_f64()
+    if meta.frame_count!=766 || (meta.duration_ns.to_f64()-duration).abs()>1.1 ||
+        meta.width!=3840u32 || meta.height!=2160u32 || meta.variable_rate {
+        fail bloodshot.err(.Verify,"expected 766 exposures at 3840x2160 in $file")
+    }
+    let dates=std.buf.filled<u64>(767,0)
+    let dest=std.buf.slice_mut<u64>(mut dates,0,767)
+    if bloodshot.Host.video_probe(file,mut dest)!=766 || (dates.get(0).to_f64()-duration).abs()>1.1 {
+        fail bloodshot.err(.Verify,"incomplete timestamps for $file")
+    }
+    let pts:Vec<u64>=[]
+    for i in 0..766 {
+        let t=dates.get(i+1)
+        if (t.to_f64()-stamp(2*i).to_f64()).abs()>1.1 {fail bloodshot.err(.Verify,"off-grid image $i in $file")}
+        pts.push(t)
+    }
+    Stock {plate,dates:move pts}
+}
+
+pub fn median4(a:Vec<f64>)->f64 {
+    let lo=std.num.min(std.num.min(a[0],a[1]),std.num.min(a[2],a[3]))
+    let hi=std.num.max(std.num.max(a[0],a[1]),std.num.max(a[2],a[3]))
+    (a[0]+a[1]+a[2]+a[3]-lo-hi)*0.5
+}
+
+priv fn verify_report(r:Report)->f64 fails {bloodshot.Error} {
+    if r.schema!="jump.v1" || r.runs.len()!=2 || r.input_sha256.len!=64 || r.engine.len!=40 ||
+        r.flags.len()!=3 || r.hits.len()!=3 || r.extra.len()!=3 || r.held<0.0 || r.held>100.0 || r.cpu_count!=4 {
+        fail bloodshot.err(.Verify,"requires a verified 4-core jump report")
+    }
+    let ceiling=1.0
+    for m in r.runs {
+        if m.trace.len()!=766 || m.ssim<0.0 || m.ssim>1.0 || m.revision.len!=40 || m.picture.len!=64 ||
+            m.times.len()!=4 || m.mae<=0.0 || m.fit_s<=0.0 || m.draw_s<=0.0 || m.memory_gib<=0.0 ||
+            m.median_s<=0.0 || (median4(m.times)-m.median_s).abs()>0.00001 {
+            fail bloodshot.err(.Verify,"missing four actual timings or wrong median")
+        }
+        let sum=0.0
+        for a in m.trace {
+            if a<0.0 || a>255.0 {fail bloodshot.err(.Verify,"invalid channel error")}
+            sum+=a
+            ceiling=std.num.max(ceiling,a)
+        }
+        if (sum/766.0-m.mae).abs()>0.000001 {fail bloodshot.err(.Verify,"error curve disagrees with label")}
+    }
+    for i in 0..3 {
+        if r.flags[i].len()!=89 {fail bloodshot.err(.Verify,"missing frame transitions")}
+        let hits=0u64
+        let extra=0u64
+        for j in 0..89 {
+            if r.flags[i][j]>1 {fail bloodshot.err(.Verify,"invalid motion mask")}
+            if r.flags[0][j]==1 {hits+=r.flags[i][j]} else {extra+=r.flags[i][j]}
+        }
+        if hits!=r.hits[i] || extra!=r.extra[i] {fail bloodshot.err(.Verify,"changed motion result")}
+    }
+    // The cut makes specific claims about the measured take. Refuse to
+    // reuse its headlines on a different result.
+    if r.hits[0]!=71 || r.hits[1]!=0 || r.hits[2]!=71 || r.extra[2]!=0 ||
+        r.runs[0].median_s<=r.runs[1].median_s || r.runs[0].mae<=r.runs[1].mae {
+        fail bloodshot.err(.Verify,"rewrite the titles for this result")
+    }
+    ceiling.ceil()
+}
+
+priv fn jitter(sample:bloodshot.Sample,stage:bloodshot.Stage)->P {
+    let n=stage.output.shutter_samples.to_u64()
+    if (n==4 || n==8) && stage.output.shutter_deg>0u16 {
+        for i in 0..n {
+            if stage.sample_shot.tap(sample.frame,i.to_u8(),stage.output)==sample.t_ns {
+                if i%4==0 {return xy(-0.125,-0.375)}
+                if i%4==1 {return xy(0.375,-0.125)}
+                if i%4==2 {return xy(-0.375,0.125)}
+                return xy(0.125,0.375)
+            }
+        }
+    }
+    xy(0.0,0.0)
+}
+
+impl bloodshot.Painter for Reel {
+    fn draw(c:Reel,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let style=v.style(ui.Style {bg:.Some(hue(INK))})
+        v.stack("film",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
+            stage.layered_tri_limit=.Some(32768)
+            let scale=stage.canvas.w.to_f64()/1920.0
+            let f=std.num.min(sample.frame,if c.proof {PROOF_END/2-1} else {END-1})
+            let t=sample.t_ns.to_f64()*0.000000001
+            let offset=jitter(sample,stage)
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+            let g=Glass {scale,sample_offset:offset,data:std.mem.take(mut stage.tris)}
+            g.data.reserve(32768)
+            edit(mut g,c,f,t)
+            if g.data.len()>32768 {stage.record_dropped(1)}
+            stage.tris=std.mem.take(mut g.data)
+            stage.layer_end(v)
+            if !g.pictures.is_empty() {
+                stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+                for p in g.pictures {stage.video_clipped(p.plate,p.t_ns,p.destination,p.mask,1.0,false)}
+                stage.layer_end(v)
+            }
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+            let top=Glass {scale,sample_offset:offset,data:std.mem.take(mut stage.tris)}
+            lettering(mut top,c,f,t)
+            if top.data.len()>32768 {stage.record_dropped(1)}
+            stage.tris=std.mem.take(mut top.data)
+            stage.layer_end(v)
+        }
+    }
+}
+
+pub fn cues()->Vec<u64> {[0,180,342,552,690,888,1068,1254,1410,1662]}
+priv fn play(mode:str)->u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+    std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    let kind=std.sys.Env.var("REA_JUMP") ?? "film"
+    let proof=kind=="proof"
+    let cover=kind=="cover"
+    if !proof && !cover && kind!="film" {fail bloodshot.err(.Cli,"select film, proof or cover")}
+    let raw=bloodshot.read_text_file("race.json")?
+    let r=std.json.decode<Report>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    let ceiling=verify_report(r)?
+    let speed=r.runs[0].median_s/r.runs[1].median_s
+    let saved=r.runs[0].median_s-r.runs[1].median_s
+    let lower=(1.0-r.runs[1].mae/r.runs[0].mae)*100.0
+    if mode=="--mix" {return design_sound(proof,1.0/speed)?}
+    let patch=bloodshot.read_text_file("detail.json")?
+    let cells=std.json.decode<Vec<u32>>(patch) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    if cells.len()!=3072 {fail bloodshot.err(.Verify,"expected a 64 by 48 rectangle sample")}
+    let handles=Vec.new_linear<bloodshot.VideoSource>()
+    defer {for s in move handles {s.close()}}
+    let films:Vec<Stock>=[]
+    for path in ["source.mp4","video.mp4","cels.mp4"] {films.push(open_plate(path,mut handles)?)}
+    let body=Type.load("Body600.ttf",16u8)?
+    let mono=Type.load("Mono.ttf",18u8)?
+    let rig=Reel {proof,cover,body:move body,mono:move mono,stats:move r,films:move films,detail:move cells,
+        speed,saved,lower,ceiling}
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
+        scale:.OneX,fps:if proof {bloodshot.Fps(30u32)} else {bloodshot.Fps(60u32)},shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(120u16)}
+    let seq=bloodshot.Seq.new()
+    let cuts:Vec<u64>=[]
+    let names=["The jump","Two Rex sessions","Time to first MP4","Speedup","Time and memory",
+        "Where the lamp moved","Error across the film","Inside a cel","The other six","The result"]
+    let starts=cues()
+    if cover || proof {let _=seq.beat(if cover {"Cover"} else {"Uncut automatic outputs"})}
+    else {
+        for i in 0..names.len() {
+            let t=stamp(starts[i])
+            seq.seek(t)
+            let _=seq.beat(names[i])
+            if i>0 {cuts.push(t)}
+        }
+    }
+    let stop=if proof {PROOF_END} else if cover {2u64} else {END}
+    seq.seek(stamp(stop))
+    let scene=bloodshot.Scene<Reel> {title:"The Jump Test",spec,duration_ns:stamp(stop),
+        tl:seq.compile_timeline()?,rig:move rig,cuts:move cuts,audio:[bloodshot.AudioClip.single("foley.wav")],auto_glide:false}
+    bloodshot.run_cli(scene)
+}
+pub fn main()->u8 {
+    provide {bloodshot.FilmHost} {
+        try {
+            let args=std.os.args()
+            let mode=if args.len()==1 {args[0].clone()} else {""}
+            play(mode)?
+        } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+    }
+}
+
+test "the four-run median uses the middle two readings in any order" {
+    assert median4([31.0,29.0,33.0,22.0])==30.0
+    assert median4([8.0,8.0,8.0,8.0])==8.0
+    assert fixed(15.137)=="15.14" && fixed(1.125)=="1.13"
+    assert tenth(4.156)=="4.2" && four(0.99894)=="0.9989"
+}
+test "the hook doubles 30 Hz frames and the proof uses the native clock" {
+    let starts=cues()
+    assert starts[1]==180 && PROOF_END==766*2 && stamp(END)==31000000000
+    assert stamp(PROOF_END)==bloodshot.frame_to_ns(766,bloodshot.Fps(30u32))
+    assert starts[6]-starts[5]==180
+    assert starts[9]-starts[8]==252
+}

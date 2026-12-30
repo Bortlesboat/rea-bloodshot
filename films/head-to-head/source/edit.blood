@@ -1,0 +1,102 @@
+namespace film
+
+// All motion close-ups share one viewport. Neither render is stretched,
+// interpolated or delayed relative to the other.
+priv fn landing(mut g:Glass,c:Reel,i:u64,t:f64,front:bool) {
+    let f=159+i
+    let u=lift(t,0.15,2.96)
+    let span=2080.0-98.0*u
+    if !front {
+        field(mut g,t,0.92)
+        for k in 0..2 {
+            let x=68.0+k.to_f64()*904.0
+            bezel(mut g,x,227.0,880.0,626.0,accent(k))
+            plate(mut g,c,k+1,f,x,227.0,880.0,626.0,1210.0,805.0,span)
+        }
+        return
+    }
+    let v=sweep(t,0.0,0.27)
+    small(mut g,c,"BLOOP LABS    /    THE JUMP TEST",72.0,60.0,23.0,0.0,LIGHT,1.0)
+    small(mut g,c,"STOCK VS CELS    /    MEDIAN TIME    /    F ${three(f)}",1848.0,60.0,23.0,1.0,LIGHT,1.0)
+    ink(mut g,c,"Only one jumps.",960.0,124.0+5.0*(1.0-v),105.0+5.0*v,0.5,FROST,0.93+0.07*v)
+    for k in 0..2 {
+        let x=68.0+k.to_f64()*904.0
+        run_label(mut g,c,k,x+37.0,930.0,51.0,1.0)
+        let m=c.stats.runs[k].median_s
+        ink(mut g,c,"${fixed(m)} s",x+842.0,930.0,63.0,1.0,FROST,1.0)
+        motion_strip(mut g,c,i,k+1,x+38.0,1016.0,804.0,accent(k))
+    }
+}
+
+priv fn motion_match(mut g:Glass,c:Reel,i:u64,t:f64) {
+    field(mut g,t,0.72)
+    mast(mut g,c,"MOTION    /    THE SAME CROP","FRAMES 159-248     /     30 FPS")
+    ink(mut g,c,"Did the motion match?",960.0,185.0,86.0,0.5,PAPER,1.0)
+    for k in 0..3 {
+        let x=80.0+k.to_f64()*596.0
+        let col=if k==0 {PAPER} else {accent(k-1)}
+        let label=if k==0 {"Source"} else {name(k-1)}
+        ink(mut g,c,label,x+284.0,295.0,47.0,0.5,col,1.0)
+        bezel(mut g,x,351.0,568.0,390.0,col)
+        plate(mut g,c,k,159+i,x,351.0,568.0,390.0,1210.0,800.0,2176.0)
+        motion_strip(mut g,c,i,k,x,786.0,568.0,col)
+        let total=if k==0 {"${c.stats.hits[0]} changes"} else {"${c.stats.hits[k]} / ${c.stats.hits[0]}"}
+        ink(mut g,c,total,x+284.0,881.0,74.0,0.5,col,1.0)
+    }
+    ink(mut g,c,"Frame changes in the lamp area that matched the source.",960.0,1008.0,39.0,0.5,LIGHT,1.0)
+}
+
+priv fn chorus(mut g:Glass,c:Reel,i:u64,t:f64) {
+    field(mut g,t,0.96)
+    mast(mut g,c,"AUTOMATIC OUTPUTS    /    FULL FRAME","SYNC     /     F ${three(354+i)}")
+    ink(mut g,c,"Then six more show up.",960.0,224.0,104.0,0.5,FROST,1.0)
+    for k in 0..2 {
+        let x=54.0+920.0*k.to_f64()
+        bezel(mut g,x,361.0,892.0,501.75,accent(k))
+        full(mut g,c,k+1,354+i,x,361.0,892.0)
+        stage_name(mut g,c,k,x+446.0,962.0,57.0,1.0)
+    }
+}
+
+priv fn compare_all(mut g:Glass,c:Reel,i:u64,t:f64) {
+    field(mut g,t,0.73)
+    mast(mut g,c,"BLOOP LABS    /    UNCUT AUTOMATIC OUTPUTS","4K INPUT    /    30 FPS    /    F ${three(i)}")
+    for k in 0..2 {
+        let x=960.0*k.to_f64()
+        let m=c.stats.runs[k]
+        stage_name(mut g,c,k,x+480.0,191.0,67.0,1.0)
+        g.flat(x,266.5,960.0,547.0,accent(k),0.80)
+        full(mut g,c,k+1,i,x,270.0,960.0)
+        small(mut g,c,if k==0 {"CODE-REMAKE"} else {"CELS  +  DRAW-CELS"},x+480.0,891.0,28.0,0.5,LIGHT,1.0)
+        ink(mut g,c,"${fixed(m.median_s)} s median",x+480.0,969.0,52.0,0.5,accent(k),1.0)
+    }
+    track(mut g,82.0,1041.0,1756.0,i.to_f64()/765.0,FROST)
+}
+
+pub fn edit(mut g:Glass,c:Reel,f:u64,t:f64) {
+    if c.cover {landing(mut g,c,54,1.8,false);return}
+    if c.proof {compare_all(mut g,c,f,t);return}
+    if f<180 {landing(mut g,c,f/2,t,false)}
+    else if f<342 {rex(mut g,c,t-3.0)}
+    else if f<552 {race(mut g,c,t-5.7)}
+    else if f<690 {chronometer(mut g,c,t-9.2,false)}
+    else if f<888 {split_times(mut g,c,t-11.5)}
+    else if f<1068 {motion_match(mut g,c,(f-888)/2,t-14.8)}
+    else if f<1254 {deviation(mut g,c,t-17.8)}
+    else if f<1410 {inside(mut g,c,t-20.9)}
+    else if f<1662 {chorus(mut g,c,(f-1410)/2,t-23.5)}
+    else {chronometer(mut g,c,t-27.7,true)}
+}
+
+pub fn lettering(mut g:Glass,c:Reel,f:u64,t:f64) {
+    if c.cover {landing(mut g,c,54,1.8,true)}
+    else if !c.proof {
+        if f<180 {landing(mut g,c,f/2,t,true)}
+        if f>=1254 && f<1410 {detail_labels(mut g,c,t-20.9)}
+        if f>=1832 {g.flat(-1.0,-1.0,1922.0,1082.0,0x020306,lift(t,30.55,30.992))}
+    }
+    if c.stats.rehearsal {
+        g.flat(0.0,0.0,275.0,32.0,0x880020,1.0)
+        small(mut g,c,"LAYOUT TEST",137.5,16.0,18.0,0.5,PAPER,1.0)
+    }
+}

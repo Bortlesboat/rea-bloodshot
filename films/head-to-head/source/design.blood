@@ -1,0 +1,131 @@
+namespace film
+
+pub fn ink(mut g:Glass,c:Reel,s:str,x:f64,y:f64,pt:f64,align:f64,col:u32,alpha:f64) {
+    g.text(c.body,s,x,y,pt,-0.041*pt,align,col,alpha)
+}
+pub fn small(mut g:Glass,c:Reel,s:str,x:f64,y:f64,pt:f64,align:f64,col:u32,alpha:f64) {
+    g.text(c.mono,s,x,y,pt,0.034*pt,align,col,alpha)
+}
+pub fn key(mut g:Glass,x:f64,y:f64,size:f64,col:u32,a:f64) {
+    let h=size*0.5
+    for i in 0..3 {
+        let dx=x+i.to_f64()*size*0.35
+        g.line(xy(dx-h*0.37,y+h),xy(dx+h*0.37,y-h),size*0.205,col,(0.4+0.3*i.to_f64())*a)
+    }
+}
+
+pub fn field(mut g:Glass,t:f64,level:f64) {
+    g.flat(-1.0,-1.0,1922.0,1082.0,INK,1.0)
+    let a=hue(0x070b13)
+    let b=hue(0x0b1524)
+    let d=hue(0x030509)
+    g.quad(xy(-2.0,-2.0),xy(1922.0,-2.0),xy(1922.0,1082.0),xy(-2.0,1082.0),a,b,a,d)
+    g.glow(1615.0+190.0*sin(0.55*t),625.0+341.0*cos(0.56*t),1307.0,877.0,0x0d4eac,level*0.48)
+    g.glow(320.0+340.0*sin(0.32*t),345.0+500.0*sin(0.49*t),988.0,788.0,0x842d0b,level*0.265)
+    // The low contrast drafting grid makes movement on the lens visible.
+    for i in 0..13 {
+        let x=80.0+146.666667*i.to_f64()
+        g.flat(x,0.0,0.85,1080.0,0x576881,0.113*level)
+    }
+    for i in 0..8 {
+        let y=27.0+146.666667*i.to_f64()
+        g.flat(0.0,y,1920.0,0.85,0x576881,0.11*level)
+    }
+    for i in 0..96 {
+        let k=i.to_f64()
+        let y=1080.0*hash(k*6.88+4.2)+5.0*cos(0.2*t+k)
+        let x=1920.0*hash(k*3.57+1.15)+3.1*sin(t+k)
+        g.flat(x,y,2.0,2.0,PAPER,(0.08+hash(k)*0.21)*level)
+    }
+}
+
+pub fn mast(mut g:Glass,c:Reel,label:str,detail:str) {
+    key(mut g,87.0,62.0,23.0,ICE,1.0)
+    small(mut g,c,label,136.0,62.0,23.0,0.0,LIGHT,1.0)
+    small(mut g,c,detail,1840.0,62.0,23.0,1.0,FROST,0.95)
+    g.flat(80.0,100.0,1760.0,1.25,RULE,1.0)
+}
+
+pub fn stage_name(mut g:Glass,c:Reel,side:u64,x:f64,y:f64,size:f64,a:f64) {
+    let title=name(side)
+    let w=c.body.measure(title,size,-0.041*size)
+    let color=accent(side)
+    let loc=x-w*0.5-size*0.25
+    g.disc(loc,y,size*0.136,size*0.136,color,a,false)
+    g.glow(loc,y,size*0.48,size*0.48,color,0.28*a)
+    ink(mut g,c,title,x+size*0.17,y,size,0.5,color,a)
+}
+
+pub fn marker(mut g:Glass,x:f64,y:f64,tint:u32) {
+    g.glow(x,y,58.0,34.0,tint,0.63)
+    g.disc(x,y,7.0,7.0,tint,1.0,false)
+    g.disc(x,y,3.0,3.0,PAPER,1.0,false)
+}
+
+pub fn track(mut g:Glass,x:f64,y:f64,w:f64,u:f64,col:u32) {
+    let pos=x+w*limit(u)
+    g.flat(x,y-1.0,w,2.0,RULE,1.0)
+    g.flat(x,y-1.6,pos-x,3.2,col,0.88)
+    for i in 0..41 {
+        let dx=x+w*i.to_f64()/40.0
+        let h=if i%5==0 {11.0} else {4.0}
+        g.flat(dx-0.8,y-h,1.6,2.0*h,if dx<=pos {col} else {SILT},0.67)
+    }
+    marker(mut g,pos,y,col)
+}
+
+pub fn bezel(mut g:Glass,x:f64,y:f64,w:f64,h:f64,clr:u32) {
+    g.flat(x-3.0,y-3.0,w+6.0,h+6.0,clr,0.24)
+    for i in 0..4 {
+        let sx=if i%2==0 {1.0} else { -1.0 }
+        let sy=if i<2 {1.0} else { -1.0 }
+        let p=xy(x+0.5*(1.0-sx)*w-5.0*sx,y+0.5*(1.0-sy)*h-5.0*sy)
+        g.line(p,xy(p.x+sx*30.0,p.y),3.0,clr,1.0)
+        g.line(p,xy(p.x,p.y+sy*30.0),3.0,clr,1.0)
+    }
+}
+
+priv fn rect(x:f64,y:f64,w:f64,h:f64,s:f64)->ui.Rect {
+    ui.Rect.new((x*s).to_f32(),(y*s).to_f32(),(w*s).to_f32(),(h*s).to_f32())
+}
+
+// Show precisely the same region of all sources. Center coordinates and
+// horizontal coverage are in the 3840x2160 input grid.
+pub fn plate(mut g:Glass,c:Reel,slot:u64,i:u64,x:f64,y:f64,w:f64,h:f64,cx:f64,cy:f64,span:f64) {
+    let ratio=w/span
+    let dst=rect(x+0.5*w-cx*ratio,y+0.5*h-cy*ratio,3840.0*ratio,2160.0*ratio,g.scale)
+    g.present(c.films[slot],std.num.min(i,765u64),dst,rect(x,y,w,h,g.scale))
+}
+
+pub fn full(mut g:Glass,c:Reel,slot:u64,i:u64,x:f64,y:f64,w:f64) {
+    plate(mut g,c,slot,i,x,y,w,w*0.5625,1920.0,1080.0,3840.0)
+}
+
+pub fn spline(mut g:Glass,x:f64,y:f64,r:f64,start:f64,angle:f64,size:f64,col:u32,a:f64) {
+    let last=xy(x+r*cos(start),y+r*sin(start))
+    let n=std.num.max(8u64,(r*angle.abs()/10.0).ceil().to_u64())
+    for j in 0..n {
+        let b=start+angle*(j+1).to_f64()/n.to_f64()
+        let p=xy(x+r*cos(b),y+r*sin(b))
+        g.line(last,p,size,col,a)
+        last=p
+    }
+}
+
+pub fn run_label(mut g:Glass,c:Reel,side:u64,x:f64,y:f64,size:f64,alpha:f64) {
+    let col=accent(side)
+    g.flat(x,y-0.34*size,6.0,0.68*size,col,alpha)
+    ink(mut g,c,name(side),x+24.0,y,size,0.0,col,alpha)
+}
+
+pub fn motion_strip(mut g:Glass,c:Reel,i:u64,k:u64,x:f64,y:f64,w:f64,color:u32) {
+    for j in 0..89 {
+        let yes=c.stats.flags[k][j]==1
+        let h=if yes {24.0} else {7.0}
+        let a=if j<i {1.0} else {0.21}
+        g.flat(x+j.to_f64()*w/89.0,y-0.5*h,w/89.0-1.4,h,if yes {color} else {SILT},a)
+    }
+    let dx=x+i.to_f64()*w/89.0
+    g.glow(dx,y,42.0,36.0,color,0.43)
+    g.flat(dx-1.1,y-18.0,2.2,36.0,PAPER,1.0)
+}

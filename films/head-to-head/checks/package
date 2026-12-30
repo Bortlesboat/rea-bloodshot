@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Video is made in Bloodshot. The join copies each UHD video stream as-is.
+set -Eeuo pipefail
+umask 077
+here=$(cd -P -- "$(dirname -- "$0")" && pwd)
+root=$(cd -P -- "$here/../../.." && pwd)
+. "$root/scripts/environment"
+work=$(realpath -e -- "$1")
+mkdir -- "$2"
+delivery=$(realpath -e -- "$2")
+checks="$delivery/Verification"
+mkdir "$checks"
+ff=(ffmpeg -nostdin -v error -xerror -n)
+copy_video() {
+    local movie=$1 audio=$2 output=$3
+    "${ff[@]}" -i "$movie" -i "$audio" -map 0:v:0 -map 1:a:0 -map_metadata -1 \
+        -c:v copy -c:a aac -b:a 256k -ar 48000 -ac 2 -movflags +faststart \
+        -video_track_timescale 48000 -movie_timescale 48000 "$output"
+    cmp <("${ff[@]}" -i "$movie" -map 0:v:0 -c copy -f streamhash -hash SHA256 -) \
+        <("${ff[@]}" -i "$output" -map 0:v:0 -c copy -f streamhash -hash SHA256 -)
+}
+check() {
+    local path=$1 size=$2 fps=$3 count=$4
+    local name
+    name=$(basename "$path" .mp4)
+    ffprobe -v error -protocol_whitelist file -show_streams -of json "$path" >"$checks/$name.streams.json"
+    jq -e --argjson rate "$fps" --argjson n "$count" --argjson w "$size" '
+        (.streams|length)==2 and all(.streams[]; .start_pts==0 and .time_base=="1/48000" and
+            .duration_ts*$rate==($n*48000)) and
+        (.streams[0]|.codec_name=="h264" and .pix_fmt=="yuv420p" and .width==$w and .height*16==$w*9 and
+            (.nb_frames|tonumber)==$n and .avg_frame_rate=="\($rate)/1" and
+            .color_space=="bt709" and .color_transfer=="bt709" and .color_primaries=="bt709") and
+        (.streams[1]|.codec_name=="aac" and .sample_rate=="48000" and .channels==2)
+    ' "$checks/$name.streams.json" >/dev/null
+    ffprobe -v error -select_streams v:0 -show_packets -show_entries packet=pts,duration -of json "$path" |
+        jq -e --argjson n "$count" --argjson r "$fps" '
+            (.packets|sort_by(.pts)) as $p | ($p|length)==$n and
+            all(range($n); . as $i | $p[$i].pts*$r==$i*48000 and $p[$i].duration*$r==48000)' >/dev/null
+    "$root/rea" audit "$path" --sound >"$checks/$name.audit.json"
+    jq -e --argjson n "$count" '.passed and .picture.frames==$n and .audio.passed and
+        .audio.clipped_samples==0 and .audio.click_count==0' "$checks/$name.audit.json" >/dev/null
+    printf 'Checked %s, %d frames at %d fps\n' "$name" "$count" "$fps"
+}
+for kind in film proof; do
+    cd "$work/$kind"
+    sha256sum -c --quiet sealed.sha256
+    sha256sum -c --quiet silent.sha256
+    jq -e '.rehearsal==false' race.json >/dev/null
+    cp mix.json "$checks/$kind.mix.json"
+    cp lint.json "$checks/$kind.lint.json"
+    cp render.json "$checks/$kind.render.json"
+done
+cd "$work/film"
+for item in comparison race runs clocks motion detail-proof video-frames cels-frames; do
+    cp "$item.json" "$checks/$item.json"
+done
+cp cover/f0.png "$delivery/Cover.png"
+cp ../flight.svg "$delivery/Flight.svg"
+film="$delivery/The-Jump-Test-4K.mp4"
+hd="$delivery/The-Jump-Test-1080p.mp4"
+proof="$delivery/Uncut-Comparison-4K.mp4"
+clip="$delivery/Rea-Bloodshot-Cels-4K.mp4"
+copy_video image.mp4 foley.wav "$film"
+copy_video ../proof/image.mp4 ../proof/foley.wav "$proof"
+copy_video cels.mp4 lamps.wav "$clip"
+"${ff[@]}" -i "$film" -map 0:v:0 -map 0:a:0 -c:a copy -c:v libx264 -crf 15 -preset medium \
+    -vf 'scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int:in_color_matrix=bt709:out_color_matrix=bt709' \
+    -colorspace bt709 -color_primaries bt709 -color_trc bt709 -pix_fmt yuv420p \
+    -movie_timescale 48000 -video_track_timescale 48000 -movflags +faststart "$hd"
+cmp <("${ff[@]}" -i "$film" -map 0:a:0 -c copy -f streamhash -hash SHA256 -) \
+    <("${ff[@]}" -i "$hd" -map 0:a:0 -c copy -f streamhash -hash SHA256 -)
+check "$film" 3840 60 1860
+check "$hd" 1920 60 1860
+check "$proof" 3840 30 766
+check "$clip" 3840 30 766
+cd "$delivery"
+sha256sum -- *.mp4 *.png *.svg Verification/*.json >SHA256SUMS
+sha256sum --check --quiet SHA256SUMS
