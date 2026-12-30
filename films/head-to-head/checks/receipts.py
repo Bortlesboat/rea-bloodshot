@@ -10,6 +10,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+# This first experiment completed on the pin in effect at its launch.
+# Later trials use the current pin. Never combine the two timing series.
+ARCHIVE = {"049ab2fb9a0ec6d42dfe292842b1330227986070": "bff3b01c24acaa8564f964c62149c5c6db4de633"}
 CHECK = runpy.run_path(str(ROOT / "tests/paired_summary.py"))
 need, digest, save = [CHECK[k] for k in ("need", "digest", "save")]
 
@@ -62,7 +65,8 @@ def verify(folder):
     for key in "cpus", "cpu_model", "engine", "harness":
         need(anchor[key] == table[key], f"environment changed {key}")
     need(table["ffmpeg_sha256"] == anchor["ffmpeg"] and table["stock"] == anchor["revision"], "wrong versions")
-    need(table["engine"] == (ROOT / "scripts/BLOODSHOT_REV").read_text().strip(), "wrong engine pin")
+    pin = ARCHIVE.get(anchor["harness"], (ROOT / "scripts/BLOODSHOT_REV").read_text().strip())
+    need(table["engine"] == pin, "wrong engine pin")
     with (folder / "frames.csv").open() as file:
         frames = list(csv.DictReader(file))
     need([int(x["frame"]) for x in frames] == list(range(766)), "expected 766 comparisons")
@@ -108,6 +112,7 @@ def verify(folder):
              "motion result changed")
         close(sum(track["sum_abs_luma_difference"]) / (90 * 864 * 1440),
               jump["mean_abs_luma_error"][name], "wrong regional error")
+    need(set(control) == {"video", "bloodshot"}, "missing control run")
     for side, entry in control.items():
         need(entry["tool"] == side and entry["clean"] and entry["status"] == "complete" and not entry["code_label"],
              "invalid control run")
@@ -126,7 +131,9 @@ def verify(folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", nargs="?", type=Path, default=HERE.parent / "evidence")
+    evidence = HERE.parent / "evidence"
+    default = evidence if (evidence / "comparison.json").exists() else evidence / "first"
+    parser.add_argument("directory", nargs="?", type=Path, default=default)
     parser.add_argument("--film", type=Path)
     parser.add_argument("--diagnostics", type=Path)
     args = parser.parse_args()
@@ -135,3 +142,16 @@ if __name__ == "__main__":
             parser.error("provide both evidence inputs")
         build(args)
     verify(args.directory)
+    archive = args.directory / "first"
+    if archive.exists():
+        verify(archive)
+        old = read(archive / "comparison.json")
+        new = read(args.directory / "comparison.json")
+        need(old["harness"] in ARCHIVE and new["harness"] != old["harness"], "wrong experiment order")
+        for key in "cpus", "cpu_model", "ffmpeg_sha256", "input_sha256", "stock":
+            need(old[key] == new[key], f"replication changed {key}")
+        for key in "video", "cels":
+            need(old["runs"][key]["sha256"] == new["runs"][key]["sha256"], f"changed {key} output")
+        need((archive / "frames.csv").read_bytes() == (args.directory / "frames.csv").read_bytes(),
+             "different frame measurements")
+        print("PASS  Both revisions produced identical first renders and per-frame scores")

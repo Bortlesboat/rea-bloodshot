@@ -48,14 +48,33 @@ priv fn motion_match(mut g:Glass,c:Reel,i:u64,t:f64) {
 
 priv fn chorus(mut g:Glass,c:Reel,i:u64,t:f64) {
     field(mut g,t,0.96)
-    mast(mut g,c,"AUTOMATIC OUTPUTS    /    FULL FRAME","SYNC     /     F ${three(354+i)}")
+    mast(mut g,c,"AUTOMATIC OUTPUTS    /    FULL FRAME","SYNC     /     F ${three(ENTRY+i)}")
     ink(mut g,c,"Then six more show up.",960.0,224.0,104.0,0.5,FROST,1.0)
     for k in 0..2 {
         let x=54.0+920.0*k.to_f64()
         bezel(mut g,x,361.0,892.0,501.75,accent(k))
-        full(mut g,c,k+1,354+i,x,361.0,892.0)
+        full(mut g,c,k+1,ENTRY+i,x,361.0,892.0)
         stage_name(mut g,c,k,x+446.0,962.0,57.0,1.0)
     }
+}
+
+// Hold the stock trace's actual highest-error frame. Both pictures and the
+// reference share an unscaled aspect ratio and one input index.
+priv fn lights(mut g:Glass,c:Reel,t:f64) {
+    field(mut g,t,0.46)
+    mast(mut g,c,"REA VIDEO    /    PEAK ERROR","STILL    /    FRAME $PEAK")
+    ink(mut g,c,"Lights out.",960.0,193.0,111.0,0.5,PAPER,1.0)
+    for k in 0..3 {
+        let x=80.0+k.to_f64()*596.0
+        let col=if k==0 {PAPER} else {accent(k-1)}
+        let label=if k==0 {"Source"} else {name(k-1)}
+        ink(mut g,c,label,x+284.0,330.0,48.0,0.5,col,1.0)
+        bezel(mut g,x,396.0,568.0,319.5,col)
+        full(mut g,c,k,PEAK,x,396.0,568.0)
+        let score=if k==0 {"Reference"} else {fixed(c.stats.runs[k-1].trace[PEAK])}
+        ink(mut g,c,score,x+284.0,841.0,if k==0 {54.0} else {93.0},0.5,col,1.0)
+    }
+    ink(mut g,c,"Frame error   /   Lower is better",960.0,984.0,38.0,0.5,LIGHT,1.0)
 }
 
 priv fn compare_all(mut g:Glass,c:Reel,i:u64,t:f64) {
@@ -84,7 +103,8 @@ pub fn edit(mut g:Glass,c:Reel,f:u64,t:f64) {
     else if f<1068 {motion_match(mut g,c,(f-888)/2,t-14.8)}
     else if f<1254 {deviation(mut g,c,t-17.8)}
     else if f<1410 {inside(mut g,c,t-20.9)}
-    else if f<1662 {chorus(mut g,c,(f-1410)/2,t-23.5)}
+    else if f<LIGHTS {chorus(mut g,c,(f-1410)/2,t-23.5)}
+    else if f<1662 {lights(mut g,c,t-26.1)}
     else {chronometer(mut g,c,t-27.7,true)}
 }
 

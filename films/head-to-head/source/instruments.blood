@@ -106,10 +106,27 @@ pub fn deviation(mut g:Glass,c:Reel,t:f64) {
         ink(mut g,c,"${fixed(r.mae)}",1345.0,by+105.0,108.0,0.0,PAPER,1.0)
         small(mut g,c,"SSIM   ${four(r.ssim)}",1352.0,by+199.0,27.0,0.0,LIGHT,1.0)
     }
+    if q>=PEAK {
+        let px=x+w*PEAK.to_f64()/765.0
+        let py=y-dy*c.stats.runs[0].trace[PEAK].sqrt()
+        small(mut g,c,"F $PEAK",px,py-46.0,24.0,0.5,AMBER,1.0)
+        g.disc(px,py,5.0,5.0,AMBER,1.0,false)
+    }
     g.flat(1262.0,337.0,1.1,536.0,RULE,1.0)
     small(mut g,c,"FRAME 000",x,y+44.0,22.0,0.0,LIGHT,1.0)
     small(mut g,c,"SQRT SCALE",x+w/2.0,y+44.0,20.0,0.5,LIGHT,0.95)
     small(mut g,c,"FRAME 765",x+w,y+44.0,22.0,1.0,LIGHT,1.0)
     g.flat(80.0,931.0,1760.0,1.4,RULE,1.0)
-    ink(mut g,c,"Average channel difference from the source. Lower is better.",960.0,1002.0,38.0,0.5,LIGHT,1.0)
+    let low=0u64
+    let tie=0u64
+    let high=0u64
+    for i in 0..766 {
+        let first=c.stats.runs[0].trace[i]
+        let second=c.stats.runs[1].trace[i]
+        if second<first {low+=1} else if second>first {high+=1} else {tie+=1}
+    }
+    ink(mut g,c,"Bloodshot error by frame",82.0,1000.0,43.0,0.0,LIGHT,1.0)
+    ink(mut g,c,"$low lower",969.0,1000.0,53.0,0.5,ICE,1.0)
+    ink(mut g,c,"$tie tied",1342.0,1000.0,53.0,0.5,PAPER,1.0)
+    ink(mut g,c,"$high higher",1828.0,1000.0,53.0,1.0,PAPER,1.0)
 }

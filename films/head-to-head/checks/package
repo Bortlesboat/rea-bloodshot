@@ -5,6 +5,8 @@ umask 077
 here=$(cd -P -- "$(dirname -- "$0")" && pwd)
 root=$(cd -P -- "$here/../../.." && pwd)
 . "$root/scripts/environment"
+reader=$(realpath -e -- "${REA_VIDEO_ROOT:?Set REA_VIDEO_ROOT to the verified Rea Video checkout}/.venv/bin")/python
+[[ -x $reader ]]
 work=$(realpath -e -- "$1")
 mkdir -- "$2"
 delivery=$(realpath -e -- "$2")
@@ -56,6 +58,7 @@ for item in comparison race runs clocks motion detail-proof video-frames cels-fr
 done
 cp cover/f0.png "$delivery/Cover.png"
 cp ../flight.svg "$delivery/Flight.svg"
+cp ../First-Renders.zip ../Cels-Project.zip "$delivery/"
 film="$delivery/The-Jump-Test-4K.mp4"
 hd="$delivery/The-Jump-Test-1080p.mp4"
 proof="$delivery/Uncut-Comparison-4K.mp4"
@@ -73,6 +76,11 @@ check "$film" 3840 60 1860
 check "$hd" 1920 60 1860
 check "$proof" 3840 30 766
 check "$clip" 3840 30 766
+uv run --offline --no-config --no-project --python "$reader" python -IB \
+    "$here/alignment.py" "$work/film" "$proof" >"$checks/panels.json"
+uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
+    "$here/view.py" "$work/film" "$delivery/Compare.html"
+sha256sum --check --quiet sealed.sha256
 cd "$delivery"
-sha256sum -- *.mp4 *.png *.svg Verification/*.json >SHA256SUMS
+sha256sum -- *.mp4 *.png *.svg *.html *.zip Verification/*.json >SHA256SUMS
 sha256sum --check --quiet SHA256SUMS

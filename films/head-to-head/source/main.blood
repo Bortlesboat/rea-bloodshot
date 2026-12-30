@@ -3,6 +3,9 @@ namespace film
 // The film reads the checked report, both first attempts and the silent
 // reference. The hand-keyed 3D performance never enters this composition.
 pub const END:u64=1860
+pub const ENTRY:u64=366
+pub const LIGHTS:u64=1566
+pub const PEAK:u64=698
 pub const PROOF_END:u64=1532
 pub const ICE:u32=0x75e3ff
 pub const AZURE:u32=0x237aff
@@ -142,6 +145,9 @@ priv fn verify_report(r:Report)->f64 fails {bloodshot.Error} {
         r.runs[0].median_s<=r.runs[1].median_s || r.runs[0].mae<=r.runs[1].mae {
         fail bloodshot.err(.Verify,"rewrite the titles for this result")
     }
+    for metric in r.runs[0].trace {
+        if metric>r.runs[0].trace[PEAK] {fail bloodshot.err(.Verify,"stock peak moved")}
+    }
     ceiling.ceil()
 }
 
@@ -191,7 +197,7 @@ impl bloodshot.Painter for Reel {
     }
 }
 
-pub fn cues()->Vec<u64> {[0,180,342,552,690,888,1068,1254,1410,1662]}
+pub fn cues()->Vec<u64> {[0,180,342,552,690,888,1068,1254,1410,LIGHTS,1662]}
 priv fn play(mode:str)->u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
     std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
     let kind=std.sys.Env.var("REA_JUMP") ?? "film"
@@ -221,7 +227,7 @@ priv fn play(mode:str)->u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sy
     let seq=bloodshot.Seq.new()
     let cuts:Vec<u64>=[]
     let names=["The jump","Two Rex sessions","Time to first MP4","Speedup","Time and memory",
-        "Where the lamp moved","Error across the film","Inside a cel","The other six","The result"]
+        "Where the lamp moved","Error across the film","Inside a cel","The other six","Lights out","The result"]
     let starts=cues()
     if cover || proof {let _=seq.beat(if cover {"Cover"} else {"Uncut automatic outputs"})}
     else {
@@ -259,5 +265,7 @@ test "the hook doubles 30 Hz frames and the proof uses the native clock" {
     assert starts[1]==180 && PROOF_END==766*2 && stamp(END)==31000000000
     assert stamp(PROOF_END)==bloodshot.frame_to_ns(766,bloodshot.Fps(30u32))
     assert starts[6]-starts[5]==180
-    assert starts[9]-starts[8]==252
+    assert starts[9]-starts[8]==156
+    assert starts[10]-starts[9]==96
+    assert ENTRY+(LIGHTS-1410)/2==444
 }

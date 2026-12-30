@@ -1,0 +1,963 @@
+{
+  "auto-video": {
+    "schema": "paired.v3",
+    "tool": "video",
+    "revision": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "9847732aabe01665e9e2c9b875cef3682cb1b1f0aab0bea418c0c0fdcd557934",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643154552548432",
+    "end_ns": "1798643290822938353",
+    "steps": [
+      {
+        "elapsed_s": 32.61,
+        "user_s": 86.71,
+        "sys_s": 7.21,
+        "max_rss_kib": 305020,
+        "exit": 0,
+        "stage": "decompose",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "decompose",
+          "<input>",
+          "-o",
+          "<run>/take",
+          "--no-vlm",
+          "--no-whole",
+          "--no-survey",
+          "--no-moments",
+          "--no-ocr",
+          "--no-packaging",
+          "--no-stems",
+          "--no-asr",
+          "--no-speakers"
+        ]
+      },
+      {
+        "elapsed_s": 103.56,
+        "user_s": 148.55,
+        "sys_s": 47.79,
+        "max_rss_kib": 2018076,
+        "exit": 0,
+        "stage": "code-remake",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "code-remake",
+          "<run>/take",
+          "--reset",
+          "--no-compare"
+        ]
+      }
+    ],
+    "elapsed_s": 136.17000000000002,
+    "max_rss_kib": 2018076,
+    "picture": "take/code/remake.mp4",
+    "bytes": 2353896,
+    "picture_sha256": "d287f593e83d031c7ead24ba7b0efcb56eec0a2a82ffff94506f200318dbab38",
+    "evidence": {
+      "labels": [
+        "cg_3d",
+        "code_render",
+        "code_render",
+        "code_render"
+      ],
+      "shots": 4,
+      "draw": [
+        "cutout",
+        "cutout",
+        "cutout"
+      ],
+      "size": [
+        3840,
+        2160
+      ]
+    }
+  },
+  "warm-video": {
+    "schema": "paired.v3",
+    "tool": "video",
+    "revision": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "9847732aabe01665e9e2c9b875cef3682cb1b1f0aab0bea418c0c0fdcd557934",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643297859211712",
+    "end_ns": "1798643429334972487",
+    "steps": [
+      {
+        "elapsed_s": 28.12,
+        "user_s": 85.94,
+        "sys_s": 6.59,
+        "max_rss_kib": 305028,
+        "exit": 0,
+        "stage": "decompose",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "decompose",
+          "<input>",
+          "-o",
+          "<run>/take",
+          "--no-vlm",
+          "--no-whole",
+          "--no-survey",
+          "--no-moments",
+          "--no-ocr",
+          "--no-packaging",
+          "--no-stems",
+          "--no-asr",
+          "--no-speakers"
+        ]
+      },
+      {
+        "elapsed_s": 103.26,
+        "user_s": 150.39,
+        "sys_s": 48.77,
+        "max_rss_kib": 2016260,
+        "exit": 0,
+        "stage": "code-remake",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "code-remake",
+          "<run>/take",
+          "--reset",
+          "--no-compare"
+        ]
+      }
+    ],
+    "elapsed_s": 131.38,
+    "max_rss_kib": 2016260,
+    "picture": "take/code/remake.mp4",
+    "bytes": 2353896,
+    "picture_sha256": "d287f593e83d031c7ead24ba7b0efcb56eec0a2a82ffff94506f200318dbab38",
+    "evidence": {
+      "labels": [
+        "cg_3d",
+        "code_render",
+        "code_render",
+        "code_render"
+      ],
+      "shots": 4,
+      "draw": [
+        "cutout",
+        "cutout",
+        "cutout"
+      ],
+      "size": [
+        3840,
+        2160
+      ]
+    }
+  },
+  "warm-cels": {
+    "schema": "paired.v3",
+    "tool": "cels",
+    "revision": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643436454597606",
+    "end_ns": "1798643467598011803",
+    "steps": [
+      {
+        "elapsed_s": 10.14,
+        "user_s": 17.99,
+        "sys_s": 0.31,
+        "max_rss_kib": 234340,
+        "exit": 0,
+        "stage": "cels",
+        "argv": [
+          "<tool>/rea",
+          "cels",
+          "<input>",
+          "-o",
+          "<run>/take"
+        ]
+      },
+      {
+        "elapsed_s": 20.82,
+        "user_s": 62.76,
+        "sys_s": 11.2,
+        "max_rss_kib": 2642708,
+        "exit": 0,
+        "stage": "draw-cels",
+        "argv": [
+          "<tool>/rea",
+          "draw-cels",
+          "<run>/take",
+          "-o",
+          "<run>/project"
+        ]
+      }
+    ],
+    "elapsed_s": 30.96,
+    "max_rss_kib": 2642708,
+    "picture": "project/drawing.mp4",
+    "bytes": 5452628,
+    "picture_sha256": "bd766c0ef75bee647f4ae2d45ca7d8ed975df527a9d9709ab8e94aa81f5c06ec",
+    "evidence": {
+      "mode": "cels",
+      "frames": 766,
+      "source_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+      "geometry_sha256": "1b706ca4a4eac1a383ea9e9742c9dbea67763d5bc0949ac7b9e39ab0036996e0",
+      "updates": 713332,
+      "fills": 41397529,
+      "bytes": 118955772,
+      "edits": 0
+    }
+  },
+  "video-1": {
+    "schema": "paired.v3",
+    "tool": "video",
+    "revision": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "9847732aabe01665e9e2c9b875cef3682cb1b1f0aab0bea418c0c0fdcd557934",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643475200303925",
+    "end_ns": "1798643603188105507",
+    "steps": [
+      {
+        "elapsed_s": 29.75,
+        "user_s": 89.13,
+        "sys_s": 6.66,
+        "max_rss_kib": 305124,
+        "exit": 0,
+        "stage": "decompose",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "decompose",
+          "<input>",
+          "-o",
+          "<run>/take",
+          "--no-vlm",
+          "--no-whole",
+          "--no-survey",
+          "--no-moments",
+          "--no-ocr",
+          "--no-packaging",
+          "--no-stems",
+          "--no-asr",
+          "--no-speakers"
+        ]
+      },
+      {
+        "elapsed_s": 98.12,
+        "user_s": 145.82,
+        "sys_s": 47.55,
+        "max_rss_kib": 2017980,
+        "exit": 0,
+        "stage": "code-remake",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "code-remake",
+          "<run>/take",
+          "--reset",
+          "--no-compare"
+        ]
+      }
+    ],
+    "elapsed_s": 127.87,
+    "max_rss_kib": 2017980,
+    "picture": "take/code/remake.mp4",
+    "bytes": 2353896,
+    "picture_sha256": "d287f593e83d031c7ead24ba7b0efcb56eec0a2a82ffff94506f200318dbab38",
+    "evidence": {
+      "labels": [
+        "cg_3d",
+        "code_render",
+        "code_render",
+        "code_render"
+      ],
+      "shots": 4,
+      "draw": [
+        "cutout",
+        "cutout",
+        "cutout"
+      ],
+      "size": [
+        3840,
+        2160
+      ]
+    }
+  },
+  "cels-1": {
+    "schema": "paired.v3",
+    "tool": "cels",
+    "revision": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643610526497620",
+    "end_ns": "1798643639597608124",
+    "steps": [
+      {
+        "elapsed_s": 8.99,
+        "user_s": 16.32,
+        "sys_s": 0.28,
+        "max_rss_kib": 234124,
+        "exit": 0,
+        "stage": "cels",
+        "argv": [
+          "<tool>/rea",
+          "cels",
+          "<input>",
+          "-o",
+          "<run>/take"
+        ]
+      },
+      {
+        "elapsed_s": 19.9,
+        "user_s": 62.06,
+        "sys_s": 11.23,
+        "max_rss_kib": 2655588,
+        "exit": 0,
+        "stage": "draw-cels",
+        "argv": [
+          "<tool>/rea",
+          "draw-cels",
+          "<run>/take",
+          "-o",
+          "<run>/project"
+        ]
+      }
+    ],
+    "elapsed_s": 28.89,
+    "max_rss_kib": 2655588,
+    "picture": "project/drawing.mp4",
+    "bytes": 5452628,
+    "picture_sha256": "bd766c0ef75bee647f4ae2d45ca7d8ed975df527a9d9709ab8e94aa81f5c06ec",
+    "evidence": {
+      "mode": "cels",
+      "frames": 766,
+      "source_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+      "geometry_sha256": "1b706ca4a4eac1a383ea9e9742c9dbea67763d5bc0949ac7b9e39ab0036996e0",
+      "updates": 713332,
+      "fills": 41397529,
+      "bytes": 118955772,
+      "edits": 0
+    }
+  },
+  "cels-2": {
+    "schema": "paired.v3",
+    "tool": "cels",
+    "revision": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643646389790431",
+    "end_ns": "1798643675922555807",
+    "steps": [
+      {
+        "elapsed_s": 9.37,
+        "user_s": 16.79,
+        "sys_s": 0.27,
+        "max_rss_kib": 234128,
+        "exit": 0,
+        "stage": "cels",
+        "argv": [
+          "<tool>/rea",
+          "cels",
+          "<input>",
+          "-o",
+          "<run>/take"
+        ]
+      },
+      {
+        "elapsed_s": 20.01,
+        "user_s": 63.12,
+        "sys_s": 11.28,
+        "max_rss_kib": 2657728,
+        "exit": 0,
+        "stage": "draw-cels",
+        "argv": [
+          "<tool>/rea",
+          "draw-cels",
+          "<run>/take",
+          "-o",
+          "<run>/project"
+        ]
+      }
+    ],
+    "elapsed_s": 29.380000000000003,
+    "max_rss_kib": 2657728,
+    "picture": "project/drawing.mp4",
+    "bytes": 5452628,
+    "picture_sha256": "bd766c0ef75bee647f4ae2d45ca7d8ed975df527a9d9709ab8e94aa81f5c06ec",
+    "evidence": {
+      "mode": "cels",
+      "frames": 766,
+      "source_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+      "geometry_sha256": "1b706ca4a4eac1a383ea9e9742c9dbea67763d5bc0949ac7b9e39ab0036996e0",
+      "updates": 713332,
+      "fills": 41397529,
+      "bytes": 118955772,
+      "edits": 0
+    }
+  },
+  "video-2": {
+    "schema": "paired.v3",
+    "tool": "video",
+    "revision": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "9847732aabe01665e9e2c9b875cef3682cb1b1f0aab0bea418c0c0fdcd557934",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643682604829020",
+    "end_ns": "1798643808987330740",
+    "steps": [
+      {
+        "elapsed_s": 26.44,
+        "user_s": 81.7,
+        "sys_s": 6.26,
+        "max_rss_kib": 305476,
+        "exit": 0,
+        "stage": "decompose",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "decompose",
+          "<input>",
+          "-o",
+          "<run>/take",
+          "--no-vlm",
+          "--no-whole",
+          "--no-survey",
+          "--no-moments",
+          "--no-ocr",
+          "--no-packaging",
+          "--no-stems",
+          "--no-asr",
+          "--no-speakers"
+        ]
+      },
+      {
+        "elapsed_s": 99.84,
+        "user_s": 146.43,
+        "sys_s": 49.25,
+        "max_rss_kib": 2018024,
+        "exit": 0,
+        "stage": "code-remake",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "code-remake",
+          "<run>/take",
+          "--reset",
+          "--no-compare"
+        ]
+      }
+    ],
+    "elapsed_s": 126.28,
+    "max_rss_kib": 2018024,
+    "picture": "take/code/remake.mp4",
+    "bytes": 2353896,
+    "picture_sha256": "d287f593e83d031c7ead24ba7b0efcb56eec0a2a82ffff94506f200318dbab38",
+    "evidence": {
+      "labels": [
+        "cg_3d",
+        "code_render",
+        "code_render",
+        "code_render"
+      ],
+      "shots": 4,
+      "draw": [
+        "cutout",
+        "cutout",
+        "cutout"
+      ],
+      "size": [
+        3840,
+        2160
+      ]
+    }
+  },
+  "video-3": {
+    "schema": "paired.v3",
+    "tool": "video",
+    "revision": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "9847732aabe01665e9e2c9b875cef3682cb1b1f0aab0bea418c0c0fdcd557934",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643816360154299",
+    "end_ns": "1798643945034508866",
+    "steps": [
+      {
+        "elapsed_s": 28.79,
+        "user_s": 86.35,
+        "sys_s": 6.68,
+        "max_rss_kib": 309156,
+        "exit": 0,
+        "stage": "decompose",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "decompose",
+          "<input>",
+          "-o",
+          "<run>/take",
+          "--no-vlm",
+          "--no-whole",
+          "--no-survey",
+          "--no-moments",
+          "--no-ocr",
+          "--no-packaging",
+          "--no-stems",
+          "--no-asr",
+          "--no-speakers"
+        ]
+      },
+      {
+        "elapsed_s": 99.78,
+        "user_s": 145.42,
+        "sys_s": 46.19,
+        "max_rss_kib": 2016352,
+        "exit": 0,
+        "stage": "code-remake",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "code-remake",
+          "<run>/take",
+          "--reset",
+          "--no-compare"
+        ]
+      }
+    ],
+    "elapsed_s": 128.57,
+    "max_rss_kib": 2016352,
+    "picture": "take/code/remake.mp4",
+    "bytes": 2353896,
+    "picture_sha256": "d287f593e83d031c7ead24ba7b0efcb56eec0a2a82ffff94506f200318dbab38",
+    "evidence": {
+      "labels": [
+        "cg_3d",
+        "code_render",
+        "code_render",
+        "code_render"
+      ],
+      "shots": 4,
+      "draw": [
+        "cutout",
+        "cutout",
+        "cutout"
+      ],
+      "size": [
+        3840,
+        2160
+      ]
+    }
+  },
+  "cels-3": {
+    "schema": "paired.v3",
+    "tool": "cels",
+    "revision": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643952089191450",
+    "end_ns": "1798643980493658754",
+    "steps": [
+      {
+        "elapsed_s": 8.52,
+        "user_s": 15.55,
+        "sys_s": 0.25,
+        "max_rss_kib": 234240,
+        "exit": 0,
+        "stage": "cels",
+        "argv": [
+          "<tool>/rea",
+          "cels",
+          "<input>",
+          "-o",
+          "<run>/take"
+        ]
+      },
+      {
+        "elapsed_s": 19.7,
+        "user_s": 61.38,
+        "sys_s": 11.16,
+        "max_rss_kib": 2625332,
+        "exit": 0,
+        "stage": "draw-cels",
+        "argv": [
+          "<tool>/rea",
+          "draw-cels",
+          "<run>/take",
+          "-o",
+          "<run>/project"
+        ]
+      }
+    ],
+    "elapsed_s": 28.22,
+    "max_rss_kib": 2625332,
+    "picture": "project/drawing.mp4",
+    "bytes": 5452628,
+    "picture_sha256": "bd766c0ef75bee647f4ae2d45ca7d8ed975df527a9d9709ab8e94aa81f5c06ec",
+    "evidence": {
+      "mode": "cels",
+      "frames": 766,
+      "source_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+      "geometry_sha256": "1b706ca4a4eac1a383ea9e9742c9dbea67763d5bc0949ac7b9e39ab0036996e0",
+      "updates": 713332,
+      "fills": 41397529,
+      "bytes": 118955772,
+      "edits": 0
+    }
+  },
+  "cels-4": {
+    "schema": "paired.v3",
+    "tool": "cels",
+    "revision": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798643987696660514",
+    "end_ns": "1798644015771421408",
+    "steps": [
+      {
+        "elapsed_s": 9.11,
+        "user_s": 16.36,
+        "sys_s": 0.22,
+        "max_rss_kib": 234308,
+        "exit": 0,
+        "stage": "cels",
+        "argv": [
+          "<tool>/rea",
+          "cels",
+          "<input>",
+          "-o",
+          "<run>/take"
+        ]
+      },
+      {
+        "elapsed_s": 18.79,
+        "user_s": 58.26,
+        "sys_s": 10.29,
+        "max_rss_kib": 2632272,
+        "exit": 0,
+        "stage": "draw-cels",
+        "argv": [
+          "<tool>/rea",
+          "draw-cels",
+          "<run>/take",
+          "-o",
+          "<run>/project"
+        ]
+      }
+    ],
+    "elapsed_s": 27.9,
+    "max_rss_kib": 2632272,
+    "picture": "project/drawing.mp4",
+    "bytes": 5452628,
+    "picture_sha256": "bd766c0ef75bee647f4ae2d45ca7d8ed975df527a9d9709ab8e94aa81f5c06ec",
+    "evidence": {
+      "mode": "cels",
+      "frames": 766,
+      "source_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+      "geometry_sha256": "1b706ca4a4eac1a383ea9e9742c9dbea67763d5bc0949ac7b9e39ab0036996e0",
+      "updates": 713332,
+      "fills": 41397529,
+      "bytes": 118955772,
+      "edits": 0
+    }
+  },
+  "video-4": {
+    "schema": "paired.v3",
+    "tool": "video",
+    "revision": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+    "harness": "049ab2fb9a0ec6d42dfe292842b1330227986070",
+    "clean": true,
+    "engine": "bff3b01c24acaa8564f964c62149c5c6db4de633",
+    "cpu_model": "AMD EPYC 9554P 64-Core Processor",
+    "ffmpeg": "0ac462fe0964360029f1fed74d482be8ffad3f9df75971cfd35dd03e5e99fb7d",
+    "rea_binary": "4017039d3ebfb2c966bb3e50d40a49453f0d886f6a3e5512a2583119e229015c",
+    "packages": "9847732aabe01665e9e2c9b875cef3682cb1b1f0aab0bea418c0c0fdcd557934",
+    "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
+    "cpus": "2-5",
+    "code_label": false,
+    "status": "complete",
+    "begin_ns": "1798644022805830726",
+    "end_ns": "1798644151019933549",
+    "steps": [
+      {
+        "elapsed_s": 29.48,
+        "user_s": 85.21,
+        "sys_s": 6.64,
+        "max_rss_kib": 300968,
+        "exit": 0,
+        "stage": "decompose",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "decompose",
+          "<input>",
+          "-o",
+          "<run>/take",
+          "--no-vlm",
+          "--no-whole",
+          "--no-survey",
+          "--no-moments",
+          "--no-ocr",
+          "--no-packaging",
+          "--no-stems",
+          "--no-asr",
+          "--no-speakers"
+        ]
+      },
+      {
+        "elapsed_s": 98.62,
+        "user_s": 141.6,
+        "sys_s": 48.83,
+        "max_rss_kib": 2014628,
+        "exit": 0,
+        "stage": "code-remake",
+        "argv": [
+          "uv",
+          "run",
+          "--no-project",
+          "--no-config",
+          "--offline",
+          "--python",
+          "<tool>/.venv/bin/python",
+          "python",
+          "-IB",
+          "-m",
+          "rea_video",
+          "--lang",
+          "en",
+          "code-remake",
+          "<run>/take",
+          "--reset",
+          "--no-compare"
+        ]
+      }
+    ],
+    "elapsed_s": 128.1,
+    "max_rss_kib": 2014628,
+    "picture": "take/code/remake.mp4",
+    "bytes": 2353896,
+    "picture_sha256": "d287f593e83d031c7ead24ba7b0efcb56eec0a2a82ffff94506f200318dbab38",
+    "evidence": {
+      "labels": [
+        "cg_3d",
+        "code_render",
+        "code_render",
+        "code_render"
+      ],
+      "shots": 4,
+      "draw": [
+        "cutout",
+        "cutout",
+        "cutout"
+      ],
+      "size": [
+        3840,
+        2160
+      ]
+    }
+  }
+}

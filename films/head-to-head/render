@@ -32,6 +32,8 @@ if [[ $# == 3 && $1 == prepare ]]; then
     "$root/rea" cel-svg "$trials/cels-1/take" 213 -o flight.svg
     uv run --offline --no-config --no-project --python "$reader" python -IB \
         "$base/checks/report.py" "$trials/pair" "$work/flight.svg" "$work/film"
+    uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
+        "$base/checks/bundle.py" "$trials/cels-1/take" "$work/film" "$work"
     "$root/rea" direct "$base/../friendship/source" --build-to "$work/sound"
     unshare --user --map-current-user --net ./sound --mix >lamp-mix.json
     jq -e '.passed and .frames==1225600 and .sample_rate==48000' lamp-mix.json >/dev/null
@@ -60,12 +62,15 @@ if [[ $# == 3 && $1 == prepare ]]; then
                 --shutter-kernel box --shutter-deg 120 --lint --json >lint.json
             jq -e --argjson count "$frames" '.clean and .frames==$count and .findings.total==0' lint.json >/dev/null
             sha256sum ../projector race.json detail.json Body600.ttf Mono.ttf source.mp4 video.mp4 cels.mp4 \
-                lamps.wav foley.wav lint.json mix.json >sealed.sha256
+                lamps.wav foley.wav lint.json mix.json ../First-Renders.zip ../Cels-Project.zip ../flight.svg \
+                ../film/{comparison,clocks,runs,detail-proof,motion,video-frames,cels-frames}.json >sealed.sha256
         )
     done
     cd film
     REA_JUMP=cover unshare --user --map-current-user --net ../projector --size 3840x2160 \
         --shutter-samples 4 --shutter-kernel box --shutter-deg 120 --stills cover --at f0
+    sha256sum cover/f0.png >>sealed.sha256
+    sha256sum --check --quiet sealed.sha256
     echo "Prepared the film and proof"
     exit 0
 fi

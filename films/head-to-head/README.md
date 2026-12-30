@@ -4,13 +4,28 @@ A 31-second 4K film made in [Bloodshot](https://github.com/anomalyco/bloodshot) 
 
 ## Watch the comparison
 
-The opening uses identical crops on frames 159–248. The counters use the same source ordinal on both sides. The pullback shows the abbreviated command names in two illustrated Rex windows. The bars race on a shared time axis. The graph uses a square-root vertical scale to keep both the smaller errors and the endpoint spikes visible. At 20.9 seconds the film magnifies a 128×96 region of the actual vector export from frame 213 and separates the fills for inspection.
+The opening uses identical crops on frames 159–248. The counters use the same source ordinal on both sides. The pullback shows the abbreviated command names in two illustrated Rex windows. The bars race on a shared time axis. The graph uses a square-root vertical scale to keep both the smaller errors and the endpoint spikes visible. At 20.9 seconds the film magnifies a 128×96 region of the actual vector export from frame 213 and separates the fills for inspection. At 26.1 seconds the edit holds frame 698 for 1.6 seconds to show the largest Rea Video error next to the input and Cels. The uncut comparison plays the full fade at original speed.
+
+Open `Compare.html` locally for a [frame inspector](checks/view.py). Scrub the error plot, step one frame at a time with the arrow keys or select a jump marker. Zoom uses an identical crop on both sides. WebP previews are 960×540. Every metric uses the 4K outputs. The file works offline and contains no source movie.
 
 All effects are generated in Blood, including the lamp hinges and landings, the terminal switches, the mechanical timer and the final latch. The soundtrack contains no audio from the reference.
 
+## First series
+
+The first set began on [Rea Bloodshot 049ab2f](https://github.com/blooplabs-ai/rea-bloodshot/commit/049ab2fb9a0ec6d42dfe292842b1330227986070) with [Bloodshot bff3b01](https://github.com/anomalyco/bloodshot/commit/bff3b01c24acaa8564f964c62149c5c6db4de633) and [Rea Video fc2879f](https://github.com/JuneYaooo/rea-video/commit/fc2879f92e7392311aa312bbba2fe5c1a7c30362). The engine changed while the jobs were running. These [timings](evidence/first/runs.json) stay together under their original pin.
+
+| First series | Run 1 | Run 2 | Run 3 | Run 4 | Median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rea Video | 127.87 s | 126.28 s | 128.57 s | 128.10 s | 127.985 s |
+| Rea Bloodshot Cels | 28.89 s | 29.38 s | 28.22 s | 27.90 s | 28.555 s |
+
+The median speed ratio was **4.48×**. Rea Bloodshot saved 99.43 seconds on this clip and used more peak memory, 2.53 GiB versus 1.92 GiB. The [summary](evidence/first/comparison.json) includes the memory cost, file sizes and timing per stage. The [frame measurements](evidence/first/frames.csv) and [motion counts](evidence/first/motion.json) are independent of timing.
+
+In a [separate control](evidence/first/control.json), Rea Bloodshot’s general `decompose` and `code-remake` workflow took 1,076.76 seconds once and Rea Video took 204.62 seconds once. That drawing had the same hash as the earlier automatic lamp attempt. Removing the old dependency preserved the result. The speed and motion gains come from using the Cels algorithm for this type of animation. Neither single-run timing enters a median.
+
 ## Reproduce
 
-Use the same input as the [previous experiment](../friendship/results.md). Keep the source, project, SVG, scene detail sample, renders and media-derived data private. The source movie is omitted from Git. Timing requires the pinned [Rea Video checkout](../two-renders/) and the local host packages in the [command guide](../../docs/commands.md). Install `fonts-noto-mono` for the terminal face. Inter Tight is included under its OFL license.
+Start with the [specific AV1 upload](../friendship/README.md#preserve-the-time-base). Set `UPLOAD` to its local path. The normalizer removes the audio and checks that the decoded pixels and presentation times match the input used in the [earlier experiment](../friendship/results.md). Keep the source, project, SVG, scene detail sample, renders and media-derived data private. The source movie is omitted from Git. Timing requires the pinned [Rea Video checkout](../two-renders/checks/) and the local host packages in the [command guide](../../docs/commands.md). Install `fonts-noto-mono` for the terminal face. Inter Tight is included under its OFL license.
 
 Run the following in the checkout root using four available CPUs. The first command set creates a fresh comparison. To use a pre-existing checked run, start at `prepare`. Use a fresh destination for every stage.
 
@@ -19,16 +34,25 @@ export REA_VIDEO_ROOT="$PWD/../rea-video" REA_PAIR_CPUS=2-5
 ./rea setup
 ./rea stack
 ./tests/paired --check
-./tests/paired-run input.mp4 target/lamp-trials all --cels
+(
+    root=$PWD
+    . ./scripts/environment
+    films/friendship/checks/normalize "$UPLOAD" target/jump-input
+)
+./tests/paired-run target/jump-input/Friendship.mp4 target/lamp-trials all --cels
 films/head-to-head/render prepare target/lamp-trials target/jump
 films/head-to-head/render film target/jump
 films/head-to-head/render proof target/jump
 films/head-to-head/render package target/jump target/jump-delivery
 ```
 
-The [preparer](checks/report.py) reads the time receipts and every frame measurement. It matches preview hashes, reconstructs the [fixed-region test](../friendship/checks/jump.py), then reads the actual SVG fills. [The scene](source/main.blood) refuses to use these titles if the measured outcome changes. Preparation checks the mix and render plan before sealing the inputs. Each render verifies the seal twice. The [packager](checks/package) verifies packet clocks, stream-copy integrity, audio and the decoded render. The 1080p review file is a high-quality downscale of the 4K master with its AAC packets copied intact.
+The [preparer](checks/report.py) reads the time receipts and every frame measurement. It matches preview hashes, reconstructs the [fixed-region test](../friendship/checks/jump.py), then reads the actual SVG fills. [The scene](source/main.blood) refuses to use these titles if the measured outcome changes. Preparation checks the mix and render plan before sealing the inputs. Each render verifies the seal twice. The [packager](checks/package) verifies packet clocks, stream-copy integrity, audio and the decoded render. An independent [panel check](checks/alignment.py) crops the final side-by-side movie and compares both halves against the corresponding automatic MP4 at five offsets. A mean luma error under three and a best match at zero offset are required. Identical holds cannot establish a unique frame number. The 1080p review file is a high-quality downscale of the 4K master with its AAC packets copied intact.
 
-The stock mode runs offline `decompose` and `code-remake` with no label overrides. The Rea Bloodshot mode runs [`cels` and `draw-cels`](../../docs/cels.md). Both use their own reconstruction algorithms and H.264 CRF 18. Their color conversion, threading and project formats differ. The comparison is specific to this animated shot. Camera motion, textured live footage and pixel recovery call for different choices.
+The [full command arguments](../../tests/paired_summary.py) include the reference tool’s offline flags. They disable multimodal services, speech, OCR, stems, packaging and other optional analysis. The stock mode runs offline `decompose` and `code-remake` with no label overrides. The Rea Bloodshot mode runs [`cels` and `draw-cels`](../../docs/cels.md). Both use their own reconstruction algorithms and H.264 CRF 18. Their color conversion, threading and project formats differ. The comparison is specific to this animated shot. Camera motion, textured live footage and pixel recovery call for different choices.
+
+## Inspect the originals
+
+The [exporter](checks/bundle.py) creates `First-Renders.zip` with both silent, unmodified MP4s and their measurements. `Cels-Project.zip` contains the exact timed drawing and exposure sheet. Unpack it beside the repository and run `./rea draw-cels ../take -o proof` from the checkout to replay the whole film without the source. The separate `Flight.svg` is the individual illustration shown in the close-up.
 
 ## Editing the film
 
