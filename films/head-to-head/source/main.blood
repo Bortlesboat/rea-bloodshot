@@ -67,6 +67,8 @@ pub struct Stock {pub plate:bloodshot.VideoPlate,pub dates:Vec<u64>}
 pub struct Reel {
     pub proof:bool
     pub cover:bool
+    pub short:bool
+    pub score:bool
     pub body:Type
     pub mono:Type
     pub stats:Report
@@ -171,14 +173,16 @@ impl bloodshot.Painter for Reel {
         let style=v.style(ui.Style {bg:.Some(hue(INK))})
         v.stack("film",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
             stage.layered_tri_limit=.Some(32768)
-            let scale=stage.canvas.w.to_f64()/1920.0
-            let f=std.num.min(sample.frame,if c.proof {PROOF_END/2-1} else {END-1})
+            let scale=stage.canvas.w.to_f64()/(if c.short {1080.0} else {1920.0})
+            let f=std.num.min(sample.frame,if c.proof {PROOF_END/2-1} else if c.short {SPRINT-1} else {END-1})
             let t=sample.t_ns.to_f64()*0.000000001
             let offset=jitter(sample,stage)
             stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
-            let g=Glass {scale,sample_offset:offset,data:std.mem.take(mut stage.tris)}
+            let g=Glass {scale,portrait:c.short,sample_offset:offset,data:std.mem.take(mut stage.tris)}
             g.data.reserve(32768)
-            edit(mut g,c,f,t)
+            if c.short {sprint(mut g,c,f,t)}
+            else if c.score {results(mut g,c)}
+            else {edit(mut g,c,f,t)}
             if g.data.len()>32768 {stage.record_dropped(1)}
             stage.tris=std.mem.take(mut g.data)
             stage.layer_end(v)
@@ -188,8 +192,8 @@ impl bloodshot.Painter for Reel {
                 stage.layer_end(v)
             }
             stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
-            let top=Glass {scale,sample_offset:offset,data:std.mem.take(mut stage.tris)}
-            lettering(mut top,c,f,t)
+            let top=Glass {scale,portrait:c.short,sample_offset:offset,data:std.mem.take(mut stage.tris)}
+            if !c.short && !c.score {lettering(mut top,c,f,t)}
             if top.data.len()>32768 {stage.record_dropped(1)}
             stage.tris=std.mem.take(mut top.data)
             stage.layer_end(v)
@@ -202,15 +206,17 @@ priv fn play(mode:str)->u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sy
     std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
     let kind=std.sys.Env.var("REA_JUMP") ?? "film"
     let proof=kind=="proof"
-    let cover=kind=="cover"
-    if !proof && !cover && kind!="film" {fail bloodshot.err(.Cli,"select film, proof or cover")}
+    let score=kind=="results"
+    let cover=kind=="cover" || score
+    let short=kind=="short"
+    if !proof && !cover && !short && kind!="film" {fail bloodshot.err(.Cli,"select film, proof, short, results or cover")}
     let raw=bloodshot.read_text_file("race.json")?
     let r=std.json.decode<Report>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
     let ceiling=verify_report(r)?
     let speed=r.runs[0].median_s/r.runs[1].median_s
     let saved=r.runs[0].median_s-r.runs[1].median_s
     let lower=(1.0-r.runs[1].mae/r.runs[0].mae)*100.0
-    if mode=="--mix" {return design_sound(proof,1.0/speed)?}
+    if mode=="--mix" {return design_sound(kind,1.0/speed)?}
     let patch=bloodshot.read_text_file("detail.json")?
     let cells=std.json.decode<Vec<u32>>(patch) catch {e=>fail bloodshot.err(.Cli,e.format())}
     if cells.len()!=3072 {fail bloodshot.err(.Verify,"expected a 64 by 48 rectangle sample")}
@@ -220,15 +226,17 @@ priv fn play(mode:str)->u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sy
     for path in ["source.mp4","video.mp4","cels.mp4"] {films.push(open_plate(path,mut handles)?)}
     let body=Type.load("Body600.ttf",16u8)?
     let mono=Type.load("Mono.ttf",18u8)?
-    let rig=Reel {proof,cover,body:move body,mono:move mono,stats:move r,films:move films,detail:move cells,
+    let rig=Reel {proof,cover,short,score,body:move body,mono:move mono,stats:move r,films:move films,detail:move cells,
         speed,saved,lower,ceiling}
-    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
+    let w=if short {1080u32} else {1920u32}
+    let h=if short {1920u32} else {1080u32}
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(w),height_px:bloodshot.EvenPx(h),
         scale:.OneX,fps:if proof {bloodshot.Fps(30u32)} else {bloodshot.Fps(60u32)},shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(120u16)}
     let seq=bloodshot.Seq.new()
     let cuts:Vec<u64>=[]
-    let names=["The jump","Two Rex sessions","Time to first MP4","Speedup","Time and memory",
-        "Where the lamp moved","Error across the film","Inside a cel","The other six","Lights out","The result"]
-    let starts=cues()
+    let names:Vec<str>=if short {["The jump","Four trials","Arrivals","Blackout","The result"]} else {["The jump","Two Rex sessions","Time to first MP4","Speedup","Time and memory",
+        "Where the lamp moved","Error across the film","Inside a cel","The other six","Lights out","The result"]}
+    let starts=if short {sprint_cues()} else {cues()}
     if cover || proof {let _=seq.beat(if cover {"Cover"} else {"Uncut automatic outputs"})}
     else {
         for i in 0..names.len() {
@@ -238,7 +246,7 @@ priv fn play(mode:str)->u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sy
             if i>0 {cuts.push(t)}
         }
     }
-    let stop=if proof {PROOF_END} else if cover {2u64} else {END}
+    let stop=if proof {PROOF_END} else if cover {2u64} else if short {SPRINT} else {END}
     seq.seek(stamp(stop))
     let scene=bloodshot.Scene<Reel> {title:"The Jump Test",spec,duration_ns:stamp(stop),
         tl:seq.compile_timeline()?,rig:move rig,cuts:move cuts,audio:[bloodshot.AudioClip.single("foley.wav")],auto_glide:false}

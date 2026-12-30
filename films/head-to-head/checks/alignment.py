@@ -22,19 +22,19 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def luma(path, screen=False, count=COUNT):
-    w = W * (2 if screen else 1)
+def luma(path, screen=False, count=COUNT, portrait=False):
+    w, h = (H, W) if portrait else (W * (2 if screen else 1), H)
     region = "crop=3840:1080:0:540," if screen else ""
-    vf = f"{region}scale={w}:{H}:flags=area+accurate_rnd,format=yuv420p,extractplanes=y"
+    vf = f"{region}scale={w}:{h}:flags=area+accurate_rnd,format=yuv420p,extractplanes=y"
     data = subprocess.check_output([
         "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "3",
         "-filter_threads", "2", "-protocol_whitelist", "file", "-i", str(path),
         "-map", "0:v:0", "-an", "-vf", vf, "-fps_mode", "passthrough",
         "-threads:v", "1", "-f", "rawvideo", "-"
     ])
-    if len(data) != count * w * H:
+    if len(data) != count * w * h:
         raise ValueError("wrong number of decoded luma samples")
-    return np.frombuffer(data, np.uint8).reshape(count, H, w)
+    return np.frombuffer(data, np.uint8).reshape(count, h, w)
 
 
 def distances(a, b):
@@ -70,7 +70,17 @@ SCENES = {
 }
 
 
+PHONE = {
+    "jump": (0, 180, 159, ("video", "cels")),
+    "entrance": (348, 504, 366, ("video", "cels")),
+    "switch": (504, 600, 698, ("video", "cels")),
+}
+
+
 def viewport(scene, k, f):
+    if scene in PHONE:
+        center = (1210, 810, 2140) if scene == "jump" else (1920, 1080, 3840)
+        return 86, 480+k*621, 872, 490.5, *center
     if scene == "opening":
         # The two lenses tighten by 98 source pixels on a quintic ease.
         t = min(1, max(0, (f / 60 - 0.15) / 2.81))
@@ -87,9 +97,9 @@ def feature_panel(movie, ref, scene, tool):
     """Measure visible decoded pixels, never rendered titles or player state."""
     import cv2
     cv2.setNumThreads(1)
-    first, end, initial, screens = SCENES[scene]
+    first, end, initial, screens = (PHONE if scene in PHONE else SCENES)[scene]
     k = screens.index(tool)
-    moving = scene != "blackout"
+    moving = scene not in ("switch", "blackout")
     offsets = range(-2, 3) if moving else (0,)
     errors = {d: [] for d in offsets}
     for f in range(first, end):
@@ -116,22 +126,25 @@ def feature_panel(movie, ref, scene, tool):
             "motion_required": dynamic}
 
 
-def feature(film, path, ref):
-    movie = luma(path, count=1860)
+def feature(film, path, ref, portrait=False):
+    scenes = PHONE if portrait else SCENES
+    movie = luma(path, count=720 if portrait else 1860, portrait=portrait)
     results = {}
     for tool in ("video", "cels", "source"):
+        if portrait and tool == "source":
+            continue
         file = film / (tool + ".mp4")
         sha = ref["input_sha256"] if tool == "source" else ref["runs"][tool]["sha256"]
         if digest(file) != sha:
             raise ValueError("unexpected film input")
         video = luma(file)
-        for scene, (_, _, _, screens) in SCENES.items():
+        for scene, (_, _, _, screens) in scenes.items():
             if tool in screens:
                 results[f"{scene}/{tool}"] = feature_panel(movie, video, scene, tool)
     passed = all(d["mean_abs_luma"] < 3 and d["max_frame_mean_abs_luma"] < 6
                  and d["preferred_offset"] in (None, 0) for d in results.values())
     return {"passed": passed, "sha256": digest(path), "panels": results,
-            "frames_with_pictures": sum(e-s for s, e, _, _ in SCENES.values()),
+            "frames_with_pictures": sum(e-s for s, e, _, _ in scenes.values()),
             "offset_units": "30 fps source frames. Null means a still or a stock drawing with insufficient motion."}
 
 
@@ -140,6 +153,7 @@ def main():
     parser.add_argument("film", type=Path)
     parser.add_argument("proof", type=Path)
     parser.add_argument("--feature", type=Path)
+    parser.add_argument("--short", type=Path)
     args = parser.parse_args()
     ref = json.loads((args.film / "comparison.json").read_text())
     screen = luma(args.proof, True)
@@ -161,6 +175,9 @@ def main():
     if args.feature:
         result["feature"] = feature(args.film, args.feature, ref)
         ok = ok and result["feature"]["passed"]
+    if args.short:
+        result["short"] = feature(args.film, args.short, ref, portrait=True)
+        ok = ok and result["short"]["passed"]
     print(json.dumps({"passed": ok, **result}, indent=2, allow_nan=False))
     if not ok:
         raise ValueError("inspect the proof for drift or color mismatch")

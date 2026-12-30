@@ -66,17 +66,42 @@ priv fn gears(mut tr:audio.sfx.Track,t:f64,seconds:f64,level:f64) {
     }
 }
 
-pub fn design_sound(proof:bool,fraction:f64)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+pub fn design_sound(kind:str,fraction:f64)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+    let proof=kind=="proof"
+    let short=kind=="short"
     let lamps=bloodshot.read_wav("lamps.wav")?
     if lamps.frames()!=1225600 || lamps.sample_rate!=48000u32 {fail bloodshot.err(.Audio,"expected original lamp foley")}
-    let length=if proof {PROOF_END} else {END}
+    let length=if proof {PROOF_END} else if short {SPRINT} else {END}
     let mix=bloodshot.MixGraph.new(stamp(length),48000u32)
     mix.target_lufs= -16.6
     mix.max_dbtp= -2.0
     mix.early_reflections_mix=0.06
-    mix.foley.add_room_tone(-55.0)
+    mix.foley.add_room_tone(if short { -50.5 } else { -55.0 })
     if proof {
         lay_down(mut mix.foley,lamps,0,0,766,0.94)
+        return finish_mix(mut mix,length)?
+    }
+    if short {
+        lay_down(mut mix.foley,lamps,159,0,90,0.91)
+        lay_down(mut mix.foley,lamps,ENTRY,174,78,0.94)
+        impact(mut mix.foley,0.045,0.17)
+        mix.foley.friction(at(2.682),448.0,256.0,2522.0,0.52,-0.44,0.065)
+        impact(mut mix.foley,3.004,0.28)
+        mix.foley.friction(at(3.12),1510.0,324.0,1865.0,-0.48,0.56,0.035)
+        lock(mut mix.foley,3.12+1.51*fraction,0.37,0.33)
+        lock(mut mix.foley,4.63,-0.39,0.28)
+        for j in 0..4 {
+            switch_down(mut mix.foley,4.81+0.11*j.to_f64(),(-0.45+0.30*j.to_f64()).to_f32(),0.145,0.98)
+        }
+        mix.foley.friction(at(5.461),445.0,2481.0,319.0,0.37,-0.45,0.032)
+        lock(mut mix.foley,5.805,-0.19,0.25)
+        switch_down(mut mix.foley,8.4,0.18,0.143,0.75)
+        mix.foley.sub_lock(at(8.43),128.0,58.0,228.0,0.175)
+        mix.foley.friction(at(9.591),470.0,264.0,3162.0,-0.35,0.29,0.054)
+        impact(mut mix.foley,10.005,0.32)
+        gears(mut mix.foley,10.046,0.65,0.172)
+        lock(mut mix.foley,10.718,0.21,0.22)
+        switch_down(mut mix.foley,11.725,0.0,0.123,0.8)
         return finish_mix(mut mix,length)?
     }
     lay_down(mut mix.foley,lamps,159,0,90,0.87)

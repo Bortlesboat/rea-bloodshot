@@ -1,0 +1,130 @@
+namespace film
+
+// A separate 9:16 composition. The pictures keep the same source ordinals
+// as the full edit, with the clock and labels inside the phone's safe area.
+pub const SPRINT:u64=720
+pub fn sprint_cues()->Vec<u64> {[0,180,348,504,600]}
+
+priv fn vellum(mut g:Glass,t:f64) {
+    let ink=hue(0x04070e)
+    g.quad(xy(-2.0,-2.0),xy(1082.0,-2.0),xy(1082.0,1922.0),xy(-2.0,1922.0),
+        hue(0x091221),ink,ink,hue(0x081626))
+    g.glow(805.0+161.0*sin(t),1406.0,1150.0,1120.0,0x1055b6,0.51)
+    g.glow(117.0+110.0*sin(t*0.69),431.0,740.0,803.0,0x903510,0.26)
+    for i in 0..8 {g.flat(84.0+i.to_f64()*128.0,0.0,1.0,1920.0,0x627690,0.112)}
+    for i in 0..15 {g.flat(0.0,118.0+i.to_f64()*128.0,1080.0,1.0,0x627690,0.112)}
+    for i in 0..92 {
+        let n=i.to_f64()
+        g.flat(1080.0*hash(n+1.9),1920.0*hash(n*7.41)+14.0*sin(n+t*0.36),1.9,1.9,PAPER,0.07+0.31*hash(n+1.0))
+    }
+}
+
+priv fn rail(mut g:Glass,c:Reel,t:f64,number:u64) {
+    key(mut g,89.0,138.0,31.0,ICE,1.0)
+    small(mut g,c,"BLOOP LABS",146.0,138.0,27.0,0.0,PAPER,1.0)
+    small(mut g,c,"STOCK VS CELS    /    0$number",962.0,138.0,25.0,1.0,LIGHT,1.0)
+    g.flat(84.0,181.0,878.0,1.5,RULE,0.88)
+    track(mut g,84.0,1737.0,878.0,t/12.0,LIGHT)
+}
+
+priv fn stacked(mut g:Glass,c:Reel,f:u64,t:f64) {
+    let first=f<180
+    let peak=f>=504
+    let frame=if first {159+f/2} else if peak {PEAK} else {ENTRY+(f-348)/2}
+    let t0=if first {t} else if peak {t-8.4} else {t-5.8}
+    let rise=20.0*(1.0-sweep(t0,0.0,0.29))
+    rail(mut g,c,t,if first {1} else if peak {4} else {3})
+    if first {
+        let rank="${tenth(c.speed)}x"
+        let number=c.body.measure(rank,172.0,-0.041*172.0)
+        let phrase=c.body.measure("as fast",136.0,-0.041*136.0)
+        let left=523.0-0.5*(number+phrase+38.0)
+        ink(mut g,c,rank,left,278.0+rise*0.45,172.0,0.0,ICE,1.0)
+        ink(mut g,c,"as fast",left+number+38.0,289.0+rise*0.45,136.0,0.0,FROST,1.0)
+    } else {
+        let h=if peak {"Lights out."} else {"Six more lamps."}
+        ink(mut g,c,h,78.0,282.0+rise,104.0,0.0,PAPER,1.0)
+    }
+    for k in 0..2 {
+        let y=480.0+k.to_f64()*621.0
+        let m=c.stats.runs[k]
+        let color=accent(k)
+        run_label(mut g,c,k,105.0,y-62.0,53.0,1.0)
+        let number=if first {"${fixed(m.median_s)} s"} else if peak {fixed(m.trace[PEAK])} else {"F ${three(frame)}"}
+        if !first && !peak {small(mut g,c,number,950.0,y-62.0,35.0,1.0,LIGHT,1.0)}
+        else {ink(mut g,c,number,950.0,y-62.0,58.0,1.0,PAPER,1.0)}
+        bezel(mut g,86.0,y,872.0,490.5,color)
+        if first {
+            plate(mut g,c,k+1,frame,86.0,y,872.0,490.5,1210.0,810.0,2140.0)
+            motion_strip(mut g,c,f/2,k+1,104.0,y+520.0,836.0,color)
+        } else {full(mut g,c,k+1,frame,86.0,y,872.0)}
+    }
+    let caption=if first {"First 4K render   /   Median of 4 runs"} else if peak {"Frame 698   /   Pixel error   /   Lower wins"} else {"Both automatic renders in sync"}
+    ink(mut g,c,caption,523.0,1670.0,39.0,0.5,LIGHT,1.0)
+}
+
+priv fn elapsed_chart(mut g:Glass,c:Reel,t:f64) {
+    let v=t-3.0
+    let ease=sweep(v,0.0,0.30)
+    rail(mut g,c,t,2)
+    ink(mut g,c,"${fixed(c.saved)} s",74.0,324.0+20.0*(1.0-ease),153.0,0.0,ICE,1.0)
+    ink(mut g,c,"saved at the median",82.0,465.0,79.0,0.0,PAPER,1.0)
+    let a=c.stats.runs[0].median_s
+    let now=limit((v-0.12)/1.51)*a
+    for i in 0..2 {
+        let m=c.stats.runs[i]
+        let y=652.0+287.0*i.to_f64()
+        let col=accent(i)
+        run_label(mut g,c,i,104.0,y,60.0,1.0)
+        ink(mut g,c,"${fixed(m.median_s)} s",960.0,y,64.0,1.0,PAPER,1.0)
+        let w=870.0*std.num.min(now,m.median_s)/a
+        g.flat(86.0,y+76.0,870.0,71.0,0x1a2535,1.0)
+        if w>0.01 {
+            let mid=tint(col,0.35)
+            let hi=tint(col,0.90)
+            g.quad(xy(86.0,y+76.0),xy(86.0+w,y+76.0),xy(86.0+w,y+147.0),xy(86.0,y+147.0),mid,hi,hi,mid)
+            g.flat(83.0+w,y+66.0,4.0,91.0,FROST,1.0)
+            g.glow(86.0+w,y+112.0,107.0,156.0,col,0.62)
+        }
+    }
+    g.flat(84.0,1203.0,878.0,1.5,RULE,1.0)
+    small(mut g,c,"ELAPSED SECONDS    /    FOUR RUNS",85.0,1277.0,29.0,0.0,LIGHT,1.0)
+    for j in 0..4 {
+        let x=187.0+224.0*j.to_f64()
+        let tick=lift(v,1.73+j.to_f64()*0.11,1.90+j.to_f64()*0.11)
+        for k in 0..2 {
+            small(mut g,c,fixed(c.stats.runs[k].times[j]),x,1403.0+k.to_f64()*95.0,42.0,0.5,accent(k),1.0)
+        }
+        g.flat(x-70.0,1562.0,140.0,4.0,ICE,0.09+0.75*tick)
+    }
+    ink(mut g,c,"Same 766 frames   /   Same 4 cores",524.0,1661.0,43.0,0.5,FROST,1.0)
+}
+
+priv fn seal(mut g:Glass,c:Reel,t:f64) {
+    let u=sweep(t,0.0,0.68)
+    key(mut g,86.0,227.0,40.0,ICE,1.0)
+    small(mut g,c,"BLOOP LABS    /    4K TEST",160.0,227.0,30.0,0.0,PAPER,1.0)
+    ink(mut g,c,"Rea Bloodshot",516.0,405.0,124.0,0.5,FROST,1.0)
+    dial(mut g,520.0,948.0,360.0+45.0*(1.0-u),t,(1.0-1.0/c.speed-0.09)/0.85*u)
+    ink(mut g,c,"${tenth(c.speed)}x",520.0,908.0,222.0,0.5,ICE,1.0)
+    ink(mut g,c,"as fast",520.0,1050.0,70.0,0.5,PAPER,1.0)
+    ink(mut g,c,"${tenth(c.lower)}% lower mean error",522.0,1454.0,61.0,0.5,ICE,1.0)
+    small(mut g,c,"ON THIS CLIP    /    766 FRAMES",523.0,1548.0,27.0,0.5,LIGHT,1.0)
+    small(mut g,c,"blooplabs-ai/rea-bloodshot",523.0,1651.0,32.0,0.5,FROST,1.0)
+}
+
+pub fn sprint(mut g:Glass,c:Reel,f:u64,t:f64) {
+    vellum(mut g,t)
+    if f<180 {stacked(mut g,c,f,t)}
+    else if f<348 {elapsed_chart(mut g,c,t)}
+    else if f<600 {stacked(mut g,c,f,t)}
+    else {seal(mut g,c,t-10.0)}
+}
+
+test "vertical edit uses two exposures per picture and a separate two second close" {
+    let marks=sprint_cues()
+    assert marks[1]/2==90
+    assert (marks[3]-marks[2])/2==78
+    assert SPRINT-marks[4]==120
+    assert stamp(SPRINT)==12000000000u64
+}

@@ -64,6 +64,7 @@ pub struct Glass {
     pub pictures:Vec<Projection>=[]
     pub cam:Camera=Camera {}
     pub scale:f64
+    pub portrait:bool=false
     pub alpha:f64=1.0
     pub sample_offset:P=P {x:0.0,y:0.0}
     pub data:Vec<ui.engine.TriInst>
@@ -79,8 +80,8 @@ pub fn Glass.face(mut g:Glass,p:P,q:P,r:P,c:ui.Color,d:ui.Color,e:ui.Color) {
     let a=offset(g.cam.project(p,g.scale),v.x,v.y,1.0)
     let b=offset(g.cam.project(q,g.scale),v.x,v.y,1.0)
     let k=offset(g.cam.project(r,g.scale),v.x,v.y,1.0)
-    let w=1920.0*g.scale+1.0
-    let h=1080.0*g.scale+1.0
+    let w=(if g.portrait {1080.0} else {1920.0})*g.scale+1.0
+    let h=(if g.portrait {1920.0} else {1080.0})*g.scale+1.0
     if (a.x< -1.0 && b.x< -1.0 && k.x< -1.0)||(a.y< -1.0 && b.y< -1.0 && k.y< -1.0)||
         (a.x>w && b.x>w && k.x>w)||(a.y>h && b.y>h && k.y>h) {return}
     g.data.push(ui.engine.tri_inst(a.x.to_f32(),a.y.to_f32(),b.x.to_f32(),b.y.to_f32(),

@@ -1,6 +1,6 @@
 namespace film
 
-priv fn dial(mut g:Glass,x:f64,y:f64,r:f64,t:f64,hit:f64) {
+pub fn dial(mut g:Glass,x:f64,y:f64,r:f64,t:f64,hit:f64) {
     // Multiple concentric scales, radial milling and two independently
     // decelerating needles. Each outer notch marks one screen exposure.
     let end=0.09+0.85*hit
@@ -52,7 +52,7 @@ pub fn chronometer(mut g:Glass,c:Reel,t:f64,close:bool) {
     let dy=if close {92.0} else {99.0}
     let rise=28.0*(1.0-u)
     ink(mut g,c,rank,x,y-44.0+rise,pts*(0.85+0.15*u),0.5,ICE,1.0)
-    ink(mut g,c,"faster",x,y+dy+rise,if close {61.0} else {72.0},0.5,PAPER,1.0)
+    ink(mut g,c,"as fast",x,y+dy+rise,if close {61.0} else {72.0},0.5,PAPER,1.0)
     small(mut g,c,"MEDIAN TIME",x,y-184.0,23.0,0.5,LIGHT,v)
     if close {
         key(mut g,124.0,211.0,38.0,ICE,1.0)

@@ -23,13 +23,15 @@ copy_video() {
 }
 check() {
     local path=$1 size=$2 fps=$3 count=$4
-    local name
+    local name height
+    height=$((size * 9 / 16))
+    if [[ $# == 5 ]]; then height=$5; fi
     name=$(basename "$path" .mp4)
     ffprobe -v error -protocol_whitelist file -show_streams -of json "$path" >"$checks/$name.streams.json"
-    jq -e --argjson rate "$fps" --argjson n "$count" --argjson w "$size" '
+    jq -e --argjson rate "$fps" --argjson n "$count" --argjson w "$size" --argjson h "$height" '
         (.streams|length)==2 and all(.streams[]; .start_pts==0 and .time_base=="1/48000" and
             .duration_ts*$rate==($n*48000)) and
-        (.streams[0]|.codec_name=="h264" and .pix_fmt=="yuv420p" and .width==$w and .height*16==$w*9 and
+        (.streams[0]|.codec_name=="h264" and .pix_fmt=="yuv420p" and .width==$w and .height==$h and
             (.nb_frames|tonumber)==$n and .avg_frame_rate=="\($rate)/1" and
             .color_space=="bt709" and .color_transfer=="bt709" and .color_primaries=="bt709") and
         (.streams[1]|.codec_name=="aac" and .sample_rate=="48000" and .channels==2)
@@ -43,7 +45,9 @@ check() {
         .audio.clipped_samples==0 and .audio.click_count==0' "$checks/$name.audit.json" >/dev/null
     printf 'Checked %s, %d frames at %d fps\n' "$name" "$count" "$fps"
 }
-for kind in film proof; do
+kinds=(film proof)
+if [[ -e "$work/short/silent.sha256" ]]; then kinds+=(short); fi
+for kind in "${kinds[@]}"; do
     cd "$work/$kind"
     sha256sum -c --quiet sealed.sha256
     sha256sum -c --quiet silent.sha256
@@ -57,6 +61,7 @@ for item in comparison race runs clocks motion detail-proof video-frames cels-fr
     cp "$item.json" "$checks/$item.json"
 done
 cp cover/f0.png "$delivery/Cover.png"
+cp score/f0.png "$delivery/Results.png"
 cp ../flight.svg "$delivery/Flight.svg"
 cp ../First-Renders.zip ../Cels-Project.zip "$delivery/"
 film="$delivery/The-Jump-Test-4K.mp4"
@@ -66,6 +71,13 @@ clip="$delivery/Rea-Bloodshot-Cels-4K.mp4"
 copy_video image.mp4 foley.wav "$film"
 copy_video ../proof/image.mp4 ../proof/foley.wav "$proof"
 copy_video cels.mp4 lamps.wav "$clip"
+options=(--feature "$film")
+if [[ -f "$checks/short.render.json" ]]; then
+    short="$delivery/The-Jump-Test-Vertical.mp4"
+    copy_video ../short/image.mp4 ../short/foley.wav "$short"
+    check "$short" 1080 60 720 1920
+    options+=(--short "$short")
+fi
 "${ff[@]}" -i "$film" -map 0:v:0 -map 0:a:0 -c:a copy -c:v libx264 -crf 15 -preset medium \
     -vf 'scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int:in_color_matrix=bt709:out_color_matrix=bt709' \
     -colorspace bt709 -color_primaries bt709 -color_trc bt709 -pix_fmt yuv420p \
@@ -77,10 +89,12 @@ check "$hd" 1920 60 1860
 check "$proof" 3840 30 766
 check "$clip" 3840 30 766
 uv run --offline --no-config --no-project --python "$reader" python -IB \
-    "$here/alignment.py" "$work/film" "$proof" --feature "$film" >"$checks/panels.json"
+    "$here/alignment.py" "$work/film" "$proof" "${options[@]}" >"$checks/panels.json"
 uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
     "$here/view.py" "$work/film" "$delivery/Compare.html"
 sha256sum --check --quiet sealed.sha256
+uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
+    "$here/delivery.py" "$delivery"
 cd "$delivery"
 sha256sum -- *.mp4 *.png *.svg *.html *.zip Verification/*.json >SHA256SUMS
 sha256sum --check --quiet SHA256SUMS

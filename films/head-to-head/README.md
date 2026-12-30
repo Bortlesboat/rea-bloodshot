@@ -2,6 +2,16 @@
 
 A 31-second 4K film made in [Bloodshot](https://github.com/anomalyco/bloodshot) and a second, continuous comparison of all 766 input pictures. Each half of the uncut film shows one full output at 1920×1080. Everything on the timer is the first automatic drawing. The hand-directed [3D performance](../friendship/) is a separate film.
 
+## Choose a cut
+
+| Cut | Duration | Format | What it shows |
+| --- | ---: | --- | --- |
+| The Jump Test | 31 s | 4K60 and 1080p60 | The race, both stages, memory, motion and every frame’s error |
+| Vertical | 12 s | 1080 × 1920 at 60 fps | The ratio on the first frame, both clocks, all eight times and two tests of the animation |
+| Uncut | 25.53 s | 4K30 | Every original frame interval, both first renders side by side |
+
+The [vertical cut](source/sprint.blood) has its own camera, text placement and sound mix. Both edits show the same source frames on both sides during the jump, the arrival of the other lamps and the lighting change. The [panel check](checks/alignment.py) compares decoded picture areas with the original timed files at offsets of up to two source frames. Its timing test uses only the panels that contain motion.
+
 ## Watch the comparison
 
 The opening uses identical crops on frames 159–248. The counters use the same source ordinal on both sides. The pullback shows the abbreviated command names in two illustrated Rex windows. The bars race on a shared time axis. The graph uses a square-root vertical scale to keep both the smaller errors and the endpoint spikes visible. At 20.9 seconds the film magnifies a 128×96 region of the actual vector export from frame 213 and separates the fills for inspection. At 26.1 seconds the edit holds frame 698 for 1.6 seconds to show the largest Rea Video error next to the input and Cels. The uncut comparison plays the full fade at original speed.
@@ -56,6 +66,7 @@ export REA_VIDEO_ROOT="$PWD/../rea-video" REA_PAIR_CPUS=2-5
 films/head-to-head/render prepare target/lamp-trials target/jump
 films/head-to-head/render film target/jump
 films/head-to-head/render proof target/jump
+films/head-to-head/render short target/jump
 films/head-to-head/render package target/jump target/jump-delivery
 ```
 
@@ -66,6 +77,10 @@ The [full command arguments](../../tests/paired_summary.py) include the referenc
 ## Inspect the originals
 
 The [exporter](checks/bundle.py) creates `First-Renders.zip` with both silent, unmodified MP4s and their measurements. `Cels-Project.zip` contains the exact timed drawing and exposure sheet. Unpack it beside the repository and run `./rea draw-cels ../take -o proof` from the checkout to replay the whole film without the source. The separate `Flight.svg` is the individual illustration shown in the close-up.
+
+Open `Verification.zip` for the time receipts, `frames.csv`, encoded panel comparisons and decoded sound and picture checks. `delivery.json` lists the SHA-256 digest of each deliverable, including the individual movies and the optional vertical cut. Run `sha256sum -c SHA256SUMS` from the delivery directory to recheck it locally.
+
+The optional `short` command renders the vertical edit. Packaging includes it when a sealed vertical render exists. `Cover.png` shows the actual jump. `Results.png` is a media-free Bloodshot still using the same medians and error scores as the film.
 
 ## Editing the film
 
