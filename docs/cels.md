@@ -35,7 +35,7 @@ The output includes H.264 video and `quality.json` with the source and program d
 
 ## Limits and verification
 
-Use a zero-start, constant, whole frame rate from 1 to 240 fps with square pixels, even dimensions of at least 16 pixels, SDR H.264 4:2:0 in MP4, M4V or MOV, and 2–65,536 source pictures. Canvas limits also apply. Output supports 1–65,536 pictures, up to 240 repeats per source frame and 64 ink rules. The geometry limit is 512 MiB. Large or highly textured projects can be bigger than the original movie. Split long takes at shot boundaries.
+Use a zero-start, constant, whole frame rate from 1 to 240 fps with square pixels, even dimensions of at least 16 pixels, 8-bit SDR H.264 or AV1 4:2:0 in MP4, M4V or MOV, and 2–65,536 source pictures. AV1 uses a decoded picture index because some packets can contain hidden pictures. Audio tracks are ignored. Canvas limits also apply. Output supports 1–65,536 pictures, up to 240 repeats per source frame and 64 ink rules. The geometry limit is 512 MiB. Large or highly textured projects can be bigger than the original movie. Split long takes at shot boundaries.
 
 ```sh
 ./tests/cels

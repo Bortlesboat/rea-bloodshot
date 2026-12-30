@@ -38,7 +38,7 @@ To try your own movie, substitute its path in `remake` and `verify`. Choose new 
 
 ### Rebuild an animation
 
-For a short SDR H.264 animation with a fixed camera, try [Cels](docs/cels.md). Get a silent movie and export a frame as editable shapes.
+For a short SDR H.264 or AV1 animation with a fixed camera, try [Cels](docs/cels.md). Get a silent movie and export a frame as editable shapes.
 
 ```sh
 ./rea cels input.mp4 -o animation

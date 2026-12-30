@@ -18,13 +18,23 @@ deny() {
 }
 generate() {
     ffmpeg -nostdin -v error -xerror -f lavfi -i "$1" -frames:v "$2" -c:v libx264 \
-        -threads:v 1 -pix_fmt yuv420p -movie_timescale 120000 -video_track_timescale 120000 "$3"
+        -threads:v 1 -pix_fmt yuv420p -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 \
+        -movie_timescale 120000 -video_track_timescale 120000 "$3"
 }
 generate 'testsrc2=size=194x110:rate=30' 31 'flat art.mp4'
 generate 'color=c=black:size=66x34:rate=24' 11 black.mp4
 generate 'color=c=red:size=66x34:rate=24000/1001' 12 fractional.mp4
 deny 'whole frame rate' "$rea" cels fractional.mp4 -o bad
 "$rea" cels 'flat art.mp4' -o 'take one'
+# Lossless AV1 from these decoded pictures must produce the very same geometry.
+ffmpeg -nostdin -v error -xerror -i 'flat art.mp4' -f lavfi -i anullsrc=r=48000:cl=stereo \
+    -map 0:v -map 1:a -shortest -c:a aac -c:v libaom-av1 -threads:v 1 -cpu-used 8 -crf 0 \
+    -b:v 0 -pix_fmt yuv420p -movie_timescale 120000 -video_track_timescale 120000 upload.mp4
+"$rea" cels upload.mp4 -o av1
+cmp 'take one/fills.bin' av1/fills.bin
+cmp <(jq -Sc 'del(.source_sha256,.clock.codec)' 'take one/sheet.json') \
+    <(jq -Sc 'del(.source_sha256,.clock.codec)' av1/sheet.json)
+rm upload.mp4
 "$rea" cels black.mp4 -o mono
 deny 'refusing to overwrite' "$rea" cels black.mp4 -o mono
 rm 'flat art.mp4' black.mp4
@@ -62,4 +72,4 @@ printf '\x01\x00\x00\x00\x00' >mono/fills.bin
 deny 'checksum mismatch' "$rea" draw-cels mono -o bad
 jq --arg sha "$(sha256sum <mono/fills.bin | cut -d' ' -f1)" '.geometry_sha256=$sha' clean.json >mono/sheet.json
 deny 'invalid cel packet' "$rea" draw-cels mono -o bad
-echo 'PASS  31-frame clock, partial tiles, no original movie, SVG, paint, retiming, bounds and corrupted programs'
+echo 'PASS  AV1 and H.264 parity, 31-frame clock, partial tiles, no original movie, SVG, paint, retiming, bounds and corrupted programs'

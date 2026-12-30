@@ -4,10 +4,14 @@
 namespace rea
 
 priv fn direct_candidate(path:str,c:Clock,packet_index:bool) -> bool {
+    packet_index && c.codec=="h264" && compressed_movie(path,c)
+}
+
+priv fn compressed_movie(path:str,c:Clock) -> bool {
     // The native reader may convert wide-gamut or sRGB footage to BT.709
     // and can refuse HDR. Rea measures the original decoder's code values.
     if c.primaries>2 || c.transfer>2 {return false}
-    if !packet_index || c.codec!="h264" || c.format!="yuv420p" || c.variable ||
+    if c.format!="yuv420p" || c.variable ||
         c.pts.len()<2 || c.pts[0]!=0 {return false}
     let name=std.text.ascii_lower_str(path)
     name.ends_with(".mp4") || name.ends_with(".mov") || name.ends_with(".m4v")

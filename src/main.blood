@@ -265,7 +265,7 @@ priv fn export_video(args: Vec<str>)
 priv fn command_help(cmd:str) -> Option<str> {
     let note=match cmd {
         "remake"=>"Import, render and verify a lossless master. Include authorized audio with --sound, or retain aligned AAC packets with --copy-aac. Output must be a new directory."
-        "cels"=>"Fit flat animation as a timed, editable tree of color fills. Use a square-pixel SDR H.264 MP4 or MOV at a whole constant frame rate."
+        "cels"=>"Fit flat animation as a timed, editable tree of color fills. Use a square-pixel SDR H.264 or AV1 MP4 or MOV at a whole constant frame rate."
         "cel-svg"=>"Export one source cel as editable SVG rectangles. FRAME is zero-based, before exposure edits."
         "draw-cels"=>"Draw a silent H.264 movie from sheet.json and fills.bin. Modify exposures and inks in the sheet to edit the result."
         "decompose"=>"Import a project without rendering the master. --preview writes a silent drawing.mp4 during import for even, square-pixel, constant-rate sources. Use code-remake --preview to check a fresh replay. --measure-only measures display corrections and discards recovery data. Reimport the original to build an exact master."

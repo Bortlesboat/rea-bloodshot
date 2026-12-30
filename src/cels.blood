@@ -131,11 +131,32 @@ priv fn cel_record(pixels:[u8],w:u64,h:u64,mut previous:Vec<std.bytes.Bytes>,mut
     tape.put_u32_le(start,count)
 }
 
+// AV1 may include invisible pictures. Use the full decoded clock from probe,
+// never a one-packet-per-picture assumption. Keep the evidence importer strict.
+priv fn cel_candidate(path:str,c:Clock,packet_index:bool) -> bool {
+    if c.codec=="av1" {return !packet_index && compressed_movie(path,c)}
+    direct_candidate(path,c,packet_index)
+}
+
+test "AV1 cels use the display index without widening recoverable imports" {
+    let c=Clock {width:320,height:180,format:"yuv420p",codec:"av1",num:1,den:30,
+        pts:[0i64,1,2],duration:3,variable:false}
+    assert cel_candidate("movie.mp4",c,false)
+    assert !direct_candidate("movie.mp4",c,false)
+    assert !cel_candidate("movie.mp4",c,true)
+    assert !cel_candidate("movie.mkv",c,false)
+    c.transfer=16
+    assert !cel_candidate("movie.mp4",c,false)
+    c.transfer=1
+    c.format="yuv420p10le"
+    assert !cel_candidate("movie.mp4",c,false)
+}
+
 pub fn fit_cels(input:str,out:str) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,bloodshot.Host} fails {bloodshot.Error} {
     let src=local_file(input)?
     let (clock,index)=import_clock(src)?
     let spec=cel_spec(clock)?
-    if !direct_candidate(src,clock,index) {fail usage("cels needs SDR H.264 4:2:0 MP4 or MOV. Use decompose for other formats")}
+    if !cel_candidate(src,clock,index) {fail usage("cels needs SDR H.264 or AV1 4:2:0 MP4 or MOV. Use decompose for other formats")}
     let _=output_parent(out)?
     std.sys.Fs.create_dir_mode(out,448u32) catch {e=>fail usage("cannot create new project '$out'")}
     errdefer {std.sys.Fs.remove_tree(out) ?? ()}
