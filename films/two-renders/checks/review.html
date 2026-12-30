@@ -83,6 +83,14 @@ dd{margin:0;overflow-wrap:anywhere;font-family:var(--mono)}
 dt{color:var(--dim)}
 #foot{font-size:13px;color:var(--dim);margin-top:18px;line-height:1.65}
 .error{color:#ff8f7c}
+#lenses:not([hidden]){display:flex;flex-wrap:wrap;gap:9px 15px;align-items:center;margin:0 0 20px}
+#lenses button{padding:5px 12px;font-size:13px;min-height:33px}
+#lenses #moments{display:flex;flex-wrap:wrap;gap:4px}
+#lenses #moments button{color:var(--dim);border:1px solid transparent}
+#lenses #moments button[aria-current],#lenses #moments button:hover{color:var(--ink);border-color:var(--line)}
+#loupe{color:var(--b)}
+#loupe[aria-pressed=true]{background:var(--b);color:#101922;border-color:var(--b)}
+@media(max-width:600px){#lenses #moments{display:grid;grid-template-columns:repeat(3,1fr);width:100%}#lenses #moments button{padding:2px;font-size:12px;min-height:37px}}
 @media(max-width:860px){
 main{padding-top:17px;width:93%}.hero{gap:13px;margin-bottom:15px}
 #labels span{font-size:14px}#labels>div{gap:5px}
@@ -117,9 +125,11 @@ table{font-size:12px}th,td{font-size:12px;padding:10px 2px}.jump{padding:2px 0}#
 <button data-mode="b" aria-pressed="false">Source / Bloodshot</button>
 <button data-mode="ab" aria-pressed="false">Video / Bloodshot</button>
 </nav></div></header>
+<div id="lenses" hidden><button id="loupe" aria-pressed="false" aria-controls="picture">Follow lamp · 3×</button>
+<nav id="moments" aria-label="Key frames"></nav></div>
 <section id="view" aria-label="Synchronized pictures">
 <div id="labels"></div>
-<div id="pane"><canvas width="1944" height="360" id="picture" aria-label="Source and both first drawings"></canvas>
+<div id="pane"><canvas width="1944" height="360" id="picture" aria-label="Source and both renditions"></canvas>
 <div id="wipe"><div id="grip"></div><input id="seam" type="range" aria-label="Wipe position" min="0" max="1000" value="500"></div></div>
 </section>
 <section aria-label="Playback">
@@ -175,7 +185,7 @@ function readings({steps,probe_s,tags,directed=false}){
     for(const key of ['rows','log','history','chart'])$(key).replaceChildren()
     $('mode').textContent=directed?'Directed remakes':f.rehearsal?'Rehearsal · one trial':f.runs+' timed trials per tool'
     $('meta').textContent=f.width+' × '+f.height+' / '+Number(fps.toFixed(4))+' fps / '+f.frames+' frames '
-    $('scale').textContent=width+' × '+height
+    $('scale').textContent=width+' × '+height+(zoom?' · 3× close-up':'')
     $('meta').append(cleanName('span',directed?'Hand-keyed motion':f.assisted?'Manual label on Rea Video':'Automatic routes'))
     $('summaryTitle').textContent=directed?'Directed picture scores':f.rehearsal?'Rehearsal results':'Median time and picture scores'
     $('methods').textContent=directed?'These animations use shared hand-keyed motion and two different drawing methods. The automatic timings and quality scores are in the other view.':(f.assisted?'Rea Video declined the first pass ('+getTime(probe_s)+'). Its assisted time includes relabeling and excludes that pass. Rea for Bloodshot ran automatically.':'Both tools chose their own route.')+' The first exports use source imagery. Rea for Bloodshot fits motion to source pixels and checks the MP4 before its timer stops. Stored corrections are excluded.'
@@ -224,6 +234,7 @@ function readings({steps,probe_s,tags,directed=false}){
 // Decode the selected row and its near neighbours. A strip always
 // contains all three pictures. A late decode must never paint a new seek.
 const live=new Set()
+let zoom=false
 function discard(index){
     live.delete(index)
     shots[index].removeAttribute('src')
@@ -234,7 +245,7 @@ function requestRow(index){
     const ticket=generation, img=new Image()
     shots[index]=img
     live.add(index)
-    img.src=recordings[current].strips[index]
+    img.src=recordings[current][zoom?'detail':'strips'][index]
     img.decode().then(()=>{
         if(ticket!==generation||shots[index]!==img)return
         if(img.naturalWidth!==3*width||img.naturalHeight!==height)throw Error('row')
@@ -251,14 +262,25 @@ function requestRow(index){
     })
     return img
 }
-function selectRecording(i){
-    if(i===current)return
+function selectRecording(i,refresh=false){
+    if(i===current&&!refresh)return
     pause()
     generation++
     for(const n of live)discard(n)
     ready=false
     current=i
     const data=recordings[i]
+    $('lenses').hidden=!data.detail
+    if(!data.detail)zoom=false
+    $('loupe').setAttribute('aria-pressed',String(zoom))
+    $('moments').replaceChildren()
+    for(const [key,label] of data.moments||[]){
+        const jump=cleanName('button',label)
+        jump.title='Frame '+id(key)
+        jump.dataset.frame=key
+        jump.onclick=()=>step(key)
+        $('moments').append(jump)
+    }
     f=data.film
     shots=new Array(f.frames)
     width=data.size[0];height=data.size[1]
@@ -267,7 +289,7 @@ function selectRecording(i){
     $('play').disabled=true
     $('play').textContent='Loading'
     $('read').className='note'
-    $('read').textContent='MAE scale 0–'+ceil+' · Lower is closer to the source'
+    $('read').textContent=zoom?'Same 3× crop · Scores still use the full frame':'MAE scale 0–'+ceil+' · Lower is closer to the source'
     $('slider').disabled=$('seam').disabled=true
     document.title='Two renders · '+(data.label||'Frame review')
     readings(data)
@@ -301,6 +323,10 @@ function draw(){
     $('slider').setAttribute('aria-valuetext','Frame '+pos+' of '+limit+', '+(pos/fps).toFixed(3)+' seconds')
     $('seam').setAttribute('aria-valuetext',Math.round(seam*100)+'% '+names[indexes[0]]+', '+Math.round(100-seam*100)+'% '+names[indexes[1]])
     $('frameNo').textContent='Frame '+id(pos)+' / '+id(limit)
+    for(const b of $('moments').children){
+        if(+b.dataset.frame===pos)b.setAttribute('aria-current','true')
+        else b.removeAttribute('aria-current')
+    }
     $('playtime').textContent=(pos/fps).toFixed(3)+' s'
     cursor.setAttribute('x1',graphX(pos));cursor.setAttribute('x2',graphX(pos))
     dots.forEach((d,j)=>{d.setAttribute('cx',graphX(pos));d.setAttribute('cy',value(f[sides[j]].errors[pos]))})
@@ -342,6 +368,7 @@ function play(){
     token=requestAnimationFrame(clock);draw()
 }
 function step(n){if(!ready)return;pause();pos=n;draw()}
+$('loupe').onclick=()=>{zoom=!zoom;selectRecording(current,true)}
 $('play').onclick=play;$('prev').onclick=()=>step(pos-1);$('next').onclick=()=>step(pos+1)
 $('slider').oninput=e=>step(+e.target.value);$('seam').oninput=draw
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>switchMode(b.dataset.mode))

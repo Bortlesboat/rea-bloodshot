@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Render the extra charts or full-stage scenes, with a receipt per reel.
+set -Eeuo pipefail
+umask 077
+[[ $# == 4 && -d $1 && -d $2 && $3 =~ ^(stages|solo|retake)$ && $4 =~ ^(render|verify)$ ]] || {
+    echo "Usage: checks/chapter GATE SHOW stages|solo|retake render|verify" >&2
+    exit 2
+}
+gate=$(realpath -e -- "$1")
+cd "$2"
+export REA_LAMP_PREMIERE=$3
+name=$3
+count=150
+sha256sum --check --status edit.sha256
+(cd "$gate" && sha256sum --check --status inputs.sha256 && [[ $(cat width) == 3840 ]])
+if [[ $name == solo ]];then
+    count=240
+    for file in directed-bloodshot.mp4 directed-video.mp4; do
+        if [[ $4 == render && ! -e $file ]];then cp -- "$gate/$file" "$file";fi
+        cmp "$gate/$file" "$file"
+    done
+else
+    jq -e '(.rehearsal|not) and .runs==4 and (.assisted|not)' "$gate/film.json" >/dev/null
+    jq -e '.checked and (.stage_s|length)==2 and (.keyed|length)==2' measurements.json >/dev/null
+fi
+options=(--size 3840x2160 --shutter-deg 135 --shutter-kernel box --shutter-samples 4)
+signature() {
+    {
+        printf '%s\n' "$name" "$count" "${options[@]}"
+        sha256sum extras *.ttf plan.json
+        if [[ $name == solo ]];then sha256sum directed-*.mp4;else sha256sum measurements.json;fi
+    } | sha256sum
+}
+if [[ $4 == render ]];then
+    [[ ! -e $name.mp4 && ! -L $name.mp4 && ! -e $name.sha256 && ! -L $name.sha256 ]]
+    before=$(signature)
+    ./extras --size 1920x1080 --lint --json >"$name-lint.json"
+    jq -ce --argjson n "$count" 'select(.clean and .frames==$n)|{clean,frames}' "$name-lint.json"
+    ./extras "${options[@]}" --no-audio --backend ffmpeg --crf 13 --render "$name.mp4"
+    [[ $before == "$(signature)" ]]
+    printf '%s\n' "$before" >"$name.sha256"
+    sha256sum <"$name.mp4" >>"$name.sha256"
+fi
+[[ $(wc -l <"$name.sha256") == 2 && $(sed -n 1p "$name.sha256") == "$(signature)" &&
+    $(sed -n 2p "$name.sha256") == "$(sha256sum <"$name.mp4")" ]]
+ffprobe -v error -show_streams -of json "$name.mp4" |jq -e --arg n "$count" '(.streams|length)==1 and
+    (.streams[0]|.width==3840 and .height==2160 and .pix_fmt=="yuv420p" and .color_space=="bt709" and
+        .nb_frames==$n and .avg_frame_rate=="30/1" and .codec_name=="h264")' >/dev/null
+echo "Verified $name, $count pictures"

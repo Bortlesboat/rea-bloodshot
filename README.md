@@ -2,7 +2,7 @@
 
 Turn a local video into an editable [Bloodshot](https://github.com/anomalyco/bloodshot) project. See which frames the first drawing got right, inspect the differences and verify the recovered master against the source. You can also [author an original film](#make-an-original-film) with [Blood](https://github.com/anomalyco/blood) and the [Baku 3D SDK](docs/baku.md).
 
-[First render](#first-render) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
+[First render](#first-render) · [Friendship Day](films/friendship/) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
 
 [![Four shots from Transit. An orbit, a moving set of bars, a disc behind a grille and a red closing frame.](docs/transit.png)](examples/transit.blood)
 
@@ -93,6 +93,7 @@ Direct film paths resolve inside the film directory. Copy [the example](examples
 | [Layers](examples/layers/) | Edit the color of a disc as it passes behind a post. |
 | [Sticker](examples/sticker/) | Keep trim, outline, offset and soft shadow adjustable. |
 | [How does an LLM work?](films/llm/) | Inspect a finished lesson with platform endings, sound, captions and rebuild checks. |
+| [Friendship Day](films/friendship/) | Inspect the 4K lamp benchmark, animate seven independent rigs and compare both directed films on one clock. |
 | [Two renders](films/two-renders/) | Render an original 3D shot and compare the two drawings on one clock. |
 
 ## Review and edit

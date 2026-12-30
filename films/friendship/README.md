@@ -69,9 +69,13 @@ uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/py
     python -IB "$film/checks/video_project.py" "$TAKE" "$STAGE" "$STAGE/illustration"
 uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/python" \
     python -IB illustration/render.py -o illustrated.mp4
-"$film/checks/mux" drawing.mp4 foley.m4a Bloodshot.mp4
 "$film/checks/tag-video" illustrated.mp4 marked.mp4
-"$film/checks/mux" marked.mp4 foley.m4a Rea-Video.mp4
+./draw --exposures >order.json
+./draw --matched-blocking >presentation.json
+"$film/checks/hold" ./draw drawing.mp4 locked-bloodshot.mp4
+"$film/checks/hold" ./draw marked.mp4 locked-video.mp4
+"$film/checks/mux" locked-bloodshot.mp4 foley.m4a Bloodshot.mp4
+"$film/checks/mux" locked-video.mp4 foley.m4a Rea-Video.mp4
 ```
 
 The directed Rea Video export keeps the generated frame loop and uses an explicit limited-range BT.709 conversion with CRF 13 for the final encode. For raw RGB inputs, FFmpeg can omit the transfer and primaries even when the matrix is specified. `checks/tag-video` sets the two H.264 flags and verifies that all encoded slice bytes are identical. Only the editable copy receives the new lighting curves, joints and encoder settings. Benchmark runs always use the untouched renderer.
@@ -82,6 +86,12 @@ The stereo track contains 1,225,600 samples per channel. Each footfall combines 
 
 The two directed runtimes include different degrees of manual work and may overlap other renders. Only the serialized benchmark of the unmodified tools is suitable for reporting automatic performance.
 
+### Returning to the original cadence
+
+The 30 Hz file holds every fifth pose through the performance. The first timing pass followed a continuous spline. Comparing the area around the lamp revealed 89 changes across the jump, versus 71 in the supplied film. [The exposure sheet](source/exposure.blood) now selects 130 holds between frames 25 and 671. The two performances share exactly the same choices. The frame at 240 preserves the landing. The fade, switch and tail keep their existing keys.
+
+The post-render pass reads only the newly painted frames. It preserves native YUV samples, identifies the BT.709 matrix at both ends of the raw pipe, and requests H.264 CRF 8. Use `checks/exposures.py` to test the decoded movie against the selected input on every frame. A complete check catches unrequested matrix conversion as well as dropped or extra exposures.
+
 ## Side by side
 
 The inspector in [duet.blood](../two-renders/source/duet.blood) mounts two complete movies above three matched crops. All five images advance together. The centre crop comes from the submitted reference. A single smoothed camera follows the white lamp and opens up for the group. The counter is zero based, from 0 through 765.
@@ -91,7 +101,7 @@ Set `PAIR` to a checked result directory from [the paired test](../../tests/pair
 ```sh
 film="$PWD/films/friendship"
 ./rea direct films/two-renders/source --test
-"$film/checks/prepare" "$PAIR" "$STAGE/poses.json" "$STAGE/Rea-Video.mp4" \
+"$film/checks/prepare" "$PAIR" "$STAGE/presentation.json" "$STAGE/Rea-Video.mp4" \
     "$STAGE/Bloodshot.mp4" "$GATE"
 ./rea direct films/two-renders/source --build-to "$GATE/show"
 cd "$GATE"
@@ -168,8 +178,58 @@ A="$STAGE/Rea-Video.mp4"
 B="$STAGE/Bloodshot.mp4"
 inspect_friendship score "$MOVIE" video "$A" "$GATE/ink-score"
 inspect_friendship score "$MOVIE" bloodshot "$B" "$GATE/baku-score"
-inspect_friendship panels "$GATE/Side-by-Side.mp4" "$A" "$MOVIE" "$B" "$STAGE/poses.json"
-inspect_friendship viewer "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/baku-score" "$GATE/review"
+inspect_friendship panels "$GATE/Side-by-Side.mp4" "$A" "$MOVIE" "$B" "$STAGE/presentation.json"
+inspect_friendship exposures "$STAGE/marked.mp4" "$A" "$STAGE/order.json"
+inspect_friendship exposures "$STAGE/drawing.mp4" "$B" "$STAGE/order.json"
+inspect_friendship viewer "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/baku-score" "$GATE/review" \
+    --poses "$STAGE/presentation.json"
 ```
 
-Open `Friendship-Day-Frame-Review.html` locally to compare either version against the input. The two tabs preserve the frame number. Arrow keys step frame by frame. Drag the divider for a two-film wipe. The offline preview uses one 640 × 360 inspection image per film per frame. The accompanying CSV and plotted scores use all 3840 × 2160 pixels. Keep all media, review pages, generated artwork, encodes and local run folders private and outside Git.
+Open `Friendship-Day-Frame-Review.html` locally to compare either version against the input. The two tabs preserve the frame number. Arrow keys step frame by frame. Drag the divider for a two-film wipe. The offline preview uses one 640 × 360 inspection image per film per frame. The optional 3× view crops all three 4K decodes around the same tracked position before resizing. The accompanying CSV and plotted scores use all 3840 × 2160 pixels. Keep all media, review pages, generated artwork, encodes and local run folders private and outside Git.
+
+## Extended premiere
+
+The extended film runs for 2,566 pictures or 85.533 seconds. It keeps the original fourteen seconds of the [opening](../two-renders/source/titles.blood) in two pieces, moving the last two seconds to the end. Its first twelve seconds cover the Rex pullback, the alternating order of the four rounds and the purpose of aligning frames. The picture clock selects every other frame from that 60 Hz animation. All live action in the lamps remains on the 30 Hz clock throughout.
+
+| Start frame | What to watch |
+| --- | --- |
+| 0 | The same jump on two sets |
+| 90 | Opening film with both repositories, four clocks and the frame counter |
+| 450 | Source excerpt, how the tools drew it, and both automatic previews |
+| 735 | Median import, median render and peak resident memory |
+| 885 | Median time to MP4 and whole-frame error |
+| 1125 | The missed jump at frame 231 |
+| 1230 | Joint diagram and Baku projection |
+| 1350 | Rea Video’s entrance |
+| 1470 | Bloodshot’s reunion |
+| 1590 | Complete remakes and matched details, uninterrupted |
+| 2356 | Movement near the lamp, with full-film scores for the directed edits |
+| 2506 | Closing title |
+
+Set `SHOW` to a fresh absolute directory next to `PARTS`. The private `OPENING` is the 3840 × 2160 60 Hz master of the prologue, and `EFFECTS` is its 48 kHz stereo WAV. Rebuild both with [the title renderer](../two-renders/). As above, retain the checked 4K `GATE`, `PAIR`, `A` and `B`. Run these commands from the repository root.
+
+```sh
+mkdir "$SHOW"
+./rea direct films/two-renders/source --build-to "$SHOW/extras"
+cp "$STAGE/draw" "$SHOW/cut"
+cp "$GATE"/*.ttf "$GATE/lamps.wav" "$SHOW/"
+cp "$OPENING" "$SHOW/original.mp4"
+cp "$EFFECTS" "$SHOW/opening.wav"
+"$film/checks/records" "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/baku-score" "$SHOW"
+cd "$SHOW"
+sha256sum original.mp4 opening.wav >original.sha256
+REA_LAMP_PREMIERE=solo ./extras --plan >plan.json
+REA_LAMP_PREMIERE=solo ./extras --mix >mix.json
+sha256sum opening.wav lamps.wav extras *.ttf mix.json foley.wav plan.json >edit.sha256
+for part in opening seal;do
+    "$film/checks/trim" ./cut original.mp4 "$part" "$part.mp4"
+done
+"$film/checks/trim" ./cut "$PARTS/1.mp4" route route.mp4
+sha256sum cut original.mp4 opening.mp4 seal.mp4 route.mp4 "$PARTS/1.mp4" >cuts.sha256
+for scene in stages solo retake;do
+    "$film/checks/chapter" "$GATE" "$SHOW" "$scene" render
+done
+"$film/checks/assemble" "$GATE" "$PARTS" "$SHOW/Premiere.mp4" "$SHOW"
+```
+
+The chapter draws from the measurements, never handwritten leaderboard values. `checks/readings.py` independently recomputes the labels from the command receipts and picture logs. The score for movement uses a fixed 864 × 1440 luma crop at (768, 96) over the 89 adjacent pairs in frames 159–248. A pair counts when at least one pixel in 400 changes by at least 12 luma steps. The report includes 8- and 20-step sensitivity checks. A moving reflection can trigger the test too. Inspect geometry in the viewer before interpreting the count.

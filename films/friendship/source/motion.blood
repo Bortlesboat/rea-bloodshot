@@ -164,7 +164,7 @@ test "contacts never overshoot a hold" {
 // A shared exposure sheet for the separate Rea Video drawing. All it
 // carries are joints, aiming angles, light switches and the contact plane.
 // Each row has four centred time samples inside a 144-degree shutter.
-pub fn blocking()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+pub fn blocking(matched:bool)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
     let sheet=read_keys()?
     let raw=bloodshot.read_text_file("set.json")?
     let set=std.json.decode<Set>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
@@ -172,8 +172,9 @@ pub fn blocking()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
     let frames:Vec<Vec<Vec<f64>>>=[]
     for i in 0..sheet.ticks {
         let samples:Vec<Vec<f64>>=[]
+        let source=if matched {exposed(i)} else {i}
         for j in 0..4u64 {
-            let t=std.num.max(0.0,i.to_f64()+0.10*(j.to_f64()-1.5))
+            let t=std.num.max(0.0,source.to_f64()+0.10*(j.to_f64()-1.5))
             let row:Vec<f64>=[landing(t,pose(sheet.tracks[0],t)),dim(t),power(t),dissolve(t)]
             for id in 0..7u64 {
                 let p=pose(sheet.tracks[id],t)

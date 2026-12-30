@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Nothing is drawn here. Join the seven renders of a single Blood timeline
-# at their cut points and prove that neither picture nor AAC packets changed.
+# Join the signed reels at the Blood edit points. Verify both the pictures
+# and the effects packets and their presentation clocks after the remux.
 set -Eeuo pipefail
 umask 077
-if [[ $# != 3 || ! -d $1 || ! -d $2 || -e $3 || -L $3 ]]; then
-    echo "Usage: checks/assemble GATE PART_DIRECTORY NEW.mp4" >&2
+if [[ ( $# != 3 && $# != 4 ) || ! -d $1 || ! -d $2 || -e $3 || -L $3 ]]; then
+    echo "Usage: checks/assemble GATE PART_DIRECTORY NEW.mp4 [PREMIERE_DIRECTORY]" >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
 gate=$(realpath -e -- "$1")
 parts=$(realpath -e -- "$2")
 out=$(realpath -m -- "$3")
+extra=""
+if [[ $# == 4 ]];then extra=$(realpath -e -- "$4");fi
 tmp=$(mktemp -d "$(dirname "$out")/.assembling-XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$gate"
@@ -22,6 +24,39 @@ jq -e '.passed and .frames==2857600 and .sample_rate==48000' feature-mix.json >/
 jq -e '.fps==30 and .frames==1786 and .starts==[0,90,210,300,405,495,615,735,840,960,1726]' feature-plan.json >/dev/null
 size=$(cat width)
 [[ $size == 3840 || $size == 1920 ]]
+program="$gate/foley.wav"
+total=1786
+counts=(90 405 240 105 120 766 60)
+files=()
+for i in 0 1 2 3 4 5 6; do
+    "$here/roll" "$gate" "$parts" "$i" "$size" verify
+    files+=("$parts/$i.mp4")
+done
+if [[ -n $extra ]];then
+    [[ $size == 3840 ]]
+    cd "$extra"
+    sha256sum --check --status edit.sha256
+    sha256sum --check --status original.sha256
+    sha256sum --check --status cuts.sha256
+    sha256sum --check --status numbers.sha256
+    [[ $(sha256sum <"$parts/1.mp4" | cut -c1-64) == "$(awk 'substr($2,length($2)-5)=="/1.mp4" {print $1}' cuts.sha256)" ]]
+    cmp lamps.wav "$gate/lamps.wav"
+    cmp "$gate/film.json" records/film.json
+    uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB "$here/readings.py" records |
+        cmp - measurements.json
+    for chapter in stages solo retake;do
+        "$here/chapter" "$gate" "$extra" "$chapter" verify
+    done
+    jq -e '.passed and .frames==4105600 and .sample_rate==48000' mix.json >/dev/null
+    jq -e '.==[0,90,450,735,885,1125,1230,1350,1470,1590,2356,2506,2566]' plan.json >/dev/null
+    program="$extra/foley.wav"
+    total=2566
+    counts=(90 360 285 150 240 105 120 240 766 150 60)
+    files=("$parts/0.mp4" "$extra/opening.mp4" "$extra/route.mp4" "$extra/stages.mp4"
+           "$parts/2.mp4" "$parts/3.mp4" "$parts/4.mp4" "$extra/solo.mp4" "$parts/5.mp4"
+           "$extra/retake.mp4" "$extra/seal.mp4")
+fi
+samples=$((1600*total))
 cd "$tmp"
 hashes() {
     ffprobe -v error -protocol_whitelist file -select_streams "$1:0" -show_packets \
@@ -38,10 +73,8 @@ shape() {
       (.nb_frames|tonumber)==$n and .avg_frame_rate=="30/1" and .start_pts==0 and
       (.duration_ts*$t[0]*30 == $n*$t[1])' >/dev/null
 }
-counts=(90 405 240 105 120 766 60)
-for i in 0 1 2 3 4 5 6; do
-    "$here/roll" "$gate" "$parts" "$i" "$size" verify
-    src="$parts/$i.mp4"
+for i in "${!files[@]}"; do
+    src="${files[i]}"
     stream "$src" | jq -e '(.streams|length)==1' >/dev/null
     ffmpeg -nostdin -v error -xerror -protocol_whitelist file -i "$src" \
         -map 0:v -c:v copy -map_metadata -1 -movie_timescale 48000 "$i.mp4"
@@ -53,23 +86,23 @@ for i in 0 1 2 3 4 5 6; do
     hashes v "$src" >>pictures
     printf "file '%s.mp4'\n" "$i" >>list
 done
-[[ $(wc -l <pictures) == 1786 ]]
-ffmpeg -nostdin -v error -xerror -protocol_whitelist file -i "$gate/foley.wav" \
+[[ $(wc -l <pictures) == "$total" ]]
+ffmpeg -nostdin -v error -xerror -protocol_whitelist file -i "$program" \
     -map 0:a:0 -c:a aac -b:a 288k -ar 48000 -movie_timescale 48000 track.m4a
 ffmpeg -nostdin -v error -xerror -protocol_whitelist file -f concat -safe 1 -auto_convert 0 \
     -i list -protocol_whitelist file -i track.m4a -map 0:v:0 -map 1:a:0 -map_metadata -1 -c copy \
     -metadata title="Two Renders – Friendship Day" -movflags +faststart -movie_timescale 48000 feature.mp4
 stream feature.mp4 >feature.json
-shape 1786 <feature.json
-jq -e '(.streams|length)==2 and (.streams[1]|.codec_name=="aac" and .start_pts==0 and
-       .duration_ts==2857600 and .sample_rate=="48000" and .channels==2)' feature.json >/dev/null
+shape "$total" <feature.json
+jq -e --argjson samples "$samples" '(.streams|length)==2 and (.streams[1]|.codec_name=="aac" and .start_pts==0 and
+       .duration_ts==$samples and .sample_rate=="48000" and .channels==2)' feature.json >/dev/null
 hashes v feature.mp4 >actual
 cmp pictures actual
 hashes a track.m4a >effects
-[[ $(wc -l <effects) -gt 2790 ]]
+[[ $(wc -l <effects) -gt $((samples/1024)) ]]
 cmp effects <(hashes a feature.mp4)
 ffprobe -v error -show_frames -select_streams v:0 -show_entries frame=pts,duration -of json feature.mp4 |
-    jq -e '.frames | .[0].duration as $dt | length==1786 and $dt>0 and
+    jq -e --argjson n "$total" '.frames | .[0].duration as $dt | length==$n and $dt>0 and
         (to_entries | all(.value.duration==$dt and .value.pts==.key*$dt))' >/dev/null
 ffmpeg -nostdin -v error -xerror -i feature.mp4 -map 0:v:0 -map 0:a:0 -f null -
 ln feature.mp4 "$out"

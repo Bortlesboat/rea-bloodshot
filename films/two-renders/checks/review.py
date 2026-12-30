@@ -21,18 +21,33 @@ def dimensions(width, height):
     return [max(2, round(edge * scale / 2) * 2) for edge in (width, height)]
 
 
-def strips(directory, tmp, count, width, height):
+def strips(directory, tmp, count, width, height, aperture=None):
     # One image for an ordinal keeps the three views inseparable on slow
     # machines and makes a reverse seek independent of browser video timing.
+    directory, tmp = directory.resolve(strict=True), tmp.resolve(strict=True)
     cmd = ["ffmpeg", "-nostdin", "-n", "-v", "error", "-xerror", "-filter_complex_threads", "1"]
     for name in ["source", "video", "bloodshot"]:
         cmd += ["-protocol_whitelist", "file", "-threads", "2", "-i", directory / (name + ".mp4")]
     scale = f"scale={width}:{height}:flags=lanczos:out_range=pc:out_color_matrix=bt601,setsar=1,format=yuvj444p"
-    graph = ";".join(f"[{i}:v]setpts=PTS-STARTPTS,{scale}[c{i}]" for i in range(3))
+    extra = [""] * 3
+    if aperture is not None:
+        w, h, coords, fps = aperture
+        need(len(coords) == count and all(type(x) is int and x > 0 for x in (w, h, fps)), "bad crop list")
+        for i in range(3):
+            # Each decoder has its own target. Trigger a quarter period early
+            # so the conversion to AV_TIME_BASE cannot slip an exact cut.
+            target = f"crop@pane{i}"
+            lines = []
+            for n, (x, y) in enumerate(coords):
+                need(all(type(u) is int and u >= 0 and u % 2 == 0 for u in (x, y)), "unaligned crop")
+                lines.append(f"{max(0, n-0.25)/fps:.9f} {target} x {x}, {target} y {y};")
+            (tmp / f"follow{i}").write_text("\n".join(lines))
+            extra[i] = f"sendcmd=f=follow{i},{target}={w}:{h}:0:0,"
+    graph = ";".join(f"[{i}:v]setpts=PTS-STARTPTS,{extra[i]}{scale}[c{i}]" for i in range(3))
     cmd += ["-filter_complex", graph + ";[c0][c1][c2]hstack=inputs=3[rows]",
             "-map", "[rows]", "-an", "-threads:v", "1", "-fps_mode", "passthrough",
             "-c:v", "mjpeg", "-q:v", "3", "-start_number", "0", tmp / "%04d.jpg"]
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, cwd=tmp)
     files = [tmp / f"{i:04d}.jpg" for i in range(count)]
     need(len(list(tmp.glob("*.jpg"))) == count and all(p.is_file() for p in files), "incomplete image set")
     return ["data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode("ascii") for p in files]

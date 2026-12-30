@@ -1,0 +1,162 @@
+namespace film
+
+// Two measured chapters and full-stage excerpts. The film is cut at 30 Hz.
+// opening and seal together use all fourteen seconds of the 60 Hz prologue.
+pub const PREMIERE_END:u64=2566
+pub fn premiere_edits()->Vec<u64> {[0u64,90,450,735,885,1125,1230,1350,1470,1590,2356,2506,PREMIERE_END]}
+@derive(std.Json)
+pub struct PanelData {
+    pub stage_s:Vec<f64>
+    pub draw_s:Vec<f64>
+    pub peak:Vec<f64>
+    pub error:Vec<f64>
+    pub similarity:Vec<f64>
+    pub original:u64
+    pub automatic:Vec<u64>
+    pub keyed:Vec<u64>
+    pub checked:bool
+}
+pub struct Premiere {
+    pub roman:Type
+    pub body:Type
+    pub mono:Type
+    pub clips:Vec<Stock>
+    pub readings:Vec<PanelData>
+    pub panel:str
+}
+
+priv fn precise(x:f64)->str {
+    let n=(x*10000.0).round().to_u64()
+    "${n/10000}.${two(n/100%100)}${two(n%100)}"
+}
+priv fn spreadsheet(mut g:Glass,r:Premiere,t:f64) {
+    let d=r.readings[0]
+    let cost=r.panel=="stages"
+    let section=if cost {"AUTOMATIC   /   FOUR TRIALS PER TOOL"} else {"DIRECTED   /   OUTSIDE THE TIMED TEST"}
+    let title=if cost {"Where the time went"} else {"Did they keep the jump?"}
+    let cap=if cost {"MEDIAN SECONDS   /   PEAK MEMORY"} else {"MATCHED DETAIL   /   FRAMES 159 TO 248"}
+    air(mut g,t+8.0,0.88)
+    g.marque(72.0,50.0,12.0,PAPER,0.95)
+    g.text(r.mono,section,113.0,49.0,23.0,2.0,0.0,SILT,1.0)
+    g.text(r.mono,cap,1853.0,49.0,23.0,2.0,1.0,PAPER,1.0)
+    g.flat(60.0,90.0,1800.0,1.1,SILT,0.3)
+    g.center(r.roman,title,960.0,193.0,107.0,PAPER,1.0)
+    for j in 0..2 {
+        let ink=accent(j)
+        let x=if j==0 {958.0} else {1574.0}
+        let progress=lift(t,0.02+j.to_f64()*0.12,0.7+j.to_f64()*0.12)
+        g.glow(x,567.0,656.0,422.0,ink,0.08+progress*0.04)
+        g.center(r.body,brand(j),x,339.0,55.0,ink,1.0)
+        g.flat(x-257.0,396.0,514.0*progress,2.4,ink,0.86)
+        for k in 0..3 {
+            let u=lift(t,0.05+0.079*k.to_f64(),0.45+0.081*k.to_f64())
+            let y=479.0+143.0*k.to_f64()
+            let label=if cost {
+                if k==0 {"Import"} else if k==1 {"Draw and encode"} else {"Peak memory"}
+            } else {
+                if k==0 {"Automatic"} else if k==1 {"Hand-keyed"} else {"MAE    /    SSIM"}
+            }
+            if j==0 {g.text(r.body,label,93.0,y,52.0,-0.93,0.0,if k==1 {PAPER} else {SILT},1.0)}
+            if j==0 && k<2 {g.flat(94.0,y+70.0,1728.0,1.2,SILT,0.24)}
+            let v=if cost {
+                if k==0 {"${fixed(d.stage_s[j])} s"} else if k==1 {"${fixed(d.draw_s[j])} s"} else {"${fixed(d.peak[j])} GiB"}
+            } else {
+                if k==0 {"${d.automatic[j]} / 89"} else if k==1 {"${d.keyed[j]} / 89"}
+                else {"${fixed(d.error[j])}   /   ${precise(d.similarity[j])}"}
+            }
+            let size=if k==2 {61.0} else {80.0}
+            g.center(r.roman,v,x,y+17.0*(1.0-u),size,if k==1 {ink} else {PAPER},u)
+        }
+    }
+    g.flat(92.0,846.0,1730.0,1.15,SILT,0.34)
+    let summary=if cost {"Each stage has its own median."} else {"Source motion    ${d.original} of 89 frame changes"}
+    let note=if cost {"Peak memory is the highest process RSS across four runs. Both tools used the same four CPUs."}
+        else {"First two rows count visible changes near the lamp. The last row scores the whole film."}
+    g.center(r.body,summary,960.0,915.0,52.0,PAPER,1.0)
+    g.center(r.body,note,960.0,997.0,34.0,SILT,1.0)
+}
+
+priv fn solo(mut g:Glass,r:Premiere,f:u64) {
+    let j=if f<120 {0u64} else {1u64}
+    let i=if j==0 {25+f} else {357+f-120}
+    let ink=accent(j)
+    let p=(f%120).to_f64()/119.0
+    air(mut g,f.to_f64()/30.0,0.8)
+    g.marque(68.0,53.0,13.0,ink,1.0)
+    g.text(r.body,brand(j),109.0,53.0,43.0,-1.25,0.0,ink,1.0)
+    let title=if j==0 {"01    /    THE ARRIVAL"} else {"02    /    THE REUNION"}
+    g.text(r.mono,title,1860.0,53.0,25.0,1.95,1.0,PAPER,1.0)
+    let width=1512.0
+    let height=width*9.0/16.0
+    let x=(1920.0-width)*0.5
+    let y=114.0
+    g.glow(960.0,540.0,1260.0,950.0,ink,0.21)
+    bezel(mut g,x,y,width,height,ink)
+    g.present(r.clips[j],i,on_gate(x,y,width,height,g.scale),ui.Rect.zero())
+    g.text(r.mono,"HAND-KEYED    /    1x",60.0,1028.0,23.0,2.0,0.0,SILT,1.0)
+    tickbar(mut g,621.0,1028.0,678.0,p,ink,120)
+    g.text(r.mono,"FRAME   ${three(i)} / 765",1858.0,1028.0,24.0,1.5,1.0,PAPER,1.0)
+}
+
+impl bloodshot.Painter for Premiere {
+    fn draw(r:Premiere,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let style=v.style(ui.Style {bg:.Some(hue(DARK))})
+        v.stack("premiere",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
+            stage.layered_tri_limit=.Some(32768)
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+            let g=Glass {scale:stage.canvas.w.to_f64()/1920.0,data:std.mem.take(mut stage.tris)}
+            g.data.reserve(32768)
+            g.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
+            if r.panel=="solo" {solo(mut g,r,std.num.min(sample.frame,239u64))}
+            else {spreadsheet(mut g,r,sample.frame.to_f64()/30.0)}
+            if g.data.len()>32768 {stage.record_dropped(1)}
+            stage.tris=std.mem.take(mut g.data)
+            stage.layer_end(v)
+            show_stocks(g,mut stage,mut v)
+        }
+    }
+}
+
+pub fn premiere(mode:str,panel:str)->u8
+    needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+    std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    if mode=="--plan" {
+        bloodshot.measure_stdout(std.json.encode(premiere_edits()))?
+        return 0
+    }
+    if mode=="--mix" {return premiere_sound()?}
+    let handles=Vec.new_linear<bloodshot.VideoSource>()
+    defer {for s in move handles {s.close()}}
+    let clips:Vec<Stock>=[]
+    let readings:Vec<PanelData>=[]
+    if panel=="solo" {
+        for path in ["directed-video.mp4","directed-bloodshot.mp4"] {clips.push(open_lamp(path,mut handles)?)}
+    } else {
+        if panel!="stages" && panel!="retake" {fail bloodshot.err(.Verify,"unknown chapter")}
+        let raw=bloodshot.read_text_file("measurements.json")?
+        let d=std.json.decode<PanelData>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+        if !d.checked || d.stage_s.len()!=2 || d.draw_s.len()!=2 || d.peak.len()!=2 ||
+            d.error.len()!=2 || d.similarity.len()!=2 || d.automatic.len()!=2 || d.keyed.len()!=2 ||
+            d.original>89 {fail bloodshot.err(.Verify,"unverified measurements")}
+        readings.push(move d)
+    }
+    let size=if panel=="solo" {240u64} else {150u64}
+    let style=Premiere {roman:Type.load("Roman.ttf",17u8)?,body:Type.load("Body600.ttf",16u8)?,
+        mono:Type.load("Mono.ttf",18u8)?,clips:move clips,readings:move readings,panel:panel.clone()}
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
+        scale:.OneX,fps:bloodshot.Fps(30u32),shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(135u16)}
+    let timeline=bloodshot.Seq.new()
+    let _=timeline.beat("First drawing")
+    if size==240 {timeline.seek(frame30(120));let _=timeline.beat("Second drawing")}
+    timeline.seek(frame30(size))
+    let sheet=bloodshot.Scene<Premiere> {title:"Friendship Day",spec,duration_ns:frame30(size),
+        tl:timeline.compile_timeline()?,rig:move style,cuts:if size==240 {[frame30(120)]} else {[]},audio:[],auto_glide:false}
+    bloodshot.run_cli(sheet)
+}
+
+test "the premiere includes one complete take between matching cuts" {
+    let q=premiere_edits()
+    assert q[9]==1590 && q[10]-q[9]==766 && q[12]==2566
+    assert PREMIERE_END*1600==4105600 && q[12]-q[11]+q[2]-q[1]==420
+    assert precise(0.99316)=="0.9932"
+}

@@ -1,0 +1,97 @@
+namespace film
+
+// The incoming shot has a 30 Hz presentation clock. During the performance
+// one exposure in five is held. Preserve the contact with the letter on 240.
+// The opening dissolve, programmed dimmer and tail use their own cues.
+pub fn exposed(i:u64)->u64 {
+    if i<25 || i>671 || i%5>1 {return i}
+    if i==240 || i==241 {return 240}
+    i-i%5+1
+}
+pub fn order()->u8 needs {std.sys.Stdio} fails {bloodshot.Error} {
+    let selected:Vec<u64>=[]
+    for i in 0..766u64 {selected.push(exposed(i))}
+    bloodshot.measure_stdout(std.json.encode(selected))?
+    0
+}
+
+// The picture edit uses completed Bloodshot reels. The full 60 Hz title
+// plays in its original time on a 30 Hz timeline. Its two-second seal goes
+// at the end. Omit the shorter pullback in the 405-picture workprint.
+priv fn select_picture(mode:str,i:u64)->u64 {
+    if mode=="--opening" {return 2*i}
+    if mode=="--seal" {return 720+2*i}
+    if mode=="--route" {return 120+i}
+    exposed(i)
+}
+
+// The clock and picture selection live in Blood. Preserve planar YUV all
+// the way from the input decoder to the output codec.
+priv fn codec(args:Vec<str>)->std.sys.IoChild needs {std.sys.Process} fails {bloodshot.Error} {
+    let cmd=std.sys.command("ffmpeg")
+    cmd.args=args.clone()
+    std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) catch {
+        e=>fail bloodshot.err(.Io,"could not start the codec")
+    }
+}
+pub fn match_motion(mode:str)->u8 needs {std.sys.Process} fails {bloodshot.Error} {
+    let align=mode=="--match-motion"
+    let count=if align {766u64} else if mode=="--route" {405u64} else {840u64}
+    let frames=if align {766u64} else if mode=="--route" {285u64} else if mode=="--opening" {360u64} else {60u64}
+    let preset=if align {"fast"} else {"medium"}
+    let quality=if align {"8"} else {"13"}
+    let input=codec(["-nostdin","-v","error","-xerror","-threads","2","-protocol_whitelist","file",
+        "-i","painted.mp4","-map","0:v:0","-fps_mode","passthrough","-threads:v","1",
+        "-pix_fmt","yuv420p","-f","rawvideo","-"])?
+    let out=codec(["-nostdin","-n","-v","error","-xerror","-f","rawvideo","-pix_fmt","yuv420p",
+        // The raw pipe has no container. State its matrix on the input
+        // side as well, or FFmpeg may convert the planes from 601 to 709.
+        "-video_size","3840x2160","-framerate","30","-color_range","tv","-colorspace","bt709",
+        "-color_primaries","bt709","-color_trc","bt709","-i","pipe:0","-map","0:v:0",
+        "-c:v","libx264","-threads","3","-preset",move preset,"-crf",move quality,"-profile:v","high",
+        "-pix_fmt","yuv420p","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709",
+        "-color_range","tv","-movie_timescale","48000","-movflags","+faststart","locked.mp4"]) catch {
+        e=>{input.abort();fail e}
+    }
+    try {
+        let n=12441600u64
+        let pending=std.bytes.Bytes.with_capacity(n)
+        let next=0u64
+        for index in 0..count {
+            while pending.len()<n {
+                let got=input.read_stdout_some(mut pending) catch {e=>fail bloodshot.err(.Io,"read at $index")}
+                if got==0 {fail bloodshot.err(.Verify,"early end of plate at frame $index")}
+            }
+            while next<frames && select_picture(mode,next)==index {
+                out.write_all(pending.view_of()[0..n]) catch {e=>fail bloodshot.err(.Io,"write at $next")}
+                next+=1
+            }
+            pending.consume(n)
+        }
+        out.close_stdin()
+        let more=input.read_stdout_some(mut pending) catch {e=>fail bloodshot.err(.Io,"end of plate")}
+        if more!=0 || pending.len()!=0 || next!=frames {fail bloodshot.err(.Verify,"plate duration mismatch")}
+    } catch {e=>{input.abort();out.abort();fail e}}
+    let a=input.close() catch {e=>{out.abort();fail bloodshot.err(.Io,"decoder exit")}}
+    let b=out.close() catch {e=>fail bloodshot.err(.Io,"encoder exit")}
+    if !(a.status is .Code {code:0u8}) || !(b.status is .Code {code:0u8}) {
+        fail bloodshot.err(.Encode,"codec failed during the hold pass")
+    }
+    0
+}
+
+test "hold only adjacent exposures and protect the landing" {
+    let repeats=0u64
+    for i in 1..766u64 {
+        let a=exposed(i-1)
+        let b=exposed(i)
+        assert a<=b && b<=i+1 && b+1>=i && b<766
+        if a==b {repeats+=1}
+    }
+    assert repeats==130 && exposed(230)==231 && exposed(241)==240 && exposed(674)==674
+}
+
+test "both parts of the original opening play once at speed" {
+    assert select_picture("--opening",359)==718 && select_picture("--seal",0)==720
+    assert select_picture("--seal",59)==838 && select_picture("--route",284)==404
+}

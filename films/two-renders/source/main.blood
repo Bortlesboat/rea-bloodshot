@@ -181,6 +181,7 @@ impl bloodshot.Painter for Cinema {
 
 priv fn play(mode:str) -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
     std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    if std.sys.Env.var_non_empty("REA_LAMP_PREMIERE") is .Some(panel) {return premiere(mode,panel)?}
     if std.sys.Env.var_non_empty("REA_FRIENDSHIP_DUET") is .Some(view) {
         if view!="directed" && view!="automatic" {fail bloodshot.err(.Cli,"select directed or automatic")}
         return duet(view=="automatic")?

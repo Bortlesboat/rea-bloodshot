@@ -87,7 +87,13 @@ pub fn main()->u8 {
     provide {baku.Baku,bloodshot.FilmHost} {
         try {
             if std.os.args()==["--mix"] {mix_down()?}
-            else if std.os.args()==["--blocking"] {blocking()?}
+            else if std.os.args()==["--blocking"] {blocking(false)?}
+            else if std.os.args()==["--matched-blocking"] {blocking(true)?}
+            else if std.os.args()==["--exposures"] {order()?}
+            else if std.os.args()==["--match-motion"] {match_motion("--match-motion")?}
+            else if std.os.args()==["--opening"] {match_motion("--opening")?}
+            else if std.os.args()==["--seal"] {match_motion("--seal")?}
+            else if std.os.args()==["--route"] {match_motion("--route")?}
             else {bloodshot.run_cli(build_scene()?)}
         } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
     }

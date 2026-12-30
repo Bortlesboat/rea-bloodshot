@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Extract the complete 60 Hz opening and split off the old terminal scene.
+set -Eeuo pipefail
+umask 077
+[[ $# == 4 && -x $1 && -f $2 && ! -e $4 && ! -L $4 ]] || {
+    echo 'Usage: checks/trim DRAW SOURCE.mp4 opening|seal|route NEW.mp4' >&2
+    exit 2
+}
+draw=$(realpath -e -- "$1")
+source=$(realpath -e -- "$2")
+out=$(realpath -m -- "$4")
+temp=$(mktemp -d "$(dirname -- "$out")/.trim-XXXXXXXX")
+trap 'rm -rf -- "$temp"' EXIT
+cd "$temp"
+case "$3" in
+    opening|seal)
+        before=840
+        rate=60
+        if [[ $3 == opening ]];then after=360;else after=60;fi
+        ;;
+    route) before=405;after=285;rate=30;;
+    *) exit 2;;
+esac
+check() {
+    ffprobe -v error -protocol_whitelist file -select_streams v:0 -show_streams -of json "$1" |
+        jq -e --arg n "$2" --arg rate "$3/1" '(.streams|length)==1 and
+            (.streams[0]|.width==3840 and .height==2160 and .start_pts==0 and
+             .pix_fmt=="yuv420p" and .color_space=="bt709" and .color_range=="tv" and
+             .color_primaries=="bt709" and .color_transfer=="bt709" and
+             .nb_frames==$n and .avg_frame_rate==$rate and .r_frame_rate==$rate)' >/dev/null
+}
+check "$source" "$before" "$rate"
+cp -- "$source" painted.mp4
+"$draw" "--$3"
+check locked.mp4 "$after" 30
+cmp "$source" painted.mp4
+ln locked.mp4 "$out"
+sha256sum "$out"

@@ -280,3 +280,48 @@ pub fn feature_mix()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error
     closing(mut mix.foley,DUO_OUT.to_f64()/30.0-12.0)
     finish_mix(mut mix,FEATURE_END*2)?
 }
+
+// The longer cut uses the original title effects on both sides of the edit.
+// Everything in between runs from lamp contacts or a new mechanical cue.
+pub fn premiere_sound()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+    let sound=bloodshot.read_wav("lamps.wav")?
+    let lead=bloodshot.read_wav("opening.wav")?
+    if sound.frames()!=1225600 || lead.frames()!=672000 || sound.sample_rate!=48000u32 || lead.sample_rate!=48000u32 {
+        fail bloodshot.err(.Audio,"check the two effects stems")
+    }
+    let mix=bloodshot.MixGraph.new(frame30(PREMIERE_END),48000u32)
+    mix.target_lufs= -16.9
+    mix.max_dbtp= -2.1
+    mix.early_reflections_mix=0.046
+    mix.foley.add_room_tone(-55.0)
+    lay_down(mut mix.foley,sound,JUMP,0,90,0.74)
+    lay_down(mut mix.foley,lead,0,90,360,0.75)
+    lay_down(mut mix.foley,sound,JUMP,450,90,0.59)
+    switch_down(mut mix.foley,18.002,-0.17,0.15,0.76)
+    mix.foley.friction(at(18.012),3420.0,422.0,1680.2,-0.42,0.35,0.051)
+    switch_down(mut mix.foley,21.524,0.15,0.19,1.0)
+    mix.foley.friction(at(21.530),2930.0,539.0,247.0,0.11,-0.15,0.041)
+    for k in 0..9 {
+        let x=k.to_f64()
+        mix.foley.tap(at(21.561+x/3.1),1438.4,0.22,41.2,0.057,0.12,0.019)
+    }
+    numbers(mut mix.foley,24.5,1.0)
+    numbers(mut mix.foley,29.5,-1.0)
+    numbers(mut mix.foley,33.5,1.0)
+    mix.foley.sweep(at(37.2),358.0,769.0,84.0,1.9,-0.2,0.16,0.13)
+    mix.foley.strike(at(37.501),.Wood,341.8,85.0,0.66,-0.1,0.255)
+    mix.foley.brush(at(37.538),155.0,2147.1,0.26,0.065)
+    mix.foley.sweep(at(37.557),3190.0,93.6,327.1,1.2,-0.16,0.23,0.045)
+    mix.foley.friction(at(40.79),416.0,456.0,2807.1,-0.1,0.4,0.064)
+    mix.foley.clack(at(41.012),3u32,468.0,-0.21,0.122)
+    lay_down(mut mix.foley,sound,JUMP,1230,120,0.61)
+    mix.foley.brush(at(44.82),262.0,1338.1,-0.14,0.046)
+    lay_down(mut mix.foley,sound,25,1350,120,0.73)
+    mix.foley.brush(at(48.82),257.0,1472.1,0.22,0.052)
+    lay_down(mut mix.foley,sound,357,1470,120,0.73)
+    mix.foley.sweep(at(52.79),407.0,1086.0,160.3,1.2,-0.04,0.13,0.075)
+    lay_down(mut mix.foley,sound,0,1590,766,0.76)
+    numbers(mut mix.foley,2356.0/30.0,-1.0)
+    lay_down(mut mix.foley,lead,360,2506,60,0.84)
+    finish_mix(mut mix,PREMIERE_END*2)?
+}

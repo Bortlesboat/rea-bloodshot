@@ -69,8 +69,11 @@ def check_pixels(files, series, w, h, count):
                 diff = np.subtract(original, read(side), dtype=np.int16)
                 np.abs(diff, out=diff)
                 row = series[side][i]
+                # One BGRA pixel now occupies four contiguous int16 lanes.
+                # A single nonzero uint64 test covers all four, including alpha.
+                changed = np.count_nonzero(diff.view(np.uint64))
                 need(int(diff.max()) == row["max_error"] and
-                     int(np.count_nonzero(diff.any(axis=1))) == row["changed_pixels"] and
+                     int(changed) == row["changed_pixels"] and
                      abs(int(diff.sum()) / size - row["mae"]) < 1e-10,
                      f"{side} independent pixel check failed on frame {i}")
         for key, child in children.items():

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Collect only numerical, path-free receipts. The working pair and both
+# directed masters stay outside this directory.
+set -Eeuo pipefail
+umask 077
+[[ $# == 6 && -d $1 && -f $2 && -f $3 && -d $4 && -d $5 && -d $6 ]] || {
+    echo 'Usage: checks/records PAIR VIDEO.mp4 BLOODSHOT.mp4 VIDEO_SCORE BLOODSHOT_SCORE SHOW' >&2
+    exit 2
+}
+: "${REA_VIDEO_ROOT:?Set REA_VIDEO_ROOT to the pinned Rea Video checkout}"
+here=$(cd "$(dirname "$0")" && pwd)
+pair=$(realpath -e -- "$1")
+show=$(realpath -e -- "$6")
+uvpy=(uv run --offline --no-project --no-config --python "$REA_VIDEO_ROOT/.venv/bin/python" python -IB)
+[[ ! -e $show/records && ! -L $show/records && ! -e $show/measurements.json && ! -L $show/measurements.json ]]
+"${uvpy[@]}" "$here/../.."/two-renders/checks/check_pair.py "$pair"
+tmp=$(mktemp -d "$show/.numbers-XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/records"
+for file in film runs video-frames bloodshot-frames;do
+    cp -- "$pair/$file.json" "$tmp/records/"
+done
+for side in video bloodshot;do
+    path=$4
+    if [[ $side == bloodshot ]];then path=$5;fi
+    cp "$path/quality.json" "$tmp/records/directed-$side.json"
+    cp "$path/directed-$side-frames.json" "$tmp/records/"
+done
+"${uvpy[@]}" "$here/jump.py" "$pair" "$2" "$3" "$4" "$5" >"$tmp/records/jump.json"
+cd "$tmp"
+"${uvpy[@]}" "$here/readings.py" records >measurements.json
+if grep -Eq '(/home/|/tmp/|/Users/|/private/|/mnt/)' records/*.json; then
+    echo "Local path in measurement pack" >&2
+    exit 1
+fi
+sha256sum records/*.json measurements.json >numbers.sha256
+cat measurements.json
+mv records measurements.json numbers.sha256 "$show/"

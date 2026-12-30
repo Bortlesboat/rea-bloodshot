@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Work in a fresh directory with just one local render. The drawing program
+# supplies the map, reads the native samples and holds the selected pictures.
+set -Eeuo pipefail
+umask 077
+[[ $# == 3 && -x $1 && -f $2 && ! -e $3 && ! -L $3 ]] || {
+    echo 'Usage: checks/hold DRAW RENDER.mp4 OUTPUT.mp4' >&2
+    exit 2
+}
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+draw=$(realpath -e -- "$1")
+input=$(realpath -e -- "$2")
+out=$(realpath -m -- "$3")
+probe() {
+    ffprobe -v error -protocol_whitelist file -show_streams -of json "$1" |
+        jq -e '(.streams|length)==1 and (.streams[0]|.width==3840 and .height==2160 and .start_pts==0
+            and .color_space=="bt709" and .color_primaries=="bt709" and .color_transfer=="bt709"
+            and .color_range=="tv" and .codec_name=="h264" and .pix_fmt=="yuv420p"
+            and .nb_frames=="766" and .avg_frame_rate=="30/1" and .r_frame_rate=="30/1")' >/dev/null
+}
+probe "$input"
+temp=$(mktemp -d "$(dirname -- "$out")/.exposure-XXXXXXXX")
+trap 'rm -rf -- "$temp"' EXIT
+cd "$temp"
+cp -- "$input" painted.mp4
+"$draw" --match-motion
+"$here/tag-video" locked.mp4 tagged.mp4
+probe tagged.mp4
+cmp "$input" painted.mp4
+ln tagged.mp4 "$out"
+sha256sum "$out"

@@ -1,6 +1,6 @@
 """Build an offline, frame-steppable comparison from the release files.
 
-Usage: viewer.py PAIR VIDEO_MASTER BLOOD_MASTER VIDEO_SCORE BLOOD_SCORE OUTPUT
+Usage: viewer.py PAIR VIDEO_MASTER BLOOD_MASTER VIDEO_SCORE BLOOD_SCORE OUTPUT [--poses POSES]
 The masters are the directed MP4s and the score folders come from score.py.
 No reference audio, private paths or browser/network access enter the page.
 """
@@ -70,6 +70,24 @@ def directed(pair, movies, readings, work):
             "tags": tags, "strips": strips}, series
 
 
+def lens(poses):
+    # Use the same smooth centre as the edit. Both comparisons get the
+    # same 1280 x 720 window. Decode the original 4K frames for this view.
+    helper = runpy.run_path(str(Path(__file__).with_name("panels.py")))
+    centre = helper["focus"](poses)
+    xy = [(2*round(max(0, min(1280, x*1.2-320))), 2*round(max(0, min(720, y*1.2-180))))
+          for x, y in centre]
+    need(len(xy) == 766 and len(set(xy)) > 200, "incomplete lamp path")
+    return 1280, 720, xy, 30
+
+
+def add_detail(data, path, folder, window):
+    folder.mkdir()
+    data["detail"] = view["strips"](path, folder, 766, *data["size"], aperture=window)
+    data["moments"] = [[57, "Entrance"], [231, "Jump"], [240, "Landing"],
+                       [402, "Friends arrive"], [570, "All seven"], [720, "Lights out"]]
+
+
 def write_csv(path, pair, directed_frames):
     auto = {s: load(pair / f"{s}-frames.json") for s in sides}
     fields = ["mae", "ssim_yuv", "max_error", "changed_pixels"]
@@ -86,6 +104,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for field in ("pair", "video", "blood", "video_score", "blood_score", "output"):
         p.add_argument(field, type=Path)
+    p.add_argument("--poses", type=Path, help="include an offline 3× close-up from the 4K picture")
     a = p.parse_args()
     a.output.mkdir(mode=0o700, exist_ok=False)
     pair = a.pair.resolve(strict=True)
@@ -95,6 +114,12 @@ def main():
         need(early["film"]["runs"] == 4 and not early["film"]["rehearsal"], "use a checked release")
         early["label"] = "Automatic"
         late, series = directed(pair, [a.video, a.blood], [a.video_score, a.blood_score], work)
+        if a.poses:
+            window = lens(a.poses)
+            add_detail(late, work / "plates", work / "late", window)
+            add_detail(early, pair, work / "early", window)
+            for name, path in zip(sides, [a.video, a.blood], strict=True):
+                need(checks["digest"](path) == late["film"][name]["sha256"], "changed directed file")
         checks["verify"](pair, False)
         write_csv(work / "frames.csv", pair, series)
         template = (CORE / "review.html").read_text()
