@@ -12,6 +12,8 @@ from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Public default used by existing film checkers through runpy.
+SIDES = ("video", "bloodshot")
 PICTURES = {"video": "take/code/remake.mp4", "bloodshot": "project/drawing.mp4", "cels": "project/drawing.mp4"}
 
 
@@ -34,7 +36,7 @@ def output(*args):
 
 
 def schedule(draft, candidate="bloodshot"):
-    sides = ("video", candidate)
+    sides = (SIDES[0], candidate)
     rows = ["auto-video"]
     if not draft:
         rows.extend("warm-" + side for side in sides)
@@ -288,7 +290,7 @@ def summarize(source, runs, dest, draft, candidate="bloodshot"):
                    "labels": auto["evidence"]["labels"]}
         if candidate == "cels":
             summary["schema"] = "rea.cel-pair.v1"
-        for side in ("video", candidate):
+        for side in (SIDES[0], candidate):
             first = records[side + "-1"]
             movie = stage / (side + ".mp4")
             shutil.copyfile(runs / (side + "-1") / first["picture"], movie)
@@ -307,7 +309,7 @@ def summarize(source, runs, dest, draft, candidate="bloodshot"):
         save(stage / "clocks.json", clocks)
         (stage / "SHA256SUMS").write_text("".join(f"{digest(f)}  {f.name}\n" for f in sorted(stage.iterdir())))
         stage.rename(dest)
-    for side in ("video", candidate):
+    for side in (SIDES[0], candidate):
         s = summary[side]
         print(f"{side:10}  {fixed(s['median_s']):>6} s   mean BGRA error {s['mae']:.4f}   YUV SSIM {s['ssim']:.5f}")
 
