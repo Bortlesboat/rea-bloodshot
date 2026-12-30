@@ -130,10 +130,28 @@ def report(directory):
     lines += [
         "",
         "The test measures when the picture changes. It cannot establish the exact shape or position of "
-        "the reflector, and a reflection can trigger it. Inspect the jump, the arrivals and the fade "
-        "at frame 700 in the review. The lighting during the fade remains the largest measured error in both "
-        "directed movies. The automatic Bloodshot version has slightly higher whole-frame SSIM than its "
-        "directed remake despite losing much of the motion.",
+        "the reflector, and a reflection can trigger it. Compare the white shade in midair at frame 231, "
+        "the blur on the large red lamp as it lands at 419, the hinges at 570 and the brief afterglow at "
+        "720–722. The lamps have the same timing in the two directed versions. Their joints, reflections "
+        "and shadows differ from the recording. Neither matches a full reference frame exactly.",
+        "",
+        "## Where the drawings differ",
+        "",
+        "The following means use all pixels in each listed group of frames. The final 43 black pictures "
+        "are included in the whole-film comparisons above. The active intervals below keep those holds "
+        "separate so that a long black tail cannot mask the motion.",
+        "",
+        "| Part of shot | Frames | Rea Video MAE ↓ | Rea for Bloodshot MAE ↓ |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    active = [[row["mae"] for row in read(directory / f"directed-{s}-frames.json")] for s in SIDES]
+    spans = [(0, 25, "Opening"), (25, 159, "Approach"), (159, 249, "Jump"), (249, 356, "Recovery"),
+             (356, 452, "Entrances"), (452, 551, "Turns"), (551, 665, "Lineup"),
+             (665, 720, "Fade"), (720, 723, "Afterglow"), (723, 766, "Tail")]
+    for i, j, title in spans:
+        left, right = [sum(series[i:j]) / (j-i) for series in active]
+        lines.append(f"| {title} | {i}–{j-1} | {left:.4f} | {right:.4f} |")
+    lines += [
         "",
         "## Reproduce the measurements",
         "",

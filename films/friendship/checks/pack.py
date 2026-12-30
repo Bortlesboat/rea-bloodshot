@@ -29,8 +29,8 @@ def sha(path):
         return hashlib.file_digest(src, "sha256").hexdigest()
 
 
-def captions():
-    bodies = (HERE.parent / "effects.en.srt").read_text().strip().split("\n\n")
+def captions(text=None, frames=2566, count=34):
+    bodies = (text or (HERE.parent / "effects.en.srt").read_text()).strip().split("\n\n")
     output = []
     end = 0
     for expected, text in enumerate(bodies, 1):
@@ -42,14 +42,26 @@ def captions():
             return int(mm)*60 + int(ss) + int(ms)/1000
 
         start, stop = map(seconds, timing.split(" --> "))
-        need(end <= start < stop <= 2566/30, "caption overlap or out of bounds")
+        need(end <= start < stop <= frames/30, "caption overlap or out of bounds")
         output.append([start, stop, description])
         end = stop
-    need(len(output) == 34, "missing sound cues")
+    need(len(output) == count, "missing sound cues")
     return output
 
 
-def index(records):
+def index(records, full=None):
+    if full:
+        plan = full["CUTS"]
+        cues = captions(full["captions"](), plan[-1], 55)
+        takes = [plan[j] for j in full["TAKES"]]
+        headings = labels[:7] + ["First projector", "Rea Video", "Second projector", "Rea for Bloodshot",
+                                  "Both projectors", "Side by side"] + labels[-2:]
+        hint = ("The full takes start at 0:47.13 and 1:14.80. Choose a view to compare the same frame. "
+                "Use the slider to pause on a pose or open the inspector to see the reference.")
+    else:
+        plan, cues, takes, headings = starts, captions(), [], labels
+        hint = ("The full side-by-side starts at 0:53. The inspection page opens on the jump. "
+                "Drag the divider, switch between the automatic and hand-keyed versions, or follow the lamp at 3×.")
     info = facts["facts"](records)
     film = read(records / "film.json")
     ab = [film[s] for s in report["SIDES"]]
@@ -60,7 +72,7 @@ def index(records):
         need([n[1] * 400 >= 864*1440 for n in jump["directed_" + side]["changed_pixels"]] == source,
              "change positions do not match")
     chapters = []
-    for i, name in zip(starts[:-1], labels, strict=True):
+    for i, name in zip(plan[:-1], headings, strict=True):
         mm, ss = divmod(i/30, 60)
         clock = f"{int(mm):02d}:{ss:05.2f}".rstrip("0").rstrip(".")
         chapters.append(f'<a data-frame="{i}" href="Premiere.mp4#t={i/30:.6f}"><time>{clock}</time>{name}</a>')
@@ -93,7 +105,8 @@ def index(records):
         ("Directed SSIM", [f"{x:.4f}" for x in info["similarity"]])])
     page = (HERE / "screening.html").read_text()
     for key, value in [("CHAPTERS", ''.join(chapters)), ("AUTOMATIC", automatic), ("DIRECTED", directed),
-                       ("CUES", json.dumps(captions(), ensure_ascii=True))]:
+                       ("CUES", json.dumps(cues, ensure_ascii=True)), ("TAKES", json.dumps(takes)),
+                       ("LENGTH", "02:15" if full else "01:25.53"), ("HINT", html.escape(hint))]:
         token = "@@" + key + "@@"
         need(page.count(token) == 1, "missing table")
         page = page.replace(token, value)
@@ -126,7 +139,9 @@ def main():
     for arg in ("show", "viewer", "movie", "cover", "output"):
         parser.add_argument(arg, type=Path)
     parser.add_argument("--board", type=Path, help="optional five-picture 4K result card")
+    parser.add_argument("--cinema", action="store_true", help="use the chaptered 135 s 1080p cut")
     a = parser.parse_args()
+    full = runpy.run_path(str(HERE / "cinema.py")) if a.cinema else None
     records = a.show / "records"
     need(read(a.show / "plan.json") == starts and not a.output.exists(), "bad chapter plan or output")
     need(read(a.show / "measurements.json") == facts["facts"](records), "scoreboard drift")
@@ -141,13 +156,18 @@ def main():
     check_picture(a.cover)
     movie = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
                                                 "-show_streams", "-of", "json", a.movie]))
-    v, s = movie["streams"]
-    need(v["codec_name"] == "h264" and v["nb_frames"] == "2566" and v["width"] == 1920 and
+    if full:
+        need(full["verify"](a.movie)["width"] == 1920, "expected the 1080p cinema cut")
+    else:
+        need(len(movie["streams"]) == 2, "unexpected tracks")
+    v, s = movie["streams"][:2]
+    frames = full["CUTS"][-1] if full else starts[-1]
+    need(v["codec_name"] == "h264" and v["nb_frames"] == str(frames) and v["width"] == 1920 and
          v["height"] == 1080 and v["avg_frame_rate"] == "30/1" and s["codec_name"] == "aac"
-         and s["duration_ts"] == 4105600 and s["sample_rate"] == "48000", "expected a complete 1080p show")
+         and s["duration_ts"] == frames*1600 and s["sample_rate"] == "48000", "expected a complete 1080p show")
     with tempfile.TemporaryDirectory(dir=a.output.parent) as tmp:
         folder = Path(tmp)
-        page = index(records)
+        page = index(records, full)
         if a.board:
             check_picture(a.board)
             shutil.copyfile(a.board, folder / "Results.png")
@@ -171,12 +191,15 @@ def main():
                         for field in ["mae", "ssim_yuv", "max_error", "changed_pixels"]:
                             need(row[f"{key}_{side}_{field}"] == str(score[field]), "bad CSV value")
         shutil.copyfile(a.movie, folder / "Premiere.mp4")
-        shutil.copyfile(HERE.parent / "effects.en.srt", folder / "Premiere.en.srt")
+        subtitles = full["captions"]() if full else (HERE.parent / "effects.en.srt").read_text()
+        (folder / "Premiere.en.srt").write_text(subtitles)
         shutil.copyfile(a.cover, folder / "Cover.png")
         (folder / "Read me.txt").write_text(
             "Extract the entire folder, then open Index.html in a desktop browser.\n"
             "Select a chapter to start the film there. Open Premiere.mp4 directly to watch the whole edit.\n"
             "Enable English captions in the player for sound descriptions. There is no dialogue.\n"
+            + ("Choose a view beneath the player to switch between full takes and the split on the same frame.\n"
+               if full else "") +
             "Use the frame inspector to switch between automatic and hand-keyed films.\n"
             "Compare against the reference, drag the divider, and step with the left and right arrow keys.\n"
             "The CSV contains scores computed at 4K. The interactive previews are smaller.\n"

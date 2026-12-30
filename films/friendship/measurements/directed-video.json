@@ -1,12 +1,12 @@
 {
   "scope": "directed",
   "side": "video",
-  "sha256": "2dae06fc31648cc6b7f41cfff9df926e952bd90bbe869021d4d555999a310485",
+  "sha256": "198c4e0def11d873270f1d8d7ef92f75ef3d4b87e199043d99d95efa46c8ac76",
   "input_sha256": "c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4",
   "pictures": 766,
-  "mae": 1.9375009720610514,
-  "ssim": 0.9799771174934726,
+  "mae": 1.6797707491751332,
+  "ssim": 0.9810785509138381,
   "exact_after_encode": 0,
   "color_matches": true,
-  "worst_frame": 700
+  "worst_frame": 419
 }

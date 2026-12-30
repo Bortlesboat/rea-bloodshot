@@ -48,17 +48,50 @@ nav h2{grid-column:span 2}nav>a{line-height:1.25}h2{font-size:34px}
 .section{margin-top:1.5rem;padding:1.5rem 0}.links{gap:18px}.section p{margin:.5rem 0}
 }
 @media(max-width:480px){nav>a{display:block}time{display:block;margin-bottom:3px}td,th{font-size:13px}tr>:first-child{width:36%}.links a{font-size:14px}}
+#compare{margin-top:14px;padding:5px 0 12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.views,.transport,.steps{display:flex;gap:8px;align-items:center}
+.views,.transport{justify-content:space-between}
+.transport{margin-top:10px}
+#compare button{color:var(--paper);border:1px solid #ffffff40;border-radius:5px;background:#071321;min-height:41px;font:600 14px/1.15 system-ui,sans-serif;padding:6px 12px;cursor:pointer}
+#compare button:hover{border-color:#aab8c5}
+#compare button:focus-visible,#compare input:focus-visible{outline:2px solid white;outline-offset:2px}
+#compare button[disabled]{opacity:.4;cursor:default}
+#compare .views button{width:33.33%;color:var(--accent)}
+.views button:first-child{--accent:var(--gold)}
+.views button:nth-child(2){--accent:var(--sky)}
+.views button:last-child{--accent:var(--paper)}
+#compare button[aria-pressed=true]{background:var(--accent);color:#071525;border-color:var(--accent)}
+#compare input{min-width:42px;flex:1;height:28px;accent-color:var(--sky);cursor:pointer}
+#counter{min-width:10ch;text-align:center;font:500 14px/1.2 ui-monospace,monospace}
+#compare .steps button{font-size:19px;width:42px;padding:0}
+@media(min-width:861px){.cinema nav>a{padding:clamp(6px,.85vw,14px) 2px}}
+@media(max-width:670px){.views,.transport,.steps{gap:5px}#compare button{font-size:13px;padding:6px;min-height:44px}
+.transport{flex-wrap:wrap}#compare input{order:3;flex-basis:100%;margin:0}#compare .steps button{width:44px}}
 </style>
 <header>
 <a href="#film"><svg viewBox="0 0 68 28" fill="none" width="68" height="28" aria-hidden="true"><ellipse cx="25" cy="14" rx="23" ry="8" transform="rotate(-22 25 14)" stroke="#ffbc73" stroke-width="2"/><ellipse cx="43" cy="14" rx="23" ry="8" transform="rotate(22 43 14)" stroke="#6ed4ff" stroke-width="2"/></svg>Bloop Labs &nbsp; / &nbsp; Friendship Day</a>
-<small>OFFLINE EDITION &nbsp; · &nbsp; 01:25.53</small>
+<small>OFFLINE EDITION &nbsp; · &nbsp; @@LENGTH@@</small>
 </header>
 <h1>Two renders</h1>
 <main>
 <div>
 <video id="film" controls playsinline preload="metadata" poster="Cover.png" src="Premiere.mp4" aria-label="Two renders. A comparison with sound effects only."></video>
+<div id="compare" hidden role="group" aria-label="Compare the same moment">
+<div class="views">
+<button type="button" aria-pressed="false">Rea Video</button>
+<button type="button" aria-pressed="false">Rea for Bloodshot</button>
+<button type="button" aria-pressed="false">Side by side</button>
+</div>
+<div class="transport"><div class="steps">
+<button id="earlier" type="button" aria-label="Previous frame">‹</button>
+<output id="counter" for="scrub" aria-live="off">Frame 231</output>
+<button id="later" type="button" aria-label="Next frame">›</button></div>
+<input type="range" min="0" max="765" value="231" id="scrub" aria-label="Frame of this take">
+<button type="button" id="jump">Jump</button><button type="button" id="seven">All seven</button>
+</div>
+</div>
 <div class="links"><a class="lead" href="Friendship-Day-Frame-Review.html">Inspect all 766 frames ↗</a><a href="Premiere.mp4">Open MP4</a><a href="Friendship-Day-Frames.csv" download>Download CSV</a></div>
-<p id="hint">The full side-by-side starts at 0:53. The inspection page opens on the jump. Drag the divider, switch between the automatic and hand-keyed versions, or follow the lamp at 3×.</p>
+<p id="hint">@@HINT@@</p>
 </div>
 <nav aria-label="Chapters"><h2>Chapters</h2>@@CHAPTERS@@</nav>
 </main>
@@ -74,12 +107,65 @@ nav h2{grid-column:span 2}nav>a{line-height:1.25}h2{font-size:34px}
 <footer><span>1080p film &nbsp; / &nbsp; 4K measurements &nbsp; / &nbsp; Original stereo effects</span><a href="Method.txt">Read the method</a><a href="SHA256SUMS.txt">Verify files</a></footer>
 <script>
 const player=document.getElementById('film'),items=[...document.querySelectorAll('nav>a')]
-if(window.VTTCue && player.addTextTrack){
+const takes=@@TAKES@@
+function addDescriptions(){
+ if(!window.VTTCue || !player.addTextTrack)return
+ if(Array.from(player.textTracks||[]).some(t=>['captions','subtitles'].includes(t.kind)))return
  const fx=player.addTextTrack('captions','English · sound effects','en')
  for(const [start,end,text] of @@CUES@@)fx.addCue(new VTTCue(start,end,text))
  fx.mode='disabled'
 }
+if(player.readyState>0)addDescriptions()
+else player.addEventListener('loadedmetadata',addDescriptions,{once:true})
+let follow=()=>{}
+if(takes.length){
+ document.body.classList.add('cinema')
+ const compare=document.getElementById('compare'),views=[...compare.querySelectorAll('.views button')]
+ const counter=document.getElementById('counter'),range=document.getElementById('scrub')
+ const back=document.getElementById('earlier'),next=document.getElementById('later')
+ let preferred=2,frame=231,displayed=-1
+ const paint=(view,i)=>{
+   if(view===displayed && frame===i)return
+   displayed=view
+   if(view!==-1)preferred=view
+   frame=i
+   counter.textContent='Frame '+String(frame).padStart(3,'0')
+   range.value=String(frame)
+   back.disabled=frame===0
+   next.disabled=frame===765
+   views.forEach((button,j)=>button.setAttribute('aria-pressed',String(view===j)))
+ }
+ follow=t=>{
+   if(player.seeking)return
+   const absolute=Math.floor(t*30+0.0001)
+   const k=takes.findIndex(f=>f<=absolute && absolute<f+766)
+   paint(k,k===-1?frame:absolute-takes[k])
+ }
+ function seek(k,i,stop){
+   if(player.error)return unsupported()
+   if(stop)player.pause()
+   i=Math.max(0,Math.min(765,i))
+   paint(k,i)
+   player.currentTime=(takes[k]+i+0.5)/30
+   mark()
+ }
+ views.forEach((button,j)=>button.onclick=()=>seek(j,frame,false))
+ back.onclick=()=>seek(preferred,frame-1,true)
+ next.onclick=()=>seek(preferred,frame+1,true)
+ range.oninput=()=>seek(preferred,Number(range.value),true)
+ document.getElementById('jump').onclick=()=>seek(preferred,231,true)
+ document.getElementById('seven').onclick=()=>seek(preferred,570,true)
+ if(player.requestVideoFrameCallback){
+   const update=(now,meta)=>{
+     if(!player.paused)follow(meta.mediaTime)
+     player.requestVideoFrameCallback(update)
+   }
+   player.requestVideoFrameCallback(update)
+ }
+ compare.hidden=false
+}
 function mark(){
+ follow(player.currentTime)
  const now=Math.floor(player.currentTime*30+0.001)
  const active=items.reduce((prev,a)=>Number(a.dataset.frame)<=now?a:prev,items[0])
  for(const a of items) if(a===active) a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')

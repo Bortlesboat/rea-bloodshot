@@ -279,6 +279,14 @@ cmp Cinema.en.srt Cinema-HD.en.srt
 
 Use `3840` with `checks/screen` for a smaller 4K file. Always feed it the clean `full.mp4` and add navigation after encoding. `checks/cinema.py` verifies playback clocks, chapter titles, 55 sound cues and all video and audio packet hashes before publishing either file. The caption track starts switched off.
 
+To include the extended film in the offline viewer, use the `--cinema` flag and the chaptered 1080p export. You can pause on any of the 766 frames and switch between both full-screen takes and their side-by-side presentation. The **Jump** and **All seven** controls land on frames 231 and 570. The left and right buttons step by one frame within the current take.
+
+```sh
+uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
+    "$film/checks/pack.py" "$SHOW" "$GATE/review" "$CINEMA/Cinema-HD.mp4" \
+    "$SHOW/print/f0.png" "$CINEMA/Cinema.zip" --board "$GATE/scoreboard/f0.png" --cinema
+```
+
 ## Watch, scrub and verify
 
 Use a media player for the 4K premiere. To inspect the automatic take and the two hand-keyed drawings together, extract the private review ZIP. Open `Index.html` and choose a chapter. Open **Inspect all 766 frames** to drag the comparison divider, follow the reflector at 3× or use the arrow keys. The CSV and both score tables use the full 4K picture. Both HTML files work offline.

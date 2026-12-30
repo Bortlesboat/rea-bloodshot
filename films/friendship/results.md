@@ -45,8 +45,8 @@ At frame 231 the white lamp is high above the letter. Rea Video has already put 
 | --- | ---: | ---: | ---: | ---: |
 | Automatic · Rea Video | 6.0791 | 0.9736 | 698 | 0 / 766 |
 | Automatic · Rea for Bloodshot | 5.9961 | 0.9823 | 30 | 0 / 766 |
-| Directed · Rea Video | 1.9375 | 0.9800 | 700 | 0 / 766 |
-| Directed · Rea for Bloodshot | 1.6266 | 0.9817 | 700 | 0 / 766 |
+| Directed · Rea Video | 1.6798 | 0.9811 | 419 | 0 / 766 |
+| Directed · Rea for Bloodshot | 1.4417 | 0.9828 | 419 | 0 / 766 |
 
 Each picture contributes equally. MAE averages absolute differences across the four decoded BGRA channels, including the constant alpha channel. SSIM uses FFmpeg’s native YUV420 plane-weighted All score. The automatic MP4s differ from the input in color tags. The directed versions carry limited-range Rec. 709 primaries, matrix and transfer. The viewer reports the tags separately.
 
@@ -59,10 +59,27 @@ The fixed jump window spans frames 159 through 248 at 30 fps. Frame numbers star
 | Source | 71 | 71 | 71 | 89 / 89 | 0.0000 |
 | Automatic · Rea Video | 0 | 0 | 0 | 18 / 89 | 6.1431 |
 | Automatic · Rea for Bloodshot | 2 | 2 | 2 | 16 / 89 | 4.0870 |
-| Directed · Rea Video | 71 | 71 | 71 | 89 / 89 | 2.4337 |
-| Directed · Rea for Bloodshot | 71 | 71 | 71 | 89 / 89 | 2.0348 |
+| Directed · Rea Video | 71 | 71 | 71 | 89 / 89 | 2.3113 |
+| Directed · Rea for Bloodshot | 71 | 71 | 71 | 89 / 89 | 1.9295 |
 
-The test measures when the picture changes. It cannot establish the exact shape or position of the reflector, and a reflection can trigger it. Inspect the jump, the arrivals and the fade at frame 700 in the review. The lighting during the fade remains the largest measured error in both directed movies. The automatic Bloodshot version has slightly higher whole-frame SSIM than its directed remake despite losing much of the motion.
+The test measures when the picture changes. It cannot establish the exact shape or position of the reflector, and a reflection can trigger it. Compare the white shade in midair at frame 231, the blur on the large red lamp as it lands at 419, the hinges at 570 and the brief afterglow at 720–722. The lamps have the same timing in the two directed versions. Their joints, reflections and shadows differ from the recording. Neither matches a full reference frame exactly.
+
+## Where the drawings differ
+
+The following means use all pixels in each listed group of frames. The final 43 black pictures are included in the whole-film comparisons above. The active intervals below keep those holds separate so that a long black tail cannot mask the motion.
+
+| Part of shot | Frames | Rea Video MAE ↓ | Rea for Bloodshot MAE ↓ |
+| --- | ---: | ---: | ---: |
+| Opening | 0–24 | 0.6991 | 0.8044 |
+| Approach | 25–158 | 1.0286 | 0.8267 |
+| Jump | 159–248 | 1.0138 | 0.8316 |
+| Recovery | 249–355 | 0.9861 | 0.7796 |
+| Entrances | 356–451 | 2.5901 | 2.2131 |
+| Turns | 452–550 | 2.9793 | 2.6082 |
+| Lineup | 551–664 | 2.3421 | 2.1027 |
+| Fade | 665–719 | 2.2401 | 1.8914 |
+| Afterglow | 720–722 | 0.2772 | 0.2555 |
+| Tail | 723–765 | 0.0000 | 0.0000 |
 
 ## Reproduce the measurements
 

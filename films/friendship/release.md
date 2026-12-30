@@ -1,5 +1,9 @@
 # Two Renders · private screening
 
+The [full-screen performances](README.md#full-screen-performances) and [latest scores](results.md) cover the revised lighting, jump and afterglow. For the checks below, use the [first screening and its original measurements](https://github.com/blooplabs-ai/rea-bloodshot/tree/b094b5b09d31d1f8b6b2f7b201f554a91d3c3b2f/films/friendship).
+
+## First screening
+
 The [film](README.md#extended-premiere) runs 85.533 seconds. The stage breakdown starts at 24.5 seconds. At 53 seconds, the two finished performances play together at the source frame rate for all 766 frames. The opening and closing use the original Rex title sequence. The two sessions are shown as condensed graphical replays. The [timing and picture report](results.md) separates the automatic exports from the hand-keyed motion.
 
 The 4K master has 2,566 pictures, each 3840 × 2160, with a 30 Hz clock and limited-range Rec. 709 colour. The stereo effects mix runs for 4,105,600 presentation samples per channel at 48 kHz. The automatic comparison is silent. Its movement does not match the cues for the directed take.
