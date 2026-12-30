@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+[[ $# == 2 && -f $1 && ! -e $2 && ! -L $2 ]] || {
+    echo 'Usage: checks/normalize UPLOAD NEW_DIRECTORY' >&2
+    exit 2
+}
+photo=$(realpath -e -- "$1")
+mkdir -- "$2"
+cd -- "$2"
+normal="$PWD/Friendship.mp4"
+printf '%s  %s\n' 'cf4925b5cfaa1a48961af692bfe1213c82a3e6161232e53c1ba45e55ae71e101' "$photo" |sha256sum -c -
+sha256sum <"$photo" > supplied.sha256
+ffprobe -v error -show_streams -show_format -of json "$photo" >supplied.json
+ffmpeg -nostdin -v error -xerror -n -threads 5 -i "$photo" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -fps_mode passthrough -vf setsar=1 -pix_fmt yuv420p -c:v libx264 -threads:v 5 -preset veryfast -qp 0 -color_range tv -colorspace bt709 -color_trc bt709 -color_primaries bt709 -video_track_timescale 15360 -movflags +faststart -progress transcode.txt "$normal"
+echo 'Verifying 766 frames, lossless YUV and 30 fps'
+for track in supplied silent;do
+    file="$photo"; if [[ $track == silent ]];then file="$normal"; fi
+    ffmpeg -v error -nostdin -xerror -threads 4 -i "$file" -map 0:v:0 -threads:v 1 -pix_fmt yuv420p -fps_mode passthrough -f framehash -hash sha256 - | grep '^0,' > "$track.frames"
+    test "$(wc -l < "$track.frames")" = 766
+    ffprobe -v error -select_streams v:0 -show_entries stream=width,height,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate,pix_fmt,color_range,color_space,color_transfer,color_primaries:packet=pts,duration -of json "$file" | jq -Sc '{streams,packets:(.packets|sort_by(.pts))}' > "$track.clock"
+done
+cmp supplied.frames silent.frames
+cmp supplied.clock silent.clock
+test "$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$normal")" = video
+cmp supplied.sha256 <(sha256sum <"$photo")
+sha256sum Friendship.mp4 supplied.sha256 supplied.json *.frames *.clock >SHA256SUMS
+chmod 400 Friendship.mp4
+sha256sum --strict -c SHA256SUMS
+ls -lh -- Friendship.mp4
+
+test "$(sha256sum <Friendship.mp4 |cut -c1-64)" = c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4
+echo "All 766 pictures match and all timestamps agree."

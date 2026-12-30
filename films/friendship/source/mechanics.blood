@@ -87,14 +87,14 @@ priv fn plate(mut b:Board,p:P,a:P,c:P,ink:ui.Color) {
 priv fn hinge(mut b:Board,p:P,h:P,f:P,id:u64,c:Coat,d:f64) {
     let lower=h.delta(p).normal()
     let upper=f.delta(h).normal()
-    let wide=id==0 || id==4 || id==5 || id==6 || id==3
+    let wide=id==5 || id==6 || id==3
     let stem=c.shaft
     let joint=srgb(c.support)
     let metal=gain(srgb(c.beam),d)
     let side=if f.x>=p.x {1.0} else {-1.0}
     let u=if wide {near(lower.right().by(stem*1.58),at(stem*1.97,-stem*0.55),0.50)} else {lower.right().by(side*stem*1.07)}
     let v=if wide {upper.right().by(1.45*stem)} else {upper.right().by(0.8*side*stem)}
-    let q=near(h,f,if id==4 {0.53} else if wide {0.45} else {0.29})
+    let q=near(h,f,if wide {0.45} else {0.29})
     let offset=if wide {near(v,u,0.36)} else {v}
     for k in [-1.0f64,1.0] {
         let dist=u.by(k)
@@ -104,7 +104,7 @@ priv fn hinge(mut b:Board,p:P,h:P,f:P,id:u64,c:Coat,d:f64) {
         let g=h.add(offs)
         let j=f.add(offs.by(0.43))
         let body=gain(metal,if k<0.0 {0.68} else {1.03})
-        b.bar(a,e,stem*(if id==4 {1.3} else {1.0}),body)
+        b.bar(a,e,stem,body)
         if wide {
             b.bar(e,q.add(offs),stem*0.82,body)
             b.bar(q.add(offs),j,stem*0.8,body)
@@ -114,12 +114,7 @@ priv fn hinge(mut b:Board,p:P,h:P,f:P,id:u64,c:Coat,d:f64) {
     }
     b.bar(p.delta(u),p.add(u),stem*1.07,gain(joint,0.85*d))
     b.bar(f.delta(v.by(0.49)),f.add(v.by(0.49)),stem,gain(joint,0.91*d))
-    if id==4 {
-        b.oval(h,stem*2.24,stem*2.32,gain(joint,0.84*d))
-        b.oval(h.add(at(-1.8,-1.5)),stem*2.02,stem*2.1,gain(joint,1.02*d))
-        b.oval(q,stem*1.94,stem*2.03,gain(joint,d))
-        b.oval(p,stem*0.92,stem*0.91,gain(joint,0.92*d))
-    } else {
+    if id!=4 {
         b.bar(h.delta(u),h.add(u),stem*1.12,gain(joint,d))
         if !wide {
             plate(mut b,h,lower.by(stem*0.91),u.by(1.14),gain(joint,0.93*d))
@@ -136,7 +131,7 @@ priv fn hinge(mut b:Board,p:P,h:P,f:P,id:u64,c:Coat,d:f64) {
         let end=near(h.add(u),q.add(offset),0.59)
         b.bar(start.delta(offset.by(0.37)),start,2.0,join)
         spring(mut b,start.delta(offset.by(0.35)),end,stem*0.41,d)
-        if id==0 || id==5 || id==3 {
+        if id==5 || id==3 {
             let left=near(h,p,0.27)
             let right=near(h,p,0.79)
             spring(mut b,left.add(u.by(0.83)),right.add(u.by(1.44)),stem*0.29,d)
@@ -162,6 +157,92 @@ priv fn hinge(mut b:Board,p:P,h:P,f:P,id:u64,c:Coat,d:f64) {
     pin(mut b,f,stem*0.48,d)
 }
 
+// A four-bar linkage for the small pearl lamp. The pivot at the foot is
+// the front pin. The second pin travels on the opposite side of the crank.
+// As the lamp turns, the separation foreshortens in the projected view.
+priv fn balance(mut b:Board,p:P,h:P,f:P,yaw:f64,d:f64) {
+    let down=h.delta(p).normal()
+    let up=f.delta(h).normal()
+    let side=cos(yaw)
+    let foreshorten=0.47+0.53*side.abs()
+    let span=std.num.min(1.0,h.delta(p).size()/24.0)
+    let top_run=std.num.min(1.0,f.delta(h).size()/78.0)
+    let u=down.right().by(11.10*foreshorten*span)
+    let v=up.right().by(11.90*foreshorten*top_run)
+    let toe=p.add(u.by(2.0))
+    let pivot=h.delta(u)
+    let knuckle=h.add(u)
+    let rotor=h.add(up.by(20.7*top_run)).delta(v.by(1.12))
+    let seat=near(knuckle,f,0.275)
+    let hook=f.delta(up.by(21.4*top_run)).delta(v.by(0.94))
+    let neck=f.delta(up.by(29.1*top_run)).add(v.by(0.95))
+    let iron=gain(srgb(0x777673),d)
+    let metal=gain(srgb(0x8c8986),d)
+    let soft=gain(srgb(0xaaa49e),d)
+    // Back bar, the lower return spring and the triangular bell crank.
+    b.bar(toe,knuckle,6.2,metal)
+    b.bar(p,toe,7.8,iron)
+    b.bar(p,pivot,6.6,metal)
+    b.bar(pivot,knuckle,6.9,iron)
+    let catch_point=near(toe,knuckle,0.17).add(u.by(0.18))
+    let bridge=near(toe,knuckle,0.82).add(u.by(0.25))
+    spring(mut b,catch_point,bridge,1.94,d*0.81)
+    b.bar(catch_point,catch_point.delta(u.by(0.46)),2.8,iron)
+    b.bar(knuckle,seat,5.9,metal)
+    b.bar(seat,neck,6.5,metal)
+    b.bar(rotor,hook,6.0,metal)
+    b.bar(hook,f,5.8,iron)
+    b.bar(f,neck,5.8,iron)
+    b.face(pivot,knuckle,rotor,metal,iron,soft)
+    b.bar(pivot,rotor,5.1,metal)
+    b.bar(pivot,knuckle,5.4,metal)
+    spring(mut b,rotor,seat,2.21,d*0.86)
+    let capital=near(f,hook,0.29)
+    b.bar(hook,capital,6.2,metal)
+    for q in [p,pivot,knuckle,toe,seat,rotor,neck,hook] {pin(mut b,q,2.89,d)}
+    pin(mut b,catch_point,1.92,d)
+    pin(mut b,f,3.17,d)
+}
+
+// The rose model has circular gear covers on the upper bar and a
+// small return arm on the lower left, both visible when it looks up.
+priv fn rose_link(mut b:Board,p:P,h:P,f:P,d:f64) {
+    let low=h.delta(p).normal()
+    let perp=low.right()
+    let up=f.delta(h).normal()
+    let right=up.right()
+    let heel=p.delta(perp.by(18.0)).add(low.by(6.0))
+    let knee=h.delta(perp.by(12.0)).delta(low.by(10.0))
+    let crown=f.delta(up.by(18.0))
+    let spring_a=near(h,crown,0.52).delta(right.by(18.0))
+    let spring_b=near(h,crown,0.26).add(right.by(15.5))
+    let enamel=gain(srgb(0xd576ba),d)
+    let shadow=gain(srgb(0x8b4986),d)
+    let moss=gain(srgb(0x74983f),d)
+    let green=gain(srgb(0x98bc46),d)
+    b.bar(p.add(perp.by(6.7)),h.add(perp.by(7.8)),10.1,shadow)
+    b.bar(p.delta(perp.by(8.4)),h.delta(perp.by(9.0)),7.6,shadow)
+    for k in [-1.0f64,1.0] {
+        let offset=right.by(k*11.1)
+        b.bar(h.add(offset),crown.add(offset),7.2,enamel)
+    }
+    b.bar(f,crown,9.2,shadow)
+    for disc in [h,crown] {
+        b.oval(disc,17.7,18.4,moss)
+        b.oval(disc.add(at(1.0,-0.8)),16.5,17.5,gain(green,0.72))
+        pin(mut b,disc.delta(up.by(12.5)),2.54,d)
+    }
+    b.bar(p,heel,10.0,moss)
+    b.oval(p,7.8,8.0,green)
+    b.oval(heel,6.1,6.1,green)
+    b.bar(heel,knee,6.9,shadow)
+    b.bar(heel.delta(perp.by(7.4)),knee.delta(perp.by(4.6)),4.3,enamel)
+    b.bar(heel.add(perp.by(6.0)),knee.add(perp.by(3.6)),5.1,enamel)
+    spring(mut b,near(heel,knee,0.17),near(heel,knee,0.81),2.36,d)
+    spring(mut b,spring_a,spring_b,2.41,d)
+    for pos in [p,knee,heel,spring_a,spring_b] {pin(mut b,pos,2.31,d)}
+}
+
 pub fn actor(mut b:Board,r:SetRig,id:u64,t:f64) {
     if t<r.keys.tracks[id][0][0] {return}
     let k=pose(r.keys.tracks[id],t)
@@ -171,7 +252,9 @@ pub fn actor(mut b:Board,r:SetRig,id:u64,t:f64) {
     let top=l.point(0.0,0.0,-0.87).add(at(0.0,0.63*c.radius))
     let d=(0.004+0.996*dim(t)*dim(t))*power(t)
     foot(mut b,k,c,d,base)
-    hinge(mut b,base,k.elbow,top,id,c,d)
+    if id==0 {balance(mut b,base,k.elbow,top,k.yaw,d)}
+    else if id==4 {rose_link(mut b,base,k.elbow,top,d)}
+    else {hinge(mut b,base,k.elbow,top,id,c,d)}
     let socket=l.point(0.0,0.0,-0.82).add(at(0.0,c.radius*0.15))
     b.bar(top,socket,c.shaft*0.7,gain(srgb(0x938d86),d))
     shade(mut b,r.lamps[id],k,id,t,d)

@@ -98,7 +98,10 @@ def lighting(frame):
             crop = crop[crop[:, 2] > 150]
             if len(crop) == 0:
                 raise ValueError("meter occluded")
-            values.append(np.percentile(crop, 54, axis=0).round().astype(int).tolist())
+            # The codec round trip loses one code at this blue-grey level.
+            # Apply the same small pedestal correction to every swatch.
+            level = np.percentile(crop, 54, axis=0).round() + np.array([1, 2, 1])
+            values.append(np.clip(level, 0, 255).astype(int).tolist())
     return columns, rows, values
 
 

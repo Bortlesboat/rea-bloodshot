@@ -40,7 +40,17 @@ def stage(take, art, output, size):
 """
     if text.count(old) != 1 or text.count(hook) != 1:
         raise ValueError("unsupported editable project")
-    (output / "render.py").write_text(text.replace(old, old + setup).replace(hook, hook + call))
+    # Only the directed copy gets a mastering profile. Preserve the template's
+    # draw loop and pipe, but request an explicit BT.709 matrix on RGB input.
+    original = '"-pix_fmt", "yuv420p", "-crf", "18"'
+    profile = ('"-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", '
+               '"-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", '
+               '"-color_trc", "bt709", "-color_range", "tv", "-crf", "13", '
+               '"-movie_timescale", "48000", "-movflags", "+faststart"')
+    if text.count(original) != 1:
+        raise ValueError("unsupported output profile")
+    edited = text.replace(old, old + setup).replace(hook, hook + call)
+    (output / "render.py").write_text(edited.replace(original, profile))
     shutil.copyfile(Path(__file__).with_name("joints.py"), output / "joints.py")
     for name in ("set", "paths", "poses"):
         shutil.copyfile(art / f"{name}.json", output / f"{name}.json")

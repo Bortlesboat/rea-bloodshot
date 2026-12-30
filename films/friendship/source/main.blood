@@ -30,7 +30,7 @@ impl bloodshot.Painter for SetRig {
                 data:std.mem.take(mut stage.tris)}
             b.data.reserve(40960)
             let t=s.t_ns.to_f64()*0.00000003
-            if t>3.0 && t<724.0 {
+            if t>3.0 && t<719.5 {
                 room(mut b,r.set,t)
                 light_floor(mut b,r.keys,t)
                 for id in [2u64,6,5] {actor(mut b,r,id,t)}
@@ -38,7 +38,7 @@ impl bloodshot.Painter for SetRig {
                 for id in [1u64,3,4,0] {actor(mut b,r,id,t)}
                 let a=dissolve(t)
                 if a<1.0 {
-                    b.flat(at(-1.0,-1.0),at(1601.0,-1.0),at(1601.0,901.0),at(-1.0,901.0),translucent(0x000000,1.0-a*a))
+                    b.flat(at(-1.0,-1.0),at(1601.0,-1.0),at(1601.0,901.0),at(-1.0,901.0),translucent(0x000000,1.0-wall_level(a)))
                 }
             }
             if b.data.len()>65536 {stage.record_dropped(1)}

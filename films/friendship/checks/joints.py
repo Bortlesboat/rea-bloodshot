@@ -157,8 +157,18 @@ class Drawing:
         self.disc(img, c2-sole*u*.24+up, 0.18*sole, 0.84, color(0xffffff, d*.89), roll)
         self.line(img, c2+up*2, post, width*1.55, color(metal, d*.76))
         self.disc(img, post-up*5, width*1.2, width*.48, color(metal, d*1.3), roll)
-        self.link(img, post, hinge, width, metal, d, width*1.32, True)
+        # The white lamp swivels about its front pin. Sweep the opposite
+        # rail around that pin and project its span into the viewing plane.
+        span = width * (0.92 + 0.92 * abs(front) if index == 0 else 1.32)
+        rod = normal(hinge - post) * span if index == 0 else v(0, 0)
+        self.link(img, post + rod, hinge, width, metal, d, span, True)
         self.link(img, hinge, root, width*.83, metal, d, width*1.04, True)
+        if index == 4:
+            elbow = post - normal(hinge - post) * 20
+            self.line(img, post, elbow, width*.97, color(0x7f9834, d))
+            self.line(img, elbow, hinge-v(9, -8), width*.68, color(0xe076b4, d))
+            self.spring(img, elbow + v(4, -3), hinge - v(12, -10), 2.0, d)
+            self.disc(img, elbow, 5, 5, color(0x9dba51, d))
         joint = [0x777570, 0x971612, 0x191e23, 0x95afbb, 0x99ac4c, 0x887777, 0x3477c6][index]
         for p in (hinge, root):
             size = width * (2.05 if index == 4 else 0.78)
@@ -215,7 +225,7 @@ class Drawing:
             light = lerp((35, 74, 153), (218, 220, 222), min(1, max(0, 1.8*hot-.8)))
             for k, power in ((.935, .87), (.90, .95), (.845, .986), (.76, 1.0)):
                 self.disc(img, aperture, r*k*front, r*k, tuple(int(c*hot*power) for c in light), angle)
-            lens = .61 if index == 3 else .415
+            lens = .61 if index == 3 else .34 if index == 4 else .405
             bulb = aperture - along*r*min(0.42*front, hypot(*direct)*.41)
             self.disc(img, bulb, min(front*.46, lens)*r if index != 3 else min(front*.46+front**12*.15, lens)*r, r*lens,
                       lerp((0, 0, 0), (int(255*hot), int(255*hot**.5), 255), hot), angle)
@@ -247,7 +257,7 @@ class Drawing:
             img = self.ground.copy()
         else:
             img = cv.convertScaleAbs(self.ground, alpha=max(0.0, dim))
-            self.haze(img, v(509, 594), 912, 119, (145, 108, 77), .79*(1-dim)*hot)
+            self.haze(img, v(509, 594), 912, 119, (143, 116, 85), .90*(1-dim)*hot)
         for i, a in enumerate(poses):
             if not a[0]:
                 continue

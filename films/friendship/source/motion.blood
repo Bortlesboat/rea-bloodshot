@@ -129,16 +129,36 @@ pub fn landing(t:f64,k:Pose)->f64 {
     }
     top(t)
 }
+// These are scalar readings from the blank wall. A few exposures in the
+// supplied 30 Hz plate repeat. Snap the shutter to those exposure centres
+// instead of smearing the relay cut across several pictures.
 pub fn dim(t:f64)->f64 {
-    1.0-0.31*phase(t,675.0,691.0)-0.69*phase(t,686.0,702.0)
+    let f=std.f64.floor(t+0.5).to_u64()
+    if f<=673 {return 1.0}
+    if f>=702 {return 0.0}
+    let lamp:Vec<f64>=[0.998,0.990,0.990,0.977,0.961,0.941,0.917,0.917,0.889,0.857,0.823,
+        0.786,0.786,0.745,0.701,0.653,0.580,0.599,0.545,0.487,0.422,0.354,0.354,0.282,
+        0.204,0.120,0.019,0.035]
+    lamp[f-674]
 }
-pub fn power(t:f64)->f64 {1.0-phase(t,719.0,724.0)}
+// The set is interpolated in linear light. Convert relative display levels
+// into exposure at the middle blue-grey swatch before evaluating the mesh.
+pub fn wall_level(level:f64)->f64 {
+    if level<=0.0 || level>=1.0 {return limit(level)}
+    let value=level*0.60
+    let radiance=if value<=0.04045 {value/12.92} else {std.f64.pow((value+0.055)/1.055,2.4)}
+    radiance/0.31854677812509186
+}
+pub fn power(t:f64)->f64 {if t<719.5 {1.0} else {0.0}}
 pub fn dissolve(t:f64)->f64 {phase(t,3.0,17.0)}
 
 test "contacts never overshoot a hold" {
     let tr:Vec<Vec<f64>>=[[0.0,3.0],[1.0,7.0],[8.0,7.0],[11.0,1.0]]
     for i in 0..71u64 {assert coordinate(tr,1,1,1.0+i.to_f64()*0.1)==7.0}
     assert top(239.0)<470.0 && top(240.0)==569.0 && dim(704.0).abs()<0.001
+    assert dim(686.0)==dim(685.0) && dim(691.0)>dim(690.0) && dim(702.0)==0.0
+    assert power(719.3)==1.0 && power(719.7)==0.0
+    assert wall_level(0.0)==0.0 && wall_level(1.0)==1.0 && wall_level(0.5)<0.26
 }
 
 // A shared exposure sheet for the separate Rea Video drawing. All it

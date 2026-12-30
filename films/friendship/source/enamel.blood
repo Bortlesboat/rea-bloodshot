@@ -110,7 +110,10 @@ priv fn lit(mut b:Board,l:Lens,id:u64,t:f64,ink:ui.Color) {
     let shift=std.num.min(0.73,l.axis.size()*0.43/std.num.max(0.01,l.z))
     let bulb=center.delta(a.by(shift))
     let w=std.num.min(std.num.max(0.01,r-shift)*l.z,size)
-    b.ring(bulb,l.u.by(w*l.r),l.v.by(size*l.r),0.0,1.0,gain(glass,level),gain(glass,level*0.98),52)
+    let x=l.u.by(w*l.r)
+    let y=l.v.by(size*l.r)
+    b.ring(bulb,x,y,0.0,0.86,gain(glass,level),gain(glass,level*0.984),52)
+    b.ring(bulb,x,y,0.86,1.04,gain(glass,level*0.984),gain(inside,1.072),52)
     b.glow(bulb,0.74*l.r*l.z,0.76*l.r,translucent(0xfffdf3,0.23*level))
     if id==4 {
         for i in 0..12 {

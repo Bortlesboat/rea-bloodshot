@@ -16,11 +16,20 @@ Each row in [keys.json](keys.json) holds ten numbers, in order.
 | 9 | Yaw in degrees, zero facing camera and 90 to the right |
 | 10 | Pitch in degrees, positive looking down |
 
-The drawing space measures 1600 by 900 with its origin at top left. Keep the yaw unwrapped to avoid an extra spin as the shade looks past the camera. The order is pearl, scarlet, cobalt, ice, rose, vermilion and green. A lamp is off stage before its first key. After the last turn, the lamps hold their pose while the studio lights fade and the filaments cool.
+The drawing space measures 1600 by 900 with its origin at top left. Keep the yaw unwrapped to avoid an extra spin as the shade looks past the camera. The order is pearl, scarlet, cobalt, ice, rose, vermilion and green. A lamp is off stage before its first key. The final pose holds as the stage dims. Scalar readings from the unlit part of the wall determine the falloff, including held exposures. The power switch opens between frames 719 and 720.
 
 ## How to read the results
 
 The four-trial benchmark measures both unmodified automatic workflows on the same silent picture. Directed remakes use these additional pose measurements. Keep the directed movies separate from the two automatic previews and never present the timing or score of one as the other's.
+
+## Preserve the time base
+
+This study uses one specific 4K AV1 upload. `checks/normalize` makes the same input for both tools. It ignores sound, converts to lossless 4:2:0 H.264 and checks all decoded YUV hashes and presentation times against the upload. In the pinned environment the resulting file has SHA-256 `c19c105d155b00bcbf5c36f822cb2daea95e9249c36a8372f62f32d1c18738b4`. The readers use this digest to prevent mixing different cuts or benchmark inputs.
+
+```sh
+films/friendship/checks/normalize "$UPLOAD" "$INPUT_FOLDER"
+export MOVIE="$INPUT_FOLDER/Friendship.mp4"
+```
 
 ## Native drawing
 
@@ -64,9 +73,11 @@ uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/py
 "$film/checks/mux" illustrated.mp4 foley.m4a Rea-Video.mp4
 ```
 
+The directed Rea Video export keeps the generated frame loop and uses an explicit limited-range BT.709 conversion with CRF 13 for the final encode. Only the editable copy receives the new lighting curves, joints and encoder settings. Benchmark runs always use the untouched renderer.
+
 The 4K Bloodshot master takes additional shutter samples in fast sections. Add `--shutter-range 27..100:8 --shutter-range 158..245:12 --shutter-range 361..430:8 --shutter-range 529..551:8` to the drawing command for that export. The HD master and Rea Video use four samples. The 2D adapter may reuse a rendered frame during a perfectly stationary hold. Use `--size 1920` on the staging command for HD.
 
-The stereo track contains 1,225,600 samples per channel. Each footfall combines contact, a second mechanical stop, and a spring joining the next movement. The entrance pans follow the horizontal position of each lamp. The larger shade strikes use a longer decay. A relay cuts power near frame 719. The mix is generated entirely in Blood with Bloodshot's sound effects library. No audio is extracted from the reference.
+The stereo track contains 1,225,600 samples per channel. Each footfall combines contact, a second mechanical stop, and a spring joining the next movement. The entrance pans follow the horizontal position of each lamp. The larger shade strikes use a longer decay. The relay sound leads the loss of light at frame 720. The mix is generated entirely in Blood with Bloodshot's sound effects library. No audio is extracted from the reference.
 
 The two directed runtimes include different degrees of manual work and may overlap other renders. Only the serialized benchmark of the unmodified tools is suitable for reporting automatic performance.
 
