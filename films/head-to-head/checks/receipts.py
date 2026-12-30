@@ -113,6 +113,30 @@ def summarize(records, frames):
     print(f"Mean error reduction on jump frames 159–248: {drop(rows[159:249]):.3f}%")
 
 
+def verify_snapshot(data, records):
+    """A later output check stays separate from the actual benchmark."""
+    jobs = data["runs"]
+    need(data["base"] == RELEASE and set(jobs) == {"video", "cels"}, "unknown upstream check")
+    need(data["tree"] == "616d5ead4c19fc4df0bf277487207c8c3476e8d9", "different snapshot tree")
+    need(jobs["video"]["revision"] == "52d2e0a2007272dc565961aba6fd198feba99139",
+         "different reference revision in snapshot")
+    need(jobs["video"]["rea_binary"] == jobs["cels"]["rea_binary"] and
+         jobs["video"]["harness"] == jobs["cels"]["revision"] == jobs["cels"]["harness"],
+         "mixed checkouts in snapshot")
+    need(int(jobs["video"]["end_ns"]) <= int(jobs["cels"]["begin_ns"]), "snapshot checks overlapped")
+    for side, job in jobs.items():
+        ref = records[f"{side}-1"]
+        need(job["engine"] == "703ceeb2ac3c89e744568c4c7d412f71bfa07610", "different snapshot engine")
+        for key in ("tool", "schema", "input_sha256", "status", "clean", "code_label", "cpu_model", "cpus",
+                    "ffmpeg", "packages", "picture", "picture_sha256", "bytes", "evidence"):
+            need(job[key] == ref[key], f"upstream {side} changed {key}")
+        for s, expected in zip(job["steps"], ref["steps"], strict=True):
+            need(s["exit"] == 0 and s["stage"] == expected["stage"] and s["argv"] == expected["argv"],
+                 "changed snapshot command")
+        close(job["elapsed_s"], sum(x["elapsed_s"] for x in job["steps"]), "wrong snapshot total")
+    print("PASS  Both newer upstream outputs match the measured files byte for byte")
+
+
 def verify(folder):
     table = read(folder / "comparison.json")
     records = read(folder / "runs.json")
@@ -182,6 +206,8 @@ def verify(folder):
               jump["mean_abs_luma_error"][name], "wrong regional error")
     if table["harness"] == RELEASE:
         check_overlap(read(folder / "overlap.json"), motion)
+        if (folder / "upstream.json").is_file():
+            verify_snapshot(read(folder / "upstream.json"), records)
     summarize(records, frames)
     print("PASS  Four timed pairs, two warm-ups, automatic pilot and 766 frame scores per tool")
     print(f"Median {old['median_s']:.3f}s vs {new['median_s']:.3f}s, {table['speed_ratio']:.3f}x speed ratio")
@@ -245,6 +271,7 @@ if __name__ == "__main__":
         parser.error("provide --film to assemble evidence")
     verify(args.directory)
     if args.directory.resolve() == evidence or (args.directory / "first").exists():
+        need((args.directory / "upstream.json").is_file(), "missing upstream parity report")
         crosscheck(args.directory, args.directory / "first", FIRST)
         crosscheck(args.directory, args.directory / "second", SECOND)
         print("PASS  Three revisions produced identical first renders, motion and per-frame scores")

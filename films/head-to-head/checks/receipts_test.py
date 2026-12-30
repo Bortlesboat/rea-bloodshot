@@ -71,6 +71,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     VERIFY(args.folder)
     tests = list(CASES)
+    if (args.folder / "upstream.json").exists():
+        tests.extend((("upstream", "runs.video.picture_sha256", "0"*64),
+                      ("upstream", "runs.cels.evidence.edits", 2),
+                      ("upstream", "runs.video.code_label", True)))
     if (args.folder / "overlap.json").exists():
         tests.extend((("overlap", "thresholds.1", 11), ("overlap", "runs.video.sha256", "1"*64),
                       ("overlap", "runs.cels.matched_pixels.40.1", 2_000_000)))

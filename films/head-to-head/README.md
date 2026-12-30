@@ -75,6 +75,12 @@ For a [separate check](evidence/control.json), both tools ran `decompose` and `c
 
 The speed and motion gains on this shot come from choosing Cels for the job. Cels reuses unchanged fills between frames. For a scene graph, camera controls or a rig, use a different route and benchmark that task separately.
 
+### Check on newer upstream versions
+
+On 30 December we tested [Rea Video 52d2e0a](https://github.com/JuneYaooo/rea-video/commit/52d2e0a2007272dc565961aba6fd198feba99139) and [Bloodshot 703ceeb](https://github.com/anomalyco/bloodshot/commit/703ceeb2ac3c89e744568c4c7d412f71bfa07610). We started with a clean copy of 2b66ea2 and changed only `tests/REA_VIDEO_REV` and `scripts/BLOODSHOT_REV`. The [two receipts](evidence/upstream.json) record the local test tree, tool revisions, exact command arguments, CPU set and library hashes.
+
+**Both first MP4s were byte-identical to their release counterparts.** The geometry and scene evidence matched too. This was one output check per tool on a shared host. Rea Video took 507.37 s and Cels took 31.25 s. System CPU time during the stock encode was particularly variable, reaching 495.71 CPU seconds in this check. These runs do not enter the film’s medians. The released comparison uses the tested engine and baseline versions listed above.
+
 ## Replication before the crop fix
 
 The second set ran on [Rea Bloodshot be4accf](https://github.com/blooplabs-ai/rea-bloodshot/commit/be4accffe1be7b562ab60f4fc521a46b3b720eb4) with [Bloodshot 9be9c1b](https://github.com/anomalyco/bloodshot/commit/9be9c1b008b9f858e079470298a2df0077ae06f1). It used the same input, stock checkout, CPU allocation and command lines as the first set. The [eleven receipts](evidence/second/runs.json) include the routing pilot and both warm-ups. The [frame scores](evidence/second/frames.csv) and [motion measurements](evidence/second/motion.json) match the first series byte for byte.
