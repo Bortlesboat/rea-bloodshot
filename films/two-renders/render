@@ -6,6 +6,7 @@ usage() {
     cat <<'HELP'
 Usage:
   films/two-renders/render doctor
+  films/two-renders/render titles NEW_DIRECTORY [--4k]
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-preview NEW_DIRECTORY
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed NEW_DIRECTORY
   REA_SEED_MODEL=/path/to/Bloop.glb films/two-renders/render seed-4k NEW_DIRECTORY
@@ -23,6 +24,7 @@ Usage:
   films/two-renders/render screen INPUT.mp4 PAIR NEW_DIRECTORY [--check|--proof]
 
 Use doctor before rendering to check both tools, CPUs, fonts and any selected sculpture.
+Use titles for the 14-second opening with original effects and no measurements.
 Use silent to copy the picture track from a local H.264 MP4 or MOV without re-encoding.
 Use input to recheck the full-size silent Seed or Sprout recording.
 Use check for the mix, cover, eleven frames and reverse seeks.
@@ -44,6 +46,7 @@ root=$(cd -P -- "$base/../.." && pwd)
 rea="$root/rea"
 mode=${1:-}
 original=
+unset REA_TWO_RENDERS_COVER REA_TWO_RENDERS_TITLES
 digest() { sha256sum <"$1" | cut -d' ' -f1; }
 check_artwork() {
     : "${REA_SEED_MODEL:?set REA_SEED_MODEL to the approved 16-part Bloop sculpture}"
@@ -83,7 +86,75 @@ inspect_source() {
         if .source_sha256!=$sha or .picture.frames!=96 then error("the input changed during inspection")
         else . end'
 }
+stage_fonts() {
+    cp -- "$base/../llm/source/fonts/Body600.ttf" "$work/Body600.ttf"
+    cp -- /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf "$work/Roman.ttf"
+    cp -- /usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf "$work/Mono.ttf"
+}
+camera_settings() {
+    # Bloodshot integrates four rotated samples per vector edge. The eight
+    # opening samples also cover the faster camera move through the letters.
+    camera=(--size "${width}x${height}" --shutter-samples 4 --shutter-deg 135 --shutter-kernel box
+        --shutter-range 0..156:8)
+}
+check_scene() {
+    ./edit --mix >"$out/mix.json"
+    ./edit "${camera[@]}" --lint --json >"$out/scene.json"
+    jq -e --argjson n "$frames" '.passed and .sample_rate==48000 and .frames==($n*800) and .clipped_samples==0 and .click_count==0' \
+        "$out/mix.json" >/dev/null
+    jq -e --argjson n "$frames" '.clean and .frames==$n and .audio_qa.passed and .findings.total==0' "$out/scene.json" >/dev/null
+}
+verify_movie() {
+    ffmpeg -nostdin -v error -xerror -i "$1" -map 0:v:0 -map 0:a:0 -f null -
+    ffprobe -v error -show_streams -of json "$1" >"$out/streams.json"
+    jq -e --argjson w "$width" --argjson h "$height" --argjson n "$frames" '
+        def full: (.time_base|split("/")|map(tonumber)) as $t |
+          .start_pts==0 and .duration_ts*$t[0]*60==$n*$t[1];
+        (.streams|length)==2 and
+        any(.streams[]; .codec_type=="video" and .width==$w and .height==$h and
+            .avg_frame_rate=="60/1" and (.nb_frames|tonumber)==$n and full) and
+        any(.streams[]; .codec_type=="audio" and .sample_rate=="48000" and
+            .channels==2 and full)' "$out/streams.json" >/dev/null
+    "$rea" audit "$1" --sound --strict >"$out/audit.json"
+    jq -e --arg sha "$(digest "$1")" --argjson n "$frames" '
+        .passed and .picture.frames==$n and .source_sha256==$sha and .audio.passed' "$out/audit.json" >/dev/null
+}
+render_titles() {
+    [[ $# == 2 || ( $# == 3 && $3 == --4k ) ]] || { usage >&2; exit 2; }
+    local edition=HD width=1920 height=1080 frames=840
+    if [[ ${3:-} == --4k ]]; then edition=4K; width=3840; height=2160; fi
+    local name="Two-Renders-Opening-$edition.mp4" at
+    mkdir -- "$2"
+    out=$(realpath -e -- "$2")
+    work=$(mktemp -d "$out/.titles.XXXXXXXX")
+    trap 'rm --recursive -- "$work"' EXIT
+    # Build from a snapshot. No recording, run history or results are staged.
+    mkdir "$work/source"
+    cp -- "$base"/source/*.blood "$work/source/"
+    stage_fonts
+    "$rea" direct "$work/source" --build-to "$work/edit"
+    cd "$work"
+    sha256sum Body600.ttf Mono.ttf Roman.ttf source/*.blood >"$out/inputs.sha256"
+    export REA_TWO_RENDERS_TITLES=1
+    camera_settings
+    check_scene
+    ./edit "${camera[@]}" --stills "$out/frames" --at f0,f71,f185,f236,f334,f444,f563,f651,f796,f839
+    ./edit "${camera[@]}" --stills reverse --at f796,f651,f444,f185
+    for at in f796 f651 f444 f185; do cmp "$out/frames/$at.png" "reverse/$at.png"; done
+    cp foley.wav "$out/"
+    ./edit "${camera[@]}" --backend ffmpeg --crf 13 --render "$out/$name"
+    verify_movie "$out/$name"
+    jq -e '.picture.warning_count == 0' "$out/audit.json" >/dev/null || {
+        echo 'Inspect picture warnings in audit.json before using this opening.' >&2
+        exit 2
+    }
+    cd "$out"
+    sha256sum inputs.sha256 mix.json scene.json foley.wav frames/*.png "$name" streams.json audit.json >SHA256SUMS
+    sha256sum -c SHA256SUMS
+    printf 'Verified opening in %s\n' "$out"
+}
 case "$mode" in
+    titles) render_titles "$@"; exit ;;
     silent)
         shift
         exec "$base/checks/silent" "$@"
@@ -236,9 +307,7 @@ render_comparison() {
     fi
     printf '%s' "$label" >"$work/input-name"
     printf '%s  %s\n' "$id" "$label" >"$out/input.sha256"
-    cp -- "$base/../llm/source/fonts/Body600.ttf" "$work/Body600.ttf"
-    cp -- /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf "$work/Roman.ttf"
-    cp -- /usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf "$work/Mono.ttf"
+    stage_fonts
     "$rea" direct "$base/source" --build-to "$work/edit"
     cd "$work"
     unset REA_TWO_RENDERS_COVER
@@ -253,10 +322,7 @@ render_comparison() {
     elif [[ $mode == rehearsal ]] || { [[ ${4:-} == --ending ]] && jq -e '.rehearsal' film.json >/dev/null; }; then
         width=1280; height=720
     fi
-    # Bloodshot integrates four rotated samples per vector edge. The eight
-    # opening samples also cover the faster camera move through the letters.
-    camera=(--size "${width}x${height}" --shutter-samples 4 --shutter-deg 135 --shutter-kernel box
-        --shutter-range 0..156:8)
+    camera_settings
     ./edit --plan >clock.json
     frames=$(jq -er .stop clock.json)
     mapfile -t beat < <(jq -er '.starts[]' clock.json)
@@ -266,11 +332,7 @@ render_comparison() {
         "f$((beat[6]+80))" "f$((beat[7]+120))" "f$((beat[8]+140))" "f$((beat[9]+70))")
     forward=$(IFS=,; echo "${at[*]}")
     reverse="${at[7]},${at[6]},${at[5]},${at[4]},${at[2]}"
-    ./edit --mix >"$out/mix.json"
-    ./edit "${camera[@]}" --lint --json >"$out/scene.json"
-    jq -e --argjson n "$frames" '.passed and .sample_rate==48000 and .frames==($n*800) and .clipped_samples==0 and .click_count==0' \
-        "$out/mix.json" >/dev/null
-    jq -e --argjson n "$frames" '.clean and .frames==$n and .audio_qa.passed and .findings.total==0' "$out/scene.json" >/dev/null
+    check_scene
     ./edit "${camera[@]}" --stills "$out/frames" --at "$forward"
     ./edit "${camera[@]}" --stills reverse --at "$reverse"
     for i in 7 6 5 4 2; do cmp "$out/frames/${at[i]}.png" "reverse/${at[i]}.png"; done
@@ -295,19 +357,7 @@ render_comparison() {
         if (( frames % 3 != 0 )); then
             "$base/checks/movie-clock" "$target" "$frames" "$out/Two-Renders.mp4"
         fi
-        ffmpeg -nostdin -v error -xerror -i "$out/Two-Renders.mp4" -map 0:v:0 -map 0:a:0 -f null -
-        ffprobe -v error -show_streams -of json "$out/Two-Renders.mp4" >"$out/streams.json"
-        jq -e --argjson w "$width" --argjson h "$height" --argjson n "$frames" '
-            def full: (.time_base|split("/")|map(tonumber)) as $t |
-              .start_pts==0 and .duration_ts*$t[0]*60==$n*$t[1];
-            (.streams|length)==2 and
-            any(.streams[]; .codec_type=="video" and .width==$w and .height==$h and
-                .avg_frame_rate=="60/1" and (.nb_frames|tonumber)==$n and full) and
-            any(.streams[]; .codec_type=="audio" and .sample_rate=="48000" and
-                .channels==2 and full)' "$out/streams.json" >/dev/null
-        "$rea" audit "$out/Two-Renders.mp4" --sound --strict >"$out/audit.json"
-        jq -e --arg sha "$(digest "$out/Two-Renders.mp4")" --argjson n "$frames" '
-            .passed and .picture.frames==$n and .source_sha256==$sha and .audio.passed' "$out/audit.json" >/dev/null
+        verify_movie "$out/Two-Renders.mp4"
     fi
     if [[ -n $original ]]; then
         cmp -- "$original" source.mp4

@@ -34,6 +34,7 @@ uv run --offline --no-project --no-config --python /usr/bin/python3 python -IB f
 ./tests/report
 ./tests/shot-map
 ./tests/seed
+./rea direct films/two-renders/source --test
 ./tests/aac
 ./tests/jobs
 ./tests/editor

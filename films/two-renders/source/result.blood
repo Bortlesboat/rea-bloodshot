@@ -81,6 +81,10 @@ pub fn results(mut g:Glass,c:Cinema,t:f64,timing:bool) {
 }
 
 pub fn signoff(mut g:Glass,c:Cinema,t:f64) {
+    let title=if c.filename=="clip.mp4" {"One clip. Two offline code renderers."} else {"One four-second film. Two offline code renderers."}
+    seal(mut g,c.roman,c.body,c.mono,title,t)
+}
+pub fn seal(mut g:Glass,roman:Type,body:Type,mono:Type,title:str,t:f64) {
     air(mut g,36.0+t,0.48)
     // Keep the camera traveling through the lock and into the fade.
     // As we push in, lift the optical center clear of the lower credit.
@@ -115,10 +119,9 @@ pub fn signoff(mut g:Glass,c:Cinema,t:f64) {
         g.glow(lx,ly,179.0,114.0,ink,0.22*enter)
         flare(mut g,lx,ly,lift(t,0.63,1.02)*(1.0-lift(t,1.04,1.75)),ink)
     }
-    g.center(c.roman,"Two renders",960.0,626.0+(1.0-visible)*32.0,152.0,PAPER,visible)
-    let title=if c.filename=="clip.mp4" {"One clip. Two offline code renderers."} else {"One four-second film. Two offline code renderers."}
-    g.center(c.body,title,960.0,808.0,45.0,PAPER,visible)
-    g.text(c.mono,"BLOOP LABS     /     MADE WITH BLOODSHOT",960.0,965.0,25.0,3.1,0.5,SILT,visible)
+    g.center(roman,"Two renders",960.0,626.0+(1.0-visible)*32.0,152.0,PAPER,visible)
+    g.center(body,title,960.0,808.0,45.0,PAPER,visible)
+    g.text(mono,"BLOOP LABS     /     MADE WITH BLOODSHOT",960.0,965.0,25.0,3.1,0.5,SILT,visible)
     g.cam=Camera {}
     g.flat(0.0,0.0,1920.0,1080.0,DARK,lift(t,1.78,2.0))
 }

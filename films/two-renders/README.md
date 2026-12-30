@@ -2,9 +2,27 @@
 
 **Can two local drawing tools recover the same motion?** A camera pulls back from a filename into two Rex sessions. Each tool draws the same clip. Compare the results at full speed, inspect the largest miss and see the measured export times.
 
-[Screen your own clip](#screen-your-own-clip) · [Measured results](results.md) · [Director’s copy](notes/README.md) · [Production plan](production.md) · [Frame viewer](#compare-every-frame) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
+[Render the opening](#render-the-opening) · [Screen your own clip](#screen-your-own-clip) · [Measured results](results.md) · [Director’s copy](notes/README.md) · [Production plan](production.md) · [Frame viewer](#compare-every-frame) · [Set up both tools](checks/README.md) · [3D source](seed/main.blood) · [Edit](source/edit.blood) · [Stereo effects](source/sound.blood) · [How recovery differs](../../README.md#what-exact-means)
 
 Use the default branch to run a new comparison. The [production branch](https://github.com/blooplabs-ai/rea-bloodshot/tree/production/two-renders) preserves the code and renderer used for the timed runs. The [results](results.md#run-conditions) identify the exact commit for each input. Run times depend on the host.
+
+## Render the opening
+
+The [14-second opening](source/titles.blood) pulls back from `clip.mp4` to two Rex sessions. Four dials show the [order of the trials](checks/README.md#run), then three filmstrips line up on frame 024. The commands are abbreviated. The dials illustrate run order only. This standalone cut reads no movie or timing data and reports no winner.
+
+After [installing Rea for Bloodshot](../../README.md#first-render), run from the repository root with `fonts-dejavu-core` and `fonts-noto-mono` installed. This cut needs no Rea Video checkout. Choose a fresh directory for each render.
+
+```sh
+mkdir -p target
+films/two-renders/render titles target/opening-hd
+(cd target/opening-hd && sha256sum --check --strict SHA256SUMS)
+films/two-renders/render titles target/opening-4k --4k
+(cd target/opening-4k && sha256sum --check --strict SHA256SUMS)
+```
+
+Play `Two-Renders-Opening-HD.mp4` or `Two-Renders-Opening-4K.mp4` in the respective directory. Each contains 840 frames at 60 fps with [stereo effects](source/sound.blood). The same code schedules each dial and its two clicks. The strips make contact sounds as the numbers change. The mix is also saved as a 24-bit, 48 kHz `foley.wav`.
+
+The command checks the scene, mix and four reverse seeks before encoding. It then decodes both streams, verifies their durations, runs the strict picture and sound audit, and checks the output hashes. Any picture warning stops the opening before it gets a delivery manifest. Use [Screen your own clip](#screen-your-own-clip) for a film with measured times and playback.
 
 ## Watch a verified copy
 

@@ -132,7 +132,7 @@ priv fn coverage(i:u64)->P {
     if i==2 {return xy(-0.375,0.125)}
     xy(0.125,0.375)
 }
-priv fn subpixel(sample:bloodshot.Sample,gate:bloodshot.CanvasSpec,shot:bloodshot.ShotWindow)->P {
+pub fn subpixel(sample:bloodshot.Sample,gate:bloodshot.CanvasSpec,shot:bloodshot.ShotWindow)->P {
     let n=gate.shutter_samples.to_u64()
     if (n==4 || n==8) && gate.shutter_deg>0u16 {
         for i in 0..n {
@@ -180,6 +180,7 @@ impl bloodshot.Painter for Cinema {
 
 priv fn play(mode:str) -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
     std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    if (std.sys.Env.var("REA_TWO_RENDERS_TITLES") ?? "")=="1" {return titles(mode)?}
     let raw=bloodshot.read_text_file("film.json")?
     let r=std.json.decode<Record>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
     let grid=schedule(r.rate,r.frames)?

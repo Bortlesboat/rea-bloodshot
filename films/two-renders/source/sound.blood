@@ -85,7 +85,7 @@ priv fn mechanism()->audio.Buffer {
     tr.brush(at(3.57),211.0,1629.0,0.17,0.015)
     tr.to_buffer()
 }
-priv fn intro(mut tr:audio.sfx.Track,route:f64) {
+priv fn entrance(mut tr:audio.sfx.Track) {
     switch_down(mut tr,0.066,0.0,0.31,0.91)
     tr.friction(at(0.23),670.0,380.0,1328.0,-0.21,0.16,0.056)
     tr.sweep(at(0.18),1840.0,95.0,550.0,1.26,-0.38,0.23,0.25)
@@ -96,6 +96,9 @@ priv fn intro(mut tr:audio.sfx.Track,route:f64) {
     switch_down(mut tr,2.05,0.39,0.23,0.97)
     tr.strike(at(2.31),.Felt,344.0,130.0,0.4,0.0,0.12)
     tr.sweep(at(3.57),462.0,234.0,1197.0,0.96,0.10,-0.04,0.067)
+}
+priv fn intro(mut tr:audio.sfx.Track,route:f64) {
+    entrance(mut tr)
     tr.tap(at(route),559.0,0.34,113.0,0.13,-0.21,0.226)
     tr.strike(at(route+0.027),.Wood,572.2,136.0,0.48,0.19,0.132)
     for i in 0..13 {
@@ -152,13 +155,19 @@ pub fn soundtrack(grid:FilmClock,supplied:bool)->u8 needs {std.sys.Stdio,std.sys
     mix.foley.sweep(at(end+3.560),465.0,140.0,758.0,1.13,-0.21,0.31,0.11)
     numbers(mut mix.foley,end+4.0,1.0)
     numbers(mut mix.foley,end+8.0,-1.0)
-    mix.foley.sweep(at(end+11.810),1035.0,207.0,1371.0,1.16,-0.39,0.36,0.098)
-    mix.foley.sweep(at(end+12.040),1328.0,481.0,127.0,1.24,0.42,-0.24,0.187)
-    impact(mut mix.foley,end+12.759,0.33)
-    mix.foley.strike(at(end+12.822),.Metal,643.1,614.0,0.34,0.02,0.129)
+    closing(mut mix.foley,end)
+    finish_mix(mut mix,grid.stop)?
+}
+priv fn closing(mut tr:audio.sfx.Track,end:f64) {
+    tr.sweep(at(end+11.810),1035.0,207.0,1371.0,1.16,-0.39,0.36,0.098)
+    tr.sweep(at(end+12.040),1328.0,481.0,127.0,1.24,0.42,-0.24,0.187)
+    impact(mut tr,end+12.759,0.33)
+    tr.strike(at(end+12.822),.Metal,643.1,614.0,0.34,0.02,0.129)
+}
+priv fn finish_mix(mut mix:bloodshot.MixGraph,frames:u64)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
     let result=mix.bounce_report()
     let n=result.buffer.frames()
-    if n!=grid.stop*800 {fail bloodshot.err(.Audio,"incorrect 48 kHz sample count")}
+    if n!=frames*800 {fail bloodshot.err(.Audio,"incorrect 48 kHz sample count")}
     for i in 0..7200 {
         let fade_in=lift(i.to_f64(),1008.0,2710.0).to_f32()
         let fade_out=lift(i.to_f64(),1540.0,6940.0).to_f32()
@@ -172,4 +181,52 @@ pub fn soundtrack(grid:FilmClock,supplied:bool)->u8 needs {std.sys.Stdio,std.sys
     if !check.passed {fail bloodshot.err(.Audio,"sound check failed")}
     bloodshot.write_wav_i24("foley.wav",result.buffer)?
     0
+}
+
+pub fn title_sound()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+    let mix=bloodshot.MixGraph.new(stamp(840),48000u32)
+    mix.target_lufs= -16.8
+    mix.max_dbtp= -1.9
+    mix.early_reflections_mix=0.079
+    entrance(mut mix.foley)
+    for k in 0..11 {
+        let beat=2.05+0.84*(k.to_f64()+1.0)/11.0
+        switch_down(mut mix.foley,beat,-0.45,0.106+0.036*hash(k.to_f64()),1.06+0.15*hash(2.0*k.to_f64()))
+        switch_down(mut mix.foley,beat+0.12,0.45,0.087+0.043*hash(3.1+k.to_f64()),0.78+0.14*hash(k.to_f64()+0.82))
+    }
+    mix.foley.strike(at(3.064),.Felt,331.0,143.0,0.63,0.0,0.17)
+    impact(mut mix.foley,4.002,0.25)
+    mix.foley.friction(at(4.073),2790.0,128.0,716.0,-0.46,0.44,0.044)
+    for i in 0..8 {
+        let t=4.0+contact(i)
+        let pan=(i.to_f64()/7.0-0.5).to_f32()
+        let a=i%2==first_in_trial(i/2)
+        let pitch=if a {313.2} else {432.1}
+        mix.foley.strike(at(t),.Wood,pitch,80.0,0.66,pan,0.164)
+        mix.foley.strike(at(t+0.007),.Metal,1265.0+pitch,63.0,0.4,pan,0.038)
+        mix.foley.brush(at(t+0.002),25.0,2120.0,pan,0.055)
+        mix.foley.sweep(at(t+0.012),274.0,432.0,176.0,1.25,pan,pan+0.10,0.057)
+    }
+    mix.foley.sweep(at(7.594),514.0,251.0,1264.0,0.82,0.38,-0.23,0.141)
+    mix.foley.clack(at(8.004),3u32,195.0,-0.23,0.17)
+    mix.foley.friction(at(8.085),2350.0,124.0,1107.0,-0.31,0.21,0.038)
+    // One fine contact per index crossing, panned by registration row.
+    for j in 0..3 {
+        let previous=aligned_index(0.0,j).round()
+        for f in 1..161 {
+            let u=f.to_f64()/60.0
+            let next=aligned_index(u,j).round()
+            if next!=previous {
+                let p=(j.to_f64()-1.0).to_f32()*0.32
+                mix.foley.tap(at(8.0+u),305.0+j.to_f64()*42.0,0.42,43.0,0.28,p,0.092)
+                mix.foley.brush(at(8.0+u+0.003),16.0,1730.0,p,0.026)
+                previous=next
+            }
+        }
+    }
+    mix.foley.sweep(at(9.91),620.0,619.0,134.0,1.04,0.23,0.00,0.13)
+    impact(mut mix.foley,10.39,0.21)
+    mix.foley.clack(at(10.40),2u32,165.0,0.03,0.109)
+    closing(mut mix.foley,0.0)
+    finish_mix(mut mix,840)?
 }
