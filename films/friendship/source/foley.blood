@@ -1,0 +1,194 @@
+namespace film
+
+// Frame-locked Foley. Every excitation is made here using air, a physical
+// resonator or a noisy bearing. No file audio, notes or score are loaded.
+priv fn moment(f:f64)->u64 {(f*(1000000000.0/30.0)).round().to_u64()}
+priv fn place(x:f64)->f32 {((limit(x/1600.0)-0.5)*1.33).to_f32()}
+
+@derive(Copy)
+priv struct Band { state:f64=0.0, delta:f64=0.0 }
+priv fn Band.step(mut a:Band,input:f64,frequency:f64,damping:f64)->f64 {
+    let h=2.0*sin(PI*frequency/48000.0)
+    let v=input-a.state-damping*a.delta
+    a.delta+=h*v
+    a.state+=h*a.delta
+    a.delta
+}
+
+// A short, variably loaded metal hinge. The velocity envelope affects
+// both friction and resonance. Slow to a stop before the retaining pin taps.
+priv fn swivel(mut tr:audio.sfx.Track,f:f64,span:f64,pan:f32,lo:f64,hi:f64,strength:f64) {
+    let first=(f*1600.0).round().to_u64()
+    let n=(span*1600.0).round().to_u64()
+    let body=Band {}
+    let metal=Band {}
+    let air=Band {}
+    let scruff=Band {}
+    let ph=0.0
+    for i in 0..n {
+        let u=i.to_f64()/n.to_f64()
+        let v=sin(PI*u)
+        let noise=tr.white_noise()
+        let grain=scruff.step(noise,39.0,0.71)
+        let hz=blend(lo,hi,0.78*u+0.22*v)+18.0*grain+21.0*sin(u*11.63)
+        ph+=hz*2.0*PI/48000.0
+        let slip=sin(ph+0.33*sin(ph*1.63))+0.19*sin(ph*2.119)
+        let rasp=body.step(noise,178.4+258.5*v,0.64)
+        let tick=metal.step(noise,hz*1.04,0.095)
+        let dust=air.step(tr.white_noise(),3000.0+390.0*v,0.8)
+        let crackle=std.num.max(0.18,1.0+1.9*grain+0.17*sin(0.043*ph))
+        let sample=(0.31*rasp+0.14*tick+0.048*dust+0.09*slip*v)*crackle*v*v*strength
+        let j=(first+i)*2
+        tr.samples[j]+=(sample*(0.8-0.61*pan.to_f64())).to_f32()
+        tr.samples[j+1]+=(sample*(0.8+0.61*pan.to_f64())).to_f32()
+    }
+    tr.strike(moment(f+span-0.05),.Metal,hi*1.88,61.0,0.47,pan,strength*0.23)
+    tr.tap(moment(f+span+0.25),443.9,0.68,18.0,0.21,pan,strength*0.59)
+}
+priv fn jump(mut tr:audio.sfx.Track,lift:f64,land:f64,x:f64,delta:f64,mass:f64,g:f64) {
+    let a=place(x+delta)
+    let b=place(x)
+    let t=moment(land)
+    let speed=1.0/mass
+    let ms=(land-lift)*1000.0/30.0
+    tr.friction(moment(lift-0.84),56.0,368.0*speed,1452.0*speed,a,a,g*0.098)
+    tr.strike(moment(lift),.Metal,696.8*speed,103.0,0.42,a,g*0.139)
+    tr.tap(moment(lift+0.11),519.2*speed,0.39,21.8,0.14,a,g*0.22)
+    tr.sweep(moment(lift+0.21),ms*0.86,324.0*speed,1166.0*speed,1.29,a,b,g*0.063)
+    tr.sweep(moment(land-2.33),91.0,810.0,139.0*speed,1.08,a,b,g*0.19)
+    tr.strike(t,.Wood,166.2*speed,193.0,0.54,b,g*0.74)
+    tr.tap(t+1400000,192.0*speed,0.36,107.0,0.12,b,g*0.85)
+    tr.strike(t+3700000,.Felt,122.8*speed,158.0,0.35,b,g*0.40)
+    tr.strike(t+8300000,.Metal,912.0*speed,111.0,0.36,b,g*0.102)
+    tr.brush(t+1800000,31.9,1393.0*speed,b,g*0.23)
+    tr.tap(t+35700000,369.0*speed,0.34,32.0,0.36,b,g*0.19)
+    tr.strike(t+59400000,.Wood,261.0*speed,61.0,0.68,b,g*0.088)
+}
+priv fn stamp_foot(mut tr:audio.sfx.Track,start:f64,land:f64,w:f64,g:f64) {
+    let p=place(510.0)
+    jump(mut tr,start,land,510.0,0.0,w,g)
+    let f=moment(land)
+    tr.sub_lock(f,108.0/w,46.3,281.0*w,g*0.53)
+    tr.strike(f+2100000,.Wood,169.8/w,188.0*w,0.81,p,g*0.48)
+    tr.clack(f+5000000,3u32,82.0,p,g*0.14)
+    tr.strike(f+4000000,.Metal,427.3/w,235.0,0.72,p,g*0.23)
+    swivel(mut tr,land+0.47,2.55,p,471.0/w,288.0/w,g*0.54)
+    tr.brush(f+28000000,134.0,737.0,p,g*0.102)
+}
+priv fn relay(mut tr:audio.sfx.Track,f:f64,g:f64) {
+    tr.strike(moment(f),.Wood,376.0,81.0,0.74,0.06,g*0.63)
+    tr.tap(moment(f+0.08),773.0,0.36,32.0,0.34,0.06,g*0.50)
+    tr.strike(moment(f+0.75),.Metal,1373.0,79.0,0.43,0.06,g*0.23)
+    tr.tap(moment(f+0.8),311.0,0.47,53.0,0.29,0.06,g*0.62)
+}
+pub fn studio_foley(mut tr:audio.sfx.Track) {
+    tr.add_room_tone(-53.0)
+    tr.sweep(moment(3.0),473.0,180.0,533.0,0.84,0.05,-0.04,0.054)
+    tr.brush(moment(13.8),182.0,2209.0,0.62,0.013)
+    jump(mut tr,26.0,34.6,1575.0,195.0,0.97,0.24)
+    jump(mut tr,37.4,47.8,1368.0,207.0,1.02,0.36)
+    jump(mut tr,51.0,62.2,1152.0,216.0,0.91,0.32)
+    jump(mut tr,66.6,76.9,878.0,274.0,1.02,0.39)
+    jump(mut tr,79.5,89.0,673.0,205.0,0.96,0.43)
+    jump(mut tr,91.3,97.1,502.0,171.0,1.08,0.32)
+    tr.friction(moment(97.2),323.0,513.0,2338.0,-0.22,-0.34,0.134)
+    swivel(mut tr,98.0,9.8,-0.32,1127.0,498.0,0.142)
+    swivel(mut tr,111.8,6.6,-0.32,597.0,1088.2,0.16)
+    swivel(mut tr,128.1,7.4,-0.31,716.0,1255.0,0.184)
+    swivel(mut tr,136.5,5.7,-0.31,707.4,348.0,0.174)
+    tr.tap(moment(146.5),323.0,0.52,55.0,0.19,-0.32,0.097)
+    tr.friction(moment(156.9),145.0,190.0,1138.0,-0.34,-0.27,0.105)
+    stamp_foot(mut tr,160.5,173.35,1.04,0.54)
+    stamp_foot(mut tr,177.5,187.85,1.11,0.49)
+    stamp_foot(mut tr,192.5,202.10,1.08,0.58)
+    stamp_foot(mut tr,207.35,217.40,1.27,0.62)
+    tr.sweep(moment(222.6),321.0,150.0,907.0,1.73,-0.21,-0.11,0.155)
+    tr.friction(moment(228.5),179.0,608.0,2111.0,-0.19,-0.27,0.066)
+    tr.sweep(moment(236.1),140.0,1724.0,64.0,1.72,-0.26,-0.23,0.234)
+    stamp_foot(mut tr,222.7,239.9,1.51,0.81)
+    tr.sub_lock(moment(240.0),73.8,32.7,571.0,0.37)
+    tr.strike(moment(242.0),.Metal,1219.0,314.0,0.12,-0.31,0.047)
+    swivel(mut tr,242.5,6.5,-0.22,242.0,646.0,0.112)
+    swivel(mut tr,255.6,5.3,-0.22,1418.9,584.1,0.20)
+    swivel(mut tr,267.5,5.4,-0.27,893.0,1219.0,0.153)
+    swivel(mut tr,277.1,5.6,-0.24,800.0,479.0,0.171)
+    swivel(mut tr,308.2,9.6,-0.22,541.0,1141.0,0.185)
+    tr.tap(moment(319.1),593.0,0.6,66.0,0.14,-0.19,0.122)
+    tr.strike(moment(319.4),.Glass,1900.6,142.5,0.38,-0.19,0.039)
+    // Smaller feet to the left, broad heavy stands at the edges of frame.
+    jump(mut tr,357.4,365.0,1543.0,166.0,0.96,0.225)
+    jump(mut tr,359.1,366.2,15.0,-176.0,0.62,0.208)
+    jump(mut tr,372.8,382.0,328.0,-313.0,0.68,0.261)
+    jump(mut tr,372.0,385.0,1230.0,313.0,1.04,0.246)
+    jump(mut tr,373.5,380.0,0.0,-198.0,1.27,0.159)
+    jump(mut tr,375.0,382.55,1491.0,191.0,0.83,0.163)
+    tr.friction(moment(382.1),264.0,476.5,1620.0,-0.46,-0.31,0.072)
+    swivel(mut tr,382.1,8.1,-0.19,903.0,1185.5,0.147)
+    jump(mut tr,386.3,398.6,268.0,-288.0,1.33,0.31)
+    jump(mut tr,389.1,402.0,840.0,390.0,0.99,0.30)
+    jump(mut tr,386.4,397.3,1118.0,373.0,0.80,0.21)
+    jump(mut tr,389.5,403.5,1355.0,267.0,0.82,0.155)
+    jump(mut tr,403.6,413.9,679.0,161.0,1.02,0.31)
+    jump(mut tr,403.0,417.9,835.0,282.0,0.87,0.181)
+    jump(mut tr,406.1,416.9,1099.0,256.0,0.93,0.22)
+    jump(mut tr,412.0,420.8,182.0,-302.0,1.57,0.44)
+    jump(mut tr,421.8,429.1,951.0,148.0,0.86,0.231)
+    swivel(mut tr,416.8,12.0,-0.24,936.0,528.0,0.171)
+    swivel(mut tr,432.0,10.0,-0.47,372.0,552.0,0.123)
+    swivel(mut tr,434.7,5.6,-0.32,836.0,1481.0,0.092)
+    swivel(mut tr,459.0,16.5,-0.23,548.0,1009.0,0.191)
+    swivel(mut tr,469.7,8.7,-0.36,1518.0,605.0,0.114)
+    swivel(mut tr,478.2,16.2,-0.49,641.2,387.0,0.097)
+    swivel(mut tr,493.9,6.6,-0.21,752.1,1299.0,0.163)
+    tr.tap(moment(500.9),489.5,0.46,39.0,0.28,-0.17,0.227)
+    swivel(mut tr,502.1,10.2,-0.1,781.2,428.6,0.171)
+    swivel(mut tr,527.6,10.0,-0.29,614.2,984.4,0.135)
+    swivel(mut tr,530.9,12.2,0.09,885.2,1077.3,0.102)
+    swivel(mut tr,536.0,13.0,-0.43,361.1,890.6,0.167)
+    tr.clack(moment(544.2),5u32,193.0,-0.06,0.072)
+    tr.tap(moment(554.6),371.0,0.33,78.0,0.11,0.07,0.074)
+    tr.strike(moment(558.0),.Felt,268.0,69.0,0.48,-0.41,0.075)
+    // A quiet fixture hiss instead of a sustained pitched hum.
+    tr.friction(moment(558.0),5270.0,156.0,1591.0,-0.10,0.02,0.008)
+    relay(mut tr,675.3,0.173)
+    tr.sweep(moment(676.4),928.0,409.0,67.0,0.78,0.18,-0.22,0.067)
+    tr.brush(moment(694.9),227.0,4104.0,0.19,0.029)
+    relay(mut tr,719.0,0.42)
+    tr.strike(moment(720.0),.Glass,1561.2,211.0,0.16,-0.02,0.073)
+    tr.sub_lock(moment(719.6),94.0,37.0,416.0,0.106)
+    tr.brush(moment(722.7),169.1,1785.4,0.03,0.027)
+}
+
+pub fn mix_down()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+    let graph=bloodshot.MixGraph.new(instant(766),48000u32)
+    graph.target_lufs= -17.4
+    graph.max_dbtp= -2.0
+    graph.early_reflections_mix=0.115
+    studio_foley(mut graph.foley)
+    // Remove the very low drift generated by the friction beds before
+    // the limiter and loudness pass. Both channels have the same pole.
+    for j in 0..2 {
+        let smooth=0.0f32
+        for i in 0..graph.foley.frames() {
+            let value=graph.foley.samples[2*i+j]
+            smooth+=0.00255*(value-smooth)
+            graph.foley.samples[2*i+j]=value-smooth
+        }
+    }
+    let report=graph.bounce_report()
+    let n=report.buffer.frames()
+    if n!=1225600 {fail bloodshot.err(.Audio,"incorrect frame count in stereo mix")}
+    for i in 0..14400 {
+        let entry=ease(i.to_f64(),2592.0,6120.0).to_f32()
+        let exit_ramp=ease(i.to_f64(),1200.0,14400.0).to_f32()
+        for j in 0..2 {
+            report.buffer.samples[2*i+j]*=entry
+            report.buffer.samples[2*(n-1-i)+j]*=exit_ramp
+        }
+    }
+    let check=bloodshot.analyze_audio_qa(report.buffer,bloodshot.AudioGateConfig.default(),bloodshot.AudioQaConfig.default())
+    std.sys.Stdio.write_out(check.to_json()) catch {e=>fail bloodshot.err(.Io,"cannot write Foley inspection")}
+    if !check.passed {fail bloodshot.err(.Audio,"Foley requires review")}
+    bloodshot.write_wav_i24("foley.wav",report.buffer)?
+    0
+}

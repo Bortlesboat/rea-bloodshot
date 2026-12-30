@@ -85,6 +85,10 @@ pub fn build_scene()->bloodshot.Scene<SetRig> needs {baku.Baku,std.sys.Env,std.s
 }
 pub fn main()->u8 {
     provide {baku.Baku,bloodshot.FilmHost} {
-        try {bloodshot.run_cli(build_scene()?)} catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+        try {
+            if std.os.args()==["--mix"] {mix_down()?}
+            else if std.os.args()==["--blocking"] {blocking()?}
+            else {bloodshot.run_cli(build_scene()?)}
+        } catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
     }
 }

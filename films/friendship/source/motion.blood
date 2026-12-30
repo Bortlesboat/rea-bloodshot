@@ -140,3 +140,32 @@ test "contacts never overshoot a hold" {
     for i in 0..71u64 {assert coordinate(tr,1,1,1.0+i.to_f64()*0.1)==7.0}
     assert top(239.0)<470.0 && top(240.0)==569.0 && dim(704.0).abs()<0.001
 }
+
+// A shared exposure sheet for the separate Rea Video drawing. All it
+// carries are joints, aiming angles, light switches and the contact plane.
+// Each row has four centred time samples inside a 144-degree shutter.
+pub fn blocking()->u8 needs {std.sys.Stdio,std.sys.Fs} fails {bloodshot.Error} {
+    let sheet=read_keys()?
+    let raw=bloodshot.read_text_file("set.json")?
+    let set=std.json.decode<Set>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    checked(sheet,set)?
+    let frames:Vec<Vec<Vec<f64>>>=[]
+    for i in 0..sheet.ticks {
+        let samples:Vec<Vec<f64>>=[]
+        for j in 0..4u64 {
+            let t=std.num.max(0.0,i.to_f64()+0.10*(j.to_f64()-1.5))
+            let row:Vec<f64>=[landing(t,pose(sheet.tracks[0],t)),dim(t),power(t),dissolve(t)]
+            for id in 0..7u64 {
+                let p=pose(sheet.tracks[id],t)
+                row.push(if t<sheet.tracks[id][0][0] {0.0} else {1.0})
+                row.push(p.foot.x);row.push(p.foot.y);row.push(p.bank)
+                row.push(p.elbow.x);row.push(p.elbow.y)
+                row.push(p.head.x);row.push(p.head.y);row.push(p.yaw);row.push(p.pitch)
+            }
+            samples.push(move row)
+        }
+        frames.push(move samples)
+    }
+    bloodshot.measure_stdout(std.json.encode(frames))?
+    0
+}

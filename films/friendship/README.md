@@ -43,3 +43,29 @@ cd "$STAGE"
 The measurement tool checks the recording identity and reads an empty stage at frame 23. It measures the colour of the cyclorama at 238 locations and traces the lettering as vector outlines with holes. The set, poses and compiled program are sufficient for rendering with the pinned host libraries. The program has no video decoder input. The original clip and automatic previews are never staged in the drawing directory.
 
 Baku evaluates the seven turned reflectors. Blood projects their geometry with orthographic shading, draws the articulated linkages and handles the independent swivel, foot roll, floor lighting and letter contacts. Bloodshot supplies timing, shutter integration, compositing and output. The analytical lighting model approximates the reflections. This is a new drawing, and it will differ from the studio original.
+
+## Second directed render and sound
+
+The upstream Rea Video project produces an editable `code/render.py` and `code/spec.json`. The adapter checks the measured renderer revision and copies it into a **new** project. It adds a 2D vector scene handler using the same OpenCV toolkit, frame loop and H.264 encoder. The source repository, generated automatic cutouts and measured movies stay untouched. The illustration, projection and lighting on this side are implemented separately from the Baku renderer. Blood exports the common exposure sheet. Both projects also share the stage measurements, wordmark paths, and effects.
+
+Set `TAKE` to the `video-1/take` folder from the unmodified paired run, and `film` and `STAGE` as above. From the stage directory run the following.
+
+```sh
+./draw --blocking >poses.json
+./draw --mix >mix.json
+jq -e '.passed and .frames==1225600 and .sample_rate==48000' mix.json
+ffmpeg -nostdin -v error -i foley.wav -map 0:a -c:a aac -b:a 256k -ar 48000 \
+    -movie_timescale 48000 -movflags +faststart foley.m4a
+uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/python" \
+    python -IB "$film/checks/video_project.py" "$TAKE" "$STAGE" "$STAGE/illustration"
+uv run --offline --no-config --no-project --python "$REA_VIDEO_ROOT/.venv/bin/python" \
+    python -IB illustration/render.py -o illustrated.mp4
+"$film/checks/mux" drawing.mp4 foley.m4a Bloodshot.mp4
+"$film/checks/mux" illustrated.mp4 foley.m4a Rea-Video.mp4
+```
+
+The 4K Bloodshot master takes additional shutter samples in fast sections. Add `--shutter-range 27..100:8 --shutter-range 158..245:12 --shutter-range 361..430:8 --shutter-range 529..551:8` to the drawing command for that export. The HD master and Rea Video use four samples. The 2D adapter may reuse a rendered frame during a perfectly stationary hold. Use `--size 1920` on the staging command for HD.
+
+The stereo track contains 1,225,600 samples per channel. Each footfall combines contact, a second mechanical stop, and a spring joining the next movement. The entrance pans follow the horizontal position of each lamp. The larger shade strikes use a longer decay. A relay cuts power near frame 719. The mix is generated entirely in Blood with Bloodshot's sound effects library. No audio is extracted from the reference.
+
+The two directed runtimes include different degrees of manual work and may overlap other renders. Only the serialized benchmark of the unmodified tools is suitable for reporting automatic performance.
