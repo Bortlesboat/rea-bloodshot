@@ -20,7 +20,7 @@ The drawing space measures 1600 by 900 with its origin at top left. Keep the yaw
 
 ## How to read the results
 
-See the [eight timed runs, per-frame measurements and jump test](results.md) or [rebuild the extended film](#extended-premiere).
+See the [eight timed runs, per-frame measurements and jump test](results.md), [verify a download](release.md) or [rebuild the extended film](#extended-premiere).
 
 The four-trial benchmark measures both unmodified automatic workflows on the same silent picture. Directed remakes use these additional pose measurements. Keep the directed movies separate from the two automatic previews and never present the timing or score of one as the other's.
 

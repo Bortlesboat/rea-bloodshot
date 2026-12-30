@@ -2,8 +2,8 @@
 # Produce a watch copy from the finished premiere. Never re-encode the effects.
 set -Eeuo pipefail
 umask 077
-if [[ $# != 3 || ! -f $1 || -e $2 || -L $2 || ! $3 =~ ^(1920|1280)$ ]]; then
-    echo 'Usage: checks/screen PREMIERE.mp4 NEW.mp4 1920|1280' >&2
+if [[ $# != 3 || ! -f $1 || -e $2 || -L $2 || ! $3 =~ ^(3840|1920|1280)$ ]]; then
+    echo 'Usage: checks/screen PREMIERE.mp4 NEW.mp4 3840|1920|1280' >&2
     exit 2
 fi
 input=$(realpath -e -- "$1")
@@ -27,9 +27,16 @@ track() {
 }
 shape "$input" 3840
 quality=(-preset fast -crf 15)
+decoder=()
+resize=(-vf "scale=$width:$((width*9/16)):flags=lanczos")
+if [[ $width == 3840 ]]; then
+    decoder=(-threads 3)
+    resize=()
+    quality=(-threads:v 6 -preset veryfast -crf 16 -maxrate 8650k -bufsize 13000k)
+fi
 if [[ $width == 1280 ]]; then quality=(-preset medium -crf 18 -maxrate 1350k -bufsize 2200k);fi
-ffmpeg -nostdin -xerror -v error -stats_period 8 -stats -protocol_whitelist file -i "$input" \
-    -map 0:v:0 -map 0:a:0 -vf "scale=$width:$((width*9/16)):flags=lanczos" -fps_mode passthrough \
+ffmpeg -nostdin -xerror -v error -stats_period 8 -stats -protocol_whitelist file "${decoder[@]}" -i "$input" \
+    -map 0:v:0 -map 0:a:0 "${resize[@]}" -fps_mode passthrough \
     -c:v libx264 "${quality[@]}" -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 \
     -colorspace bt709 -color_range tv -c:a copy -movflags +faststart -movie_timescale 48000 screen.mp4
 shape screen.mp4 "$width"
@@ -40,6 +47,7 @@ ffprobe -v error -show_frames -select_streams v:0 -show_entries frame=pts,durati
     jq -e '.frames | .[0].duration as $dt | length==2566 and $dt>0 and
         (to_entries|all(.value.duration==$dt and .value.pts==.key*$dt))' >/dev/null
 ffmpeg -nostdin -xerror -v error -i screen.mp4 -map 0:v:0 -map 0:a:0 -f null -
+if [[ $width == 3840 ]]; then [[ $(stat -c %s screen.mp4) -lt 104857600 ]]; fi
 if [[ $width == 1280 ]]; then [[ $(stat -c %s screen.mp4) -lt 19000000 ]]; fi
 ln screen.mp4 "$out"
 sha256sum "$out"
