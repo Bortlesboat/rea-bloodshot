@@ -1,0 +1,174 @@
+namespace film
+
+// The upper gates play both movies in full. Below them an identical moving
+// window magnifies the same region, with the supplied reference in the middle.
+pub struct Duet {
+    pub mono:Type
+    pub roman:Type
+    pub stock:Vec<Stock>
+    pub focus:Vec<P>
+    pub automatic:bool
+}
+pub fn frame30(i:u64)->u64 {bloodshot.frame_to_ns(i,bloodshot.Fps(30u32))}
+pub fn open_lamp(path:str,mut handles:Vec<bloodshot.VideoSource>)->Stock
+    needs {bloodshot.Host} fails {bloodshot.Error} {
+    let media=bloodshot.VideoSource.open(path)?
+    let info=media.info
+    let plate=media.plate()
+    handles.push_linear(move media)
+    if info.variable_rate || info.frame_count!=766 || info.width*9!=info.height*16 ||
+        !(info.width==1920 || info.width==3840) {
+        fail bloodshot.err(.Verify,"check the lamp input at $path")
+    }
+    let buf=std.buf.filled<u64>(767,0)
+    let view=std.buf.slice_mut<u64>(mut buf,0,767)
+    if bloodshot.Host.video_probe(path,mut view)!=766 ||
+       (buf.get(0).to_f64()-frame30(766).to_f64()).abs()>1.1 {fail bloodshot.err(.Verify,"incomplete picture track at $path")}
+    let dates:Vec<u64>=[]
+    for i in 0..766 {
+        let t=buf.get(i+1)
+        if (t.to_f64()-frame30(i).to_f64()).abs()>1.1 {fail bloodshot.err(.Verify,"bad timestamp $i at $path")}
+        dates.push(t)
+    }
+    Stock {plate,dates:move dates}
+}
+
+pub fn lamp_focus()->Vec<P> needs {std.sys.Fs} fails {bloodshot.Error} {
+    let raw=bloodshot.read_text_file("poses.json")?
+    let poses=std.json.decode<Vec<Vec<Vec<f64>>>>(raw) catch {e=>fail bloodshot.err(.Cli,e.format())}
+    if poses.len()!=766 {fail bloodshot.err(.Verify,"incomplete camera reference")}
+    let points:Vec<P>=[]
+    for sample in poses {
+        if sample.len()!=4 || sample[2].len()!=74 {fail bloodshot.err(.Verify,"incomplete shutter reference")}
+        let row=sample[2]
+        points.push(xy(blend(row[5],row[10],0.62),blend(row[6],row[11],0.586)))
+    }
+    let marks:Vec<P>=[]
+    for i in 0..766u64 {
+        let f=i.to_f64()
+        let cx=0.0
+        let cy=0.0
+        for k in 0..9u64 {
+            let a=std.num.min(765u64,std.num.max(4u64,i+k)-4)
+            let weight=(5.0-(k.to_f64()-4.0).abs())/25.0
+            cx+=points[a].x*weight
+            cy+=points[a].y*weight
+        }
+        let intro=lift(f,4.0,31.0)
+        let reveal=lift(f,365.0,442.0)
+        marks.push(xy(blend(blend(800.0,cx,intro),514.0,reveal),blend(blend(500.0,cy,intro),432.0,reveal)))
+    }
+    move marks
+}
+pub fn on_gate(x:f64,y:f64,w:f64,h:f64,s:f64)->ui.Rect {
+    ui.Rect.new((x*s).to_f32(),(y*s).to_f32(),(w*s).to_f32(),(h*s).to_f32())
+}
+pub fn bezel(mut g:Glass,x:f64,y:f64,w:f64,h:f64,ink:u32) {
+    g.flat(x-1.0,y-1.0,w+2.0,h+2.0,ink,0.38)
+    g.flat(x-1.0,y-3.0,25.0,3.0,ink,0.98)
+    g.flat(x+w-24.0,y+h,25.0,3.0,ink,0.98)
+}
+// Convert a point from the 1600 x 900 layout into a plate-local
+// displacement. The vertical conversion uses the scaled height.
+pub fn optical_axis(actor:P,w:f64,h:f64,width:f64,height:f64)->P {
+    xy(std.num.min(w-width*0.5,std.num.max(width*0.5,actor.x*w/1600.0)),
+       std.num.min(h-height*0.5,std.num.max(height*0.5,actor.y*h/900.0)))
+}
+pub fn detail_row(mut g:Glass,d:Duet,i:u64) {
+    let actor=d.focus[i]
+    let width=584.0
+    let height=232.0
+    let y=750.0
+    let w=1400.0-510.0*lift(i.to_f64(),364.0,445.0)
+    let h=w*0.5625
+    let axis=optical_axis(actor,w,h,width,height)
+    for k in 0..3 {
+        let x=57.0+k.to_f64()*611.0
+        let shade=if k==1 {PAPER} else if k==0 {GOLD} else {CYAN}
+        let text=if k==1 {"SOURCE"} else if k==0 {"REA VIDEO"} else {"REA FOR BLOODSHOT"}
+        let film=if k==1 {2u64} else if k==0 {0u64} else {1u64}
+        let cx=x+width*0.5
+        g.text(d.mono,text,cx,y-30.0,24.0,2.0,0.5,shade,1.0)
+        bezel(mut g,x,y,width,height,shade)
+        let a=on_gate(cx-axis.x,y+height*0.5-axis.y,w,h,g.scale)
+        g.present(d.stock[film],i,a,on_gate(x,y,width,height,g.scale))
+    }
+}
+pub fn duoframe(mut g:Glass,d:Duet,i:u64) {
+    let t=i.to_f64()/30.0
+    air(mut g,t+9.2,0.58)
+    let mode=if d.automatic {"AUTOMATIC FIRST PASS"} else {"HAND-KEYED REMAKES"}
+    g.marque(69.0,41.0,12.0,PAPER,1.0)
+    g.text(d.mono,"BLOOP LABS   /   FRIENDSHIP DAY",105.0,41.0,22.0,2.0,0.0,SILT,1.0)
+    g.text(d.mono,mode,960.0,41.0,23.0,2.0,0.5,PAPER,1.0)
+    g.text(d.mono,"FRAME   ${three(i)} / 765",1865.0,41.0,22.0,2.0,1.0,SILT,1.0)
+    g.flat(55.0,74.0,1810.0,1.0,SILT,0.33)
+    for j in 0..2 {
+        let x=56.0+j.to_f64()*920.0
+        let ink=accent(j)
+        let w=888.0
+        let h=499.5
+        let y=178.0
+        g.center(d.roman,brand(j),x+w*0.5,122.0,64.0,ink,1.0)
+        bezel(mut g,x,y,w,h,ink)
+        g.present(d.stock[j],i,on_gate(x,y,w,h,g.scale),ui.Rect.zero())
+    }
+    detail_row(mut g,d,i)
+    tickbar(mut g,604.0,1032.0,712.0,i.to_f64()/765.0,PAPER,766)
+    g.text(d.mono,"MATCHED DETAIL   /   1x",57.0,1031.0,22.0,1.8,0.0,SILT,1.0)
+    g.text(d.mono,"${two(i/30)} s   ${two(i%30)} f     /     30 FPS",1864.0,1031.0,22.0,1.8,1.0,SILT,1.0)
+}
+pub fn show_stocks(g:Glass,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+    if !g.pictures.is_empty() {
+        stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+        for p in g.pictures {stage.video_clipped(p.plate,p.t_ns,p.destination,p.mask,1.0,false)}
+        stage.layer_end(v)
+    }
+}
+impl bloodshot.Painter for Duet {
+    fn draw(d:Duet,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut v:ui.View<bloodshot.PreviewMsg>) {
+        let style=v.style(ui.Style {bg:.Some(hue(DARK))})
+        v.stack("split",ui.Box {style,w:.Fill,h:.Fill}) {mut v=>
+            stage.layered_tri_limit=.Some(32768)
+            stage.layer_begin(v,bloodshot.gpu.LayerTransform {})
+            let g=Glass {scale:stage.canvas.w.to_f64()/1920.0,data:std.mem.take(mut stage.tris)}
+            g.data.reserve(32768)
+            g.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
+            duoframe(mut g,d,std.num.min(sample.frame,765u64))
+            if g.data.len()>32768 {stage.record_dropped(1)}
+            stage.tris=std.mem.take(mut g.data)
+            stage.layer_end(v)
+            show_stocks(g,mut stage,mut v)
+        }
+    }
+}
+pub fn duet(automatic:bool) -> u8 needs {bloodshot.Host,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,
+    std.sys.Clock,ui.WindowHost,bloodshot.TextHost} fails {bloodshot.Error} {
+    let handles=Vec.new_linear<bloodshot.VideoSource>()
+    defer {for s in move handles {s.close()}}
+    let prefix=if automatic {"automatic"} else {"directed"}
+    let movies:Vec<Stock>=[]
+    for name in ["$prefix-video.mp4","$prefix-bloodshot.mp4","source.mp4"] {movies.push(open_lamp(name,mut handles)?)}
+    let mono=Type.load("Mono.ttf",18u8)?
+    let roman=Type.load("Roman.ttf",17u8)?
+    let rig=Duet {mono,roman,stock:move movies,focus:lamp_focus()?,automatic}
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),
+        scale:.OneX,fps:bloodshot.Fps(30u32),shutter_samples:bloodshot.SubSamples(4u8),shutter_deg:bloodshot.ShutterDeg(135u16)}
+    let seq=bloodshot.Seq.new()
+    let _=seq.beat("Shared clock")
+    seq.seek(frame30(766))
+    let scene=bloodshot.Scene<Duet> {title:"Friendship Day",spec,duration_ns:frame30(766),
+        tl:seq.compile_timeline()?,rig:move rig,cuts:[],audio:[],auto_glide:false}
+    bloodshot.run_cli(scene)
+}
+
+test "a matched detail stays centred with any magnification" {
+    for w in [890.0f64,1400.0,2800.0] {
+        let h=w*0.5625
+        let mid=optical_axis(xy(800.0,450.0),w,h,584.0,232.0)
+        assert mid.x==w*0.5 && mid.y==h*0.5
+        let edge=optical_axis(xy(-50.0,1000.0),w,h,584.0,232.0)
+        assert edge.x==292.0 && edge.y==h-116.0
+    }
+    assert frame30(766)==stamp(1532)
+}

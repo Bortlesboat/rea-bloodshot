@@ -69,3 +69,32 @@ The 4K Bloodshot master takes additional shutter samples in fast sections. Add `
 The stereo track contains 1,225,600 samples per channel. Each footfall combines contact, a second mechanical stop, and a spring joining the next movement. The entrance pans follow the horizontal position of each lamp. The larger shade strikes use a longer decay. A relay cuts power near frame 719. The mix is generated entirely in Blood with Bloodshot's sound effects library. No audio is extracted from the reference.
 
 The two directed runtimes include different degrees of manual work and may overlap other renders. Only the serialized benchmark of the unmodified tools is suitable for reporting automatic performance.
+
+## Side by side
+
+The inspector in [duet.blood](../two-renders/source/duet.blood) mounts two complete movies above three matched crops. All five images advance together. The centre crop comes from the submitted reference. A single smoothed camera follows the white lamp and opens up for the group. The counter is zero based, from 0 through 765.
+
+Set `PAIR` to a checked result directory from [the paired test](../../tests/paired), `STAGE` to the working folder above and `GATE` to a new private directory. Install DejaVu Serif and Noto Sans Mono or point `REA_ROMAN` and `REA_MONO` to those font files. Run from the repository root.
+
+```sh
+film="$PWD/films/friendship"
+./rea direct films/two-renders/source --test
+"$film/checks/prepare" "$PAIR" "$STAGE/poses.json" "$STAGE/Rea-Video.mp4" \
+    "$STAGE/Bloodshot.mp4" "$GATE"
+./rea direct films/two-renders/source --build-to "$GATE/show"
+cd "$GATE"
+sha256sum --check inputs.sha256
+export REA_FRIENDSHIP_DUET=directed
+size=1920x1080
+if [ "$(cat width)" = 3840 ]; then size=3840x2160; fi
+./show --size "$size" --lint --json >layout.json
+jq -e '.clean and .frames==766' layout.json
+./show --size "$size" --shutter-samples 4 --shutter-deg 135 --shutter-kernel box \
+    --no-audio --backend ffmpeg --crf 13 --render both.mp4
+"$film/checks/mux" both.mp4 "$STAGE/foley.m4a" comparison.mp4
+REA_FRIENDSHIP_DUET=automatic ./show --size 1920x1080 --shutter-samples 4 \
+    --shutter-deg 135 --shutter-kernel box --no-audio --backend ffmpeg --crf 13 \
+    --render first-pass.mp4
+```
+
+Keep the automatic split silent. The sound effects are timed to the directed performances. A remux with `-movie_timescale 48000` retains all picture packets when the original container rounds the last exposure to milliseconds. The inspector rejects incomplete clocks before projecting any images.

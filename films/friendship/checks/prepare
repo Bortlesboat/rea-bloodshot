@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Stage only local, verified plate inputs. All image playback, detail crops and
+# graphics are drawn in Blood. Remuxing here never resamples source pictures.
+set -Eeuo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(realpath "$here/../../..")
+[[ $# == 5 && -d $1 && -f $2 && -f $3 && -f $4 && ! -e $5 && ! -L $5 ]] || {
+    echo "Usage: checks/prepare PAIR POSES.json REA-VIDEO.mp4 BLOODSHOT.mp4 NEW_DIRECTORY" >&2
+    exit 2
+}
+pair=$(realpath -e -- "$1")
+jq -e '.schema=="two-renders.v1" and .width==3840 and .height==2160 and .frames==766 and
+    .rate=="30" and (.assisted|not) and ((.runs==4 and (.rehearsal|not)) or
+    (.runs==1 and .rehearsal))' "$pair/film.json" >/dev/null
+out=$(realpath -m -- "$5")
+mkdir -- "$out"
+for name in source video bloodshot; do
+    expected=$(jq -er --arg tag "$name" 'if $tag=="source" then .input_sha256 else .[$tag].sha256 end' "$pair/film.json")
+    [[ $expected =~ ^[0-9a-f]{64}$ ]]
+    item="$name"
+    if [[ $name != source ]]; then item="automatic-$name"; fi
+    cp -- "$pair/$name.mp4" "$out/$item.mp4"
+    [[ $(sha256sum <"$out/$item.mp4" | cut -c1-64) == "$expected" ]]
+done
+cp -- "$pair/film.json" "$out/"
+cp -- "$2" "$out/poses.json"
+cp -- "$root/films/llm/source/fonts/Body600.ttf" "$out/"
+cp -- "${REA_ROMAN:-/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf}" "$out/Roman.ttf"
+cp -- "${REA_MONO:-/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf}" "$out/Mono.ttf"
+stream() {
+    ffmpeg -v error -nostdin -protocol_whitelist file -i "$1" -map 0:v:0 -c copy -f streamhash -hash sha256 -
+}
+stage() {
+    local movie=$1 dest="$out/directed-$2.mp4"
+    ffmpeg -v error -xerror -nostdin -protocol_whitelist file -i "$movie" -map 0:v:0 -c copy \
+        -map_metadata -1 -movie_timescale 48000 -movflags +faststart "$dest"
+    cmp <(stream "$movie") <(stream "$dest")
+    ffprobe -v error -show_streams -of json "$dest" | jq -er '
+        .streams[0] | select(.codec_name=="h264" and .nb_frames=="766" and
+        .avg_frame_rate=="30/1" and .start_pts==0 and (.width==1920 or .width==3840)
+        and .width*9==.height*16) | .width'
+}
+w=$(stage "$3" video)
+[[ $(stage "$4" bloodshot) == "$w" ]]
+echo "$w" >"$out/width"
+cd "$out"
+sha256sum *.mp4 *.ttf poses.json film.json width >inputs.sha256
+echo "Ready for $w pixel projection in $out"
