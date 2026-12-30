@@ -143,6 +143,18 @@ Open `Verification.zip` for the time receipts, `frames.csv`, pixel motion in `ov
 
 The optional `short` command renders the vertical edit. Packaging includes it when a sealed vertical render exists. `Cover.png` shows the actual jump. `Results.png` is a media-free Bloodshot still using the same medians and error scores as the film.
 
+## Check the comparison without the upload
+
+Put `First-Renders.zip` and `Uncut-Comparison-4K.mp4` in the same directory. Include any of the three `The-Jump-Test-*.mp4` edits you want to check. Set `CUTS` to the directory and run this from the repository root on Linux with FFmpeg and uv. The first run needs the two Python packages or a populated uv cache.
+
+```sh
+uv run --no-project --no-config --python /usr/bin/python3 \
+    --with numpy==2.6.0 --with opencv-python-headless==4.14.0.94 \
+    python -IB films/head-to-head/checks/verify_cut.py "$CUTS"
+```
+
+The [download check](checks/verify_cut.py) compares both MP4s in the ZIP with the sizes and SHA-256 digests in [the timed run](evidence/comparison.json). It decodes the drawings, reads both sides of the full comparison and checks the matching regions in any included edits. For each view with measurable motion, it injects six faults in memory. The [alignment check](checks/alignment.py) must identify shifts of one and two source frames in either direction and reject a freeze and a swapped input. Files on disk stay unchanged. Only the full production check also examines panels showing the private source.
+
 ## Rebuild without access to the reference
 
 Use [the isolated replay check](checks/replay) on the Linux build that produced the trials. It needs `bwrap` from the optional `bubblewrap` package. Normal drawing and movie packaging work without it.

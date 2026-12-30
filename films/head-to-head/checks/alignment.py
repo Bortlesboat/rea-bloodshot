@@ -60,6 +60,17 @@ def score(panel, expected):
     }
 
 
+def aligned(result):
+    """Holds can prove identity, while movement must uniquely prefer zero lag."""
+    if not (result["mean_abs_luma"] < 3 and result["max_frame_mean_abs_luma"] < 6):
+        return False
+    if not result.get("motion_required", True):
+        return result["preferred_offset"] is None
+    costs = result["offset_cost"]
+    return (result["preferred_offset"] == 0 and set(costs) == set(range(-2, 3))
+            and all(costs[0] < costs[k] for k in (-2, -1, 1, 2)))
+
+
 # Independent editorial decision list. Coordinates are in 1920 x 1080.
 # Each row gives output start/end (exclusive), first input, and each slot.
 SCENES = {
@@ -150,8 +161,7 @@ def feature(film, path, ref, portrait=False, cache=None):
         for scene, (_, _, _, screens) in scenes.items():
             if tool in screens:
                 results[f"{scene}/{tool}"] = feature_panel(movie, video, scene, tool)
-    passed = all(d["mean_abs_luma"] < 3 and d["max_frame_mean_abs_luma"] < 6
-                 and d["preferred_offset"] in (None, 0) for d in results.values())
+    passed = all(map(aligned, results.values()))
     return {"passed": passed, "sha256": digest(path), "panels": results,
             "frames_with_pictures": sum(e-s for s, e, _, _ in scenes.values()),
             "offset_units": "30 fps source frames. Null means a still or a stock drawing with insufficient motion."}
@@ -178,8 +188,7 @@ def main():
         data = score(screen[:, :, i*W:(i+1)*W], reference(args.film, ref, tool, cache))
         result["panels"][tool] = {"sha256": ref["runs"][tool]["sha256"], **data}
     del screen
-    ok = all(d["preferred_offset"] == 0 and d["mean_abs_luma"] < 3 and d["max_frame_mean_abs_luma"] < 6
-             for d in result["panels"].values())
+    ok = all(map(aligned, result["panels"].values()))
     for name in ("feature", "hd", "short"):
         path = getattr(args, name)
         if path:
