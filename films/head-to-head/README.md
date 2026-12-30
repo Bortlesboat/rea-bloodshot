@@ -16,7 +16,7 @@ The [vertical cut](source/sprint.blood) has its own camera, text placement and s
 
 The opening uses identical crops on frames 159–248. The counters use the same source ordinal on both sides. The pullback shows the abbreviated command names in two illustrated Rex windows. The bars race on a shared time axis. The graph uses a square-root vertical scale to keep both the smaller errors and the endpoint spikes visible. At 20.9 seconds the film magnifies a 128×96 region of the actual vector export from frame 213 and separates the fills for inspection. At 26.1 seconds the edit holds frame 698 for 1.6 seconds to show the largest Rea Video error next to the input and Cels. The uncut comparison plays the full fade at original speed.
 
-Open `Compare.html` locally for a [frame inspector](checks/view.py). Scrub the error plot, step one frame at a time with the arrow keys or select a jump marker. Zoom uses an identical crop on both sides. WebP previews are 960×540. Every metric uses the 4K outputs. The file works offline and contains no source movie.
+Open `Compare.html` locally for a [frame inspector](checks/view.py). Press **Play** to watch both drawings on one clock. **Loop jump** repeats frames 159–248. Use **¼×** to inspect the landing. Scrub the error plot or step one frame at a time with the arrow keys. Zoom uses an identical crop on both sides. The player waits for both frames to decode before it advances. Slower devices may play below 30 fps. WebP previews are 960×540. Every metric uses the 4K outputs. The file works offline and contains no source movie.
 
 All effects are generated in Blood, including the lamp hinges and landings, the terminal switches, the mechanical timer and the final latch. The soundtrack contains no audio from the reference.
 

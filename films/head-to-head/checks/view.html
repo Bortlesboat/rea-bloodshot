@@ -22,7 +22,7 @@ strong,.blue { color:var(--blue) }
 figure { margin:0; min-width:0 }
 figcaption span { font-weight:520; font-size:.88em }
 figcaption { font-weight:620; font-size:clamp(15px,2vw,23px); letter-spacing:-.025em; padding:4px 0 8px }
-img { background:#111a28; display:block; width:100%; height:auto; border-top:2px solid currentColor; border-radius:2px }
+canvas { background:#111a28; display:block; width:100%; height:auto; border-top:2px solid currentColor; border-radius:2px }
 .measure { font:14px/1.5 ui-monospace,monospace; padding-top:8px }
 .row { margin:21px 0 6px; flex-wrap:wrap }
 #frame { font-weight:600; font-size:19px }
@@ -40,6 +40,7 @@ button { border-radius:6px; background:#111e30; color:var(--text); border:1px so
 button:hover,button[aria-pressed=true] { background:var(--blue); color:var(--bg); border-color:var(--blue) }
 button:disabled { opacity:.45; cursor:default }
 button:focus-visible { outline:2px solid white; outline-offset:3px }
+#play { min-width:72px }
 #prev,#next { font-size:20px; line-height:1.05; padding-inline:18px }
 summary { cursor:pointer; font-size:18px; font-weight:600; padding:16px 0 }
 details { margin-top:24px; border-top:1px solid var(--line) }
@@ -71,28 +72,31 @@ small { color:var(--dim); display:block; margin:8px 0 }
   .minor { letter-spacing:0; font-size:9px }
   .buttons { width:100% }
   .buttons button { flex:1 }
-  #crop { flex:2 }
-  #chapters { display:grid; gap:4px; grid-template-columns:auto auto auto auto auto }
+  #play { min-width:48px }
+  .buttons:first-child { display:grid; grid-template-columns:1.2fr 1fr 2fr 0.94fr 0.94fr 2.1fr; gap:4px }
+  .buttons:first-child button, #prev, #next { padding:1px; font-size:clamp(10px,3.2vw,14px); line-height:1.1; height:42px }
+  #prev,#next { font-size:18px }
+  #chapters { display:grid; gap:4px; grid-template-columns:.85fr .85fr 1.1fr 1.33fr .75fr }
   #chapters button { font-size:clamp(11px,3.15vw,14px); padding:10px 3px }
 }
 </style>
 <main>
 <header><b><span>Bloop Labs &nbsp;/&nbsp; </span>The Jump Test</b><span>4K · 30 fps · 766 frames</span></header>
-<h1><strong id="speed"></strong> faster on this clip.</h1>
+<h1><strong id="speed"></strong> as fast on this clip.</h1>
 <p id="lead"></p>
 <div class="pair">
 <figure class="amber">
 <figcaption>Rea Video <span id="time0"></span></figcaption>
-<div style="overflow:hidden"><img width="960" height="540" id="img0" alt="Automatic Rea Video drawing"></div>
+<div style="overflow:hidden"><canvas width="960" height="540" id="img0" role="img" aria-label="Automatic Rea Video drawing"></canvas></div>
 <div id="mae0" class="measure"></div>
 </figure>
 <figure class="blue">
 <figcaption>Rea Bloodshot <span id="time1"></span></figcaption>
-<div style="overflow:hidden"><img width="960" height="540" id="img1" alt="Automatic Bloodshot Cels drawing"></div>
+<div style="overflow:hidden"><canvas width="960" height="540" id="img1" role="img" aria-label="Automatic Bloodshot Cels drawing"></canvas></div>
 <div id="mae1" class="measure"></div>
 </figure>
 </div>
-<div class="row"><output id="frame" for="scrub"></output><span class="minor">Frame error · lower is better · square root scale</span></div>
+<div class="row"><output id="frame" for="scrub" aria-live="off"></output><span class="minor">Frame error · lower is better · square root scale</span></div>
 <div class="scrub">
 <svg viewBox="0 0 765 90" preserveAspectRatio="none" aria-hidden="true">
   <rect x="159" width="89" height="90" fill="#75e3ff" opacity=".09"/>
@@ -106,6 +110,9 @@ small { color:var(--dim); display:block; margin:8px 0 }
 </div>
 <nav aria-label="Frame controls">
 <div class="buttons">
+  <button id="play" aria-pressed="false">Play</button>
+  <button id="slow" aria-pressed="false" aria-label="Quarter speed">¼×</button>
+  <button id="loop" aria-pressed="false">Loop jump</button>
   <button id="prev" aria-label="Previous frame">←</button>
   <button id="next" aria-label="Next frame">→</button>
   <button id="crop" aria-pressed="false">Zoom to lamp</button>
@@ -115,16 +122,16 @@ small { color:var(--dim); display:block; margin:8px 0 }
   <button data-at="462">Six more</button><button id="peak">Peak error</button><button data-at="765">Last</button>
 </div>
 </nav>
-<small>Drag the graph or use the arrow keys. Frames start at zero. The shaded range marks the motion test.</small>
+<small>Drag the graph or step with the arrow keys. Play shows both drawings together. Loop jump repeats the shaded range, frames 159–248.</small>
 <details open>
 <summary>What the benchmark measured</summary>
 <table>
 <thead><tr><th>First automatic render</th><th>Rea Video</th><th>Rea Bloodshot</th></tr></thead>
 <tbody id="results"></tbody>
 </table>
-<p>One silent clip, four CPU cores, no network. After a pilot and warm-ups, each tool ran four times in alternating order. Total time is the median of the four complete runs. Each stage has its own median. Peak memory is the largest single process RSS observed by GNU time.</p>
-<p>Rea Video ran its offline <code>decompose</code> and <code>code-remake</code> commands with automatic shot labels. Rea Bloodshot used <code>cels</code> and <code>draw-cels</code> to fit and replay colored rectangles. Both wrote 4K H.264 at CRF 18. Both timings exclude setup, input preparation, scoring, hand animation and effects.</p>
-<p>Full-frame error is the mean absolute BGRA difference from the input on a 0–255 scale. SSIM measures structural similarity. Higher is better. The two outputs tie on <span id="ties"></span> frames. The pictures here are 960 × 540 WebP previews. All scores use the original 3840 × 2160 outputs.</p>
+<p>One silent clip, four logical CPUs, no network. After a pilot and warm-ups, each tool ran four times in alternating order. Total time is the median of the four complete runs. Each stage has its own median. Peak memory is the largest single process RSS observed by GNU time.</p>
+<p>Rea Video ran its offline <code>decompose</code> and <code>code-remake</code> commands with automatic shot labels. Rea Bloodshot used <code>cels</code> and <code>draw-cels</code> to fit and replay colored rectangles in a fixed-camera scene. Both wrote 4K H.264 at CRF 18 using their default encoder settings. Both timings exclude setup, input preparation, scoring, hand animation and effects.</p>
+<p>Full-frame error is the mean absolute BGRA difference from the input on a 0–255 scale. SSIM measures structural similarity. Higher is better. The two outputs tie on <span id="ties"></span> frames. The pictures here are 960 × 540 WebP previews. Playback waits for each pair to decode, so slower devices may play below 30 fps. All scores use the original 3840 × 2160 outputs.</p>
 <p>The motion test covers frames 159–248. It counts adjacent frames where at least 0.25% of the lamp region changed by 12 or more luma levels. It measures when motion occurred. It cannot tell whether a pose is correct.</p>
 <small id="versions"></small>
 </details>
@@ -156,29 +163,95 @@ for(const [name,fn] of cells) {
   tr.insertCell().textContent = name;
   for(const [i,r] of runs.entries()) tr.insertCell().textContent = fn(r,i);
 }
-el("speed").textContent = fmt(a.median_s/b.median_s,1)+"×";
+el("speed").textContent = fmt(a.median_s/b.median_s)+"×";
 el("ties").textContent = a.trace.filter((v,i)=>v===b.trace[i]).length;
-el("lead").textContent = "Rea Bloodshot saved "+seconds(a.median_s-b.median_s)+" at the median and reduced mean frame error by "+fmt(100*(1-b.mae/a.mae),1)+"%.";
+el("lead").textContent = "Rea Bloodshot Cels saved "+seconds(a.median_s-b.median_s)+" at the median and reduced mean frame error by "+fmt(100*(1-b.mae/a.mae),1)+"%.";
 el("versions").textContent = "Rea Video "+a.revision.slice(0,10)+"  /  Rea Bloodshot "+b.revision.slice(0,10)+"  /  Bloodshot "+stats.engine.slice(0,10);
 el("peak").dataset.at = Math.max(a.trace.indexOf(peak),b.trace.indexOf(peak));
 for(const [i,r] of runs.entries()){
   el("time"+i).textContent = seconds(r.median_s)+" median";
   el("curve"+i).setAttribute("d",r.trace.map((v,f)=>(f?"L":"M")+f+","+(88-84*Math.sqrt(v/peak)).toFixed(2)).join(" "));
 }
-function seek(f){
-  f = Math.min(765,Math.max(0,f));
+const play = el("play"), slow = el("slow"), loop = el("loop");
+const contexts = runs.map((_,i)=>el("img"+i).getContext("2d",{alpha:false}));
+let playing = false, looping = false, request = 0, nextTime = 0;
+function pause() {
+  playing = false;
+  request++;
+  play.textContent = "Play";
+  play.setAttribute("aria-pressed","false");
+}
+function setLoop(on) {
+  looping = on;
+  loop.setAttribute("aria-pressed",String(on));
+}
+function show(f,images) {
+  for(const [i,image] of images.entries()) {
+    contexts[i].drawImage(image,0,0);
+    el("img"+i).dataset.frame = f;
+    el("mae"+i).textContent = "Error  "+fmt(runs[i].trace[f],3);
+  }
   scrub.value = f;
   el("pin").style.left = (f/765*100)+"%";
   el("frame").textContent = "Frame "+String(f).padStart(3,"0")+"  /  "+fmt(f/30,3)+" s";
   scrub.setAttribute("aria-valuetext",el("frame").textContent);
-  for(const [i,r] of runs.entries()){
-    el("img"+i).src = "data:image/webp;base64,"+r.frames[f];
-    el("mae"+i).textContent = "Error  "+fmt(r.trace[f],3);
-  }
   el("prev").disabled = f===0;
   el("next").disabled = f===765;
   document.querySelectorAll("[data-at]").forEach(btn=>btn.setAttribute("aria-pressed",String(+btn.dataset.at===f)));
 }
+async function loadPair(f) {
+  const ticket = ++request;
+  const images = runs.map(r=>{
+    const img = new Image();
+    img.src = "data:image/webp;base64,"+r.frames[f];
+    return img;
+  });
+  try {
+    await Promise.all(images.map(img=>img.decode()));
+  } catch {
+    if(ticket!==request) return;
+    pause();
+    el("frame").textContent = "Cannot decode frame "+f;
+    return;
+  }
+  if(ticket!==request) return;
+  function present(t) {
+    if(ticket!==request) return;
+    if(playing && t < nextTime) return requestAnimationFrame(present);
+    show(f,images);
+    if(!playing) return;
+    if(!looping && f===765) return pause();
+    const step = 1000/(slow.getAttribute("aria-pressed")==="true"?7.5:30);
+    nextTime = Math.max(nextTime+step,t+step/2);
+    loadPair(looping && f===248?159:f+1);
+  }
+  requestAnimationFrame(present);
+}
+function seek(f) {
+  pause();
+  setLoop(false);
+  scrub.value = Math.min(765,Math.max(0,f));
+  loadPair(+scrub.value);
+}
+function start(f) {
+  playing = true;
+  play.textContent = "Pause";
+  play.setAttribute("aria-pressed","true");
+  nextTime = performance.now();
+  loadPair(f);
+}
+play.onclick = ()=>{
+  if(playing) return pause();
+  const f = +scrub.value;
+  start(looping && (f<159 || f>=248)?159:f===765?0:f);
+};
+slow.onclick = ()=>slow.setAttribute("aria-pressed",String(slow.getAttribute("aria-pressed")!=="true"));
+loop.onclick = ()=>{
+  setLoop(!looping);
+  if(looping) start(159);
+  else pause();
+};
+document.addEventListener("visibilitychange",()=>{ if(document.hidden && playing) pause() });
 scrub.oninput = ()=>seek(scrub.valueAsNumber);
 el("chapters").onclick = e=>{ if(e.target.dataset.at) seek(+e.target.dataset.at) };
 el("prev").onclick = ()=>seek(+scrub.value-1);
@@ -187,15 +260,17 @@ el("crop").onclick = ()=>{
   const crop = el("crop").getAttribute("aria-pressed")!=="true";
   el("crop").setAttribute("aria-pressed",String(crop));
   el("crop").textContent = crop?"Full frame":"Zoom to lamp";
-  for(const img of document.querySelectorAll("img")) {
-    img.style.objectFit = crop?"cover":"fill";
-    img.style.objectPosition = "28% 24%";
-    img.style.transformOrigin = "28% 24%";
+  for(const img of document.querySelectorAll("canvas")) {
+    img.style.transformOrigin = "28% 31%";
     img.style.transform = crop?"scale(1.95)":"none";
   }
 };
 document.addEventListener("keydown",e=>{
   if(e.target===scrub||e.ctrlKey||e.metaKey||e.altKey) return;
+  if(e.code==="Space" && !e.target.closest("button,summary")) {
+    e.preventDefault();
+    if(!e.repeat) play.click();
+  }
   if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
     e.preventDefault();
     seek(+scrub.value+(e.key==="ArrowLeft"?-1:1));
