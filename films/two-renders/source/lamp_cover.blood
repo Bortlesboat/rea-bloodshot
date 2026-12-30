@@ -1,0 +1,34 @@
+namespace film
+
+// Two versions of the same jump. Use the two directed plates, never a source still.
+// The first frame leaves space to see the letter. The second is a close-up.
+pub fn lamp_cover(mut g:Glass,r:Premiere,f:u64) {
+    air(mut g,1.45,0.94)
+    g.glow(180.0,915.0,989.0,719.0,0xb05d29,0.21)
+    g.glow(943.0,46.0,1050.0,650.0,0x178ec4,0.1)
+    arc(mut g,135.0,128.0,48.0,17.0,-0.47,0.0,TAU,4.8,GOLD,1.0,0.53)
+    arc(mut g,156.0,132.0,47.0,17.0,0.49,0.0,TAU,4.8,CYAN,1.0,2.43)
+    g.text(r.mono,"BLOOP LABS    /    FRIENDSHIP DAY",228.0,130.0,28.0,1.85,0.0,PAPER,0.95)
+    let title="Two renders."
+    let pt=839.0/r.roman.measure(title,1.0,-0.047)
+    g.text(r.roman,"One jump.",92.0,406.0,pt,-0.047*pt,0.0,PAPER,1.0)
+    g.text(r.roman,title,92.0,582.0,pt,-0.047*pt,0.0,PAPER,1.0)
+    g.text(r.mono,"4K    /    766-FRAME SHOT    /    30 FPS",101.0,779.0,26.0,2.0,0.0,SILT,1.0)
+    tickbar(mut g,102.0,918.0,720.0,231.0/765.0,PAPER,85)
+    let start=1000.0
+    let y=85.0
+    let h=788.0
+    let w=402.0
+    for j in 0..2 {
+        let a=accent(j)
+        let x=start+440.0*j.to_f64()
+        g.glow(x+w*0.5,y+h*0.5,500.0,940.0,a,0.20)
+        bezel(mut g,x,y,w,h,a)
+        let z=if f==0 {1.31} else {2.48}
+        let cy=if f==0 {319.0} else {177.0}
+        let dest=on_gate(x+w*0.5-522.0*z,y+h*0.5-cy*z,1600.0*z,900.0*z,g.scale)
+        g.present(r.clips[j],231,dest,on_gate(x,y,w,h,g.scale))
+        g.center(r.body,brand(j),x+0.5*w,932.0,43.0,a,1.0)
+    }
+    g.text(r.mono,"HAND-KEYED    /    FRAME 231",start+421.0,1004.0,24.0,2.2,0.5,SILT,1.0)
+}

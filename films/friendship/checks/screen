@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Produce a watch copy from the finished premiere. Never re-encode the effects.
+set -Eeuo pipefail
+umask 077
+if [[ $# != 3 || ! -f $1 || -e $2 || -L $2 || ! $3 =~ ^(1920|1280)$ ]]; then
+    echo 'Usage: checks/screen PREMIERE.mp4 NEW.mp4 1920|1280' >&2
+    exit 2
+fi
+input=$(realpath -e -- "$1")
+out=$(realpath -m -- "$2")
+width=$3
+temp=$(mktemp -d "$(dirname "$out")/.copies-XXXXXXXX")
+trap 'rm -rf -- "$temp"' EXIT
+cd "$temp"
+shape() {
+    ffprobe -v error -protocol_whitelist file -show_streams -of json "$1" |
+        jq -e --argjson width "$2" '
+          (.streams|length)==2 and
+          (.streams[0]|.codec_name=="h264" and .pix_fmt=="yuv420p" and .width==$width and
+               .height*16==.width*9 and .avg_frame_rate=="30/1" and .start_pts==0 and
+               .nb_frames=="2566" and .color_space=="bt709") and
+          (.streams[1]|.codec_name=="aac" and .channels==2 and .sample_rate=="48000"
+               and .start_pts==0 and .duration_ts==4105600)' >/dev/null
+}
+track() {
+    ffmpeg -nostdin -v error -xerror -protocol_whitelist file -i "$1" -map 0:a:0 -c copy -f streamhash -hash SHA256 -
+}
+shape "$input" 3840
+quality=(-preset fast -crf 15)
+if [[ $width == 1280 ]]; then quality=(-preset medium -crf 18 -maxrate 1350k -bufsize 2200k);fi
+ffmpeg -nostdin -xerror -v error -stats_period 8 -stats -protocol_whitelist file -i "$input" \
+    -map 0:v:0 -map 0:a:0 -vf "scale=$width:$((width*9/16)):flags=lanczos" -fps_mode passthrough \
+    -c:v libx264 "${quality[@]}" -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 \
+    -colorspace bt709 -color_range tv -c:a copy -movflags +faststart -movie_timescale 48000 screen.mp4
+shape screen.mp4 "$width"
+track "$input" >original
+grep -Eq '^0,a,SHA256=[0-9a-fA-F]{64}$' original
+cmp original <(track screen.mp4)
+ffprobe -v error -show_frames -select_streams v:0 -show_entries frame=pts,duration -of json screen.mp4 |
+    jq -e '.frames | .[0].duration as $dt | length==2566 and $dt>0 and
+        (to_entries|all(.value.duration==$dt and .value.pts==.key*$dt))' >/dev/null
+ffmpeg -nostdin -xerror -v error -i screen.mp4 -map 0:v:0 -map 0:a:0 -f null -
+if [[ $width == 1280 ]]; then [[ $(stat -c %s screen.mp4) -lt 19000000 ]]; fi
+ln screen.mp4 "$out"
+sha256sum "$out"

@@ -187,6 +187,8 @@ inspect_friendship viewer "$PAIR" "$A" "$B" "$GATE/ink-score" "$GATE/baku-score"
 
 Open `Friendship-Day-Frame-Review.html` locally to compare either version against the input. The two tabs preserve the frame number. Arrow keys step frame by frame. Drag the divider for a two-film wipe. The offline preview uses one 640 × 360 inspection image per film per frame. The optional 3× view crops all three 4K decodes around the same tracked position before resizing. The accompanying CSV and plotted scores use all 3840 × 2160 pixels. Keep all media, review pages, generated artwork, encodes and local run folders private and outside Git.
 
+On machines with spare memory, add `--parallel` to inspect the hand-keyed and automatic versions concurrently. With `--await-release` you can supply a verified rehearsal directory to prepare the pictures early. Pipe the absolute path of the finished four-run pair to the viewer on standard input once it is ready. It checks the three movies, clocks and both complete frame logs against the earlier inputs, rebuilds all timing fields from the measured release and refuses any change in the pictures, scores or revisions.
+
 ## Extended premiere
 
 The extended film runs for 2,566 pictures or 85.533 seconds. It keeps the original fourteen seconds of the [opening](../two-renders/source/titles.blood) in two pieces, moving the last two seconds to the end. Its first twelve seconds cover the Rex pullback, the alternating order of the four rounds and the purpose of aligning frames. The picture clock selects every other frame from that 60 Hz animation. All live action in the lamps remains on the 30 Hz clock throughout.
@@ -232,4 +234,21 @@ done
 "$film/checks/assemble" "$GATE" "$PARTS" "$SHOW/Premiere.mp4" "$SHOW"
 ```
 
-The chapter draws from the measurements, never handwritten leaderboard values. `checks/readings.py` independently recomputes the labels from the command receipts and picture logs. The score for movement uses a fixed 864 × 1440 luma crop at (768, 96) over the 89 adjacent pairs in frames 159–248. A pair counts when at least one pixel in 400 changes by at least 12 luma steps. The report includes 8- and 20-step sensitivity checks. A moving reflection can trigger the test too. Inspect geometry in the viewer before interpreting the count.
+The chapter draws from the measurements, never handwritten leaderboard values. `checks/readings.py` independently recomputes the labels from the command receipts and picture logs. The score for movement uses a fixed 864 × 1440 luma crop at (768, 96) over the 89 adjacent pairs in frames 159–248. A pair counts when at least one pixel in 400 changes by at least 12 luma steps. The report includes 8- and 20-step sensitivity checks and a separate luma error across every pixel in that region over all 90 frames. A moving reflection can trigger the test too. Inspect geometry in the viewer before interpreting the count.
+
+## Watch, scrub and verify
+
+Use a media player for the 4K premiere. To inspect the automatic take and the two hand-keyed drawings together, extract the private review ZIP. Open `Index.html` and choose a chapter. Open **Inspect all 766 frames** to drag the comparison divider, follow the reflector at 3× or use the arrow keys. The CSV and both score tables use the full 4K picture. Both HTML files work offline.
+
+To build this package, first run the extended edit and viewer commands. Keep `SHOW`, `film` and `GATE` set to absolute paths. The two cover images show the same directed frame with a wide crop and a close crop. The movie in the ZIP uses the wide cover and the 1080p viewing copy. Each MP4 preserves the verified stereo effects packets from the 4K export.
+
+```sh
+cd "$SHOW"
+REA_LAMP_PREMIERE=poster ./extras --size 3840x2160 --shutter-samples 8 --stills print --at f0,f1
+"$film/checks/screen" Premiere.mp4 Premiere-HD.mp4 1920
+"$film/checks/screen" Premiere.mp4 Premiere-mail.mp4 1280
+uv run --offline --no-config --no-project --python /usr/bin/python3 python -IB \
+    "$film/checks/pack.py" "$SHOW" "$GATE/review" Premiere-HD.mp4 print/f0.png Review.zip
+```
+
+The optional [English effects track](effects.en.srt) describes the 34 sound cues and can be enabled from the player’s caption menu. The builder compares the edit plan, measurements and every CSV field with the receipts. It reads back each ZIP entry against its SHA-256 before making the archive available. Run `sha256sum --check SHA256SUMS.txt` inside the extracted folder to check it again. Keep the package private because the frame inspector includes reference imagery.

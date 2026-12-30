@@ -31,6 +31,9 @@ def facts(folder):
     def events(name, sha):
         record = jump[name]
         rows = record["changed_pixels"]
+        delta = record["sum_abs_luma_difference"]
+        require(len(delta) == 90 and all(type(x) is int and 0 <= x <= 255*864*1440 for x in delta)
+                and (name != "source" or not any(delta)), "invalid jump distance")
         require(record["sha256"] == sha and len(rows) == 89 and
                 all(len(row) == 3 and 864*1440 >= row[0] >= row[1] >= row[2] >= 0 for row in rows),
                 "invalid motion readback")

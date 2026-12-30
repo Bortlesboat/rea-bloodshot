@@ -367,13 +367,15 @@ function play(){
     $('play').textContent='Pause'
     token=requestAnimationFrame(clock);draw()
 }
-function step(n){if(!ready)return;pause();pos=n;draw()}
+// Accept a second seek while the newly selected crop is decoding.
+// The generation check in requestRow prevents the old image repainting.
+function step(n){if(current<0||$('play').textContent==='Unavailable')return;pause();pos=n;draw()}
 $('loupe').onclick=()=>{zoom=!zoom;selectRecording(current,true)}
 $('play').onclick=play;$('prev').onclick=()=>step(pos-1);$('next').onclick=()=>step(pos+1)
 $('slider').oninput=e=>step(+e.target.value);$('seam').oninput=draw
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>switchMode(b.dataset.mode))
 document.addEventListener('keydown',e=>{
-    if(e.altKey||e.ctrlKey||e.metaKey||!ready)return
+    if(e.altKey||e.ctrlKey||e.metaKey||current<0)return
     if(e.code==='Space'&&!e.target.matches('button,summary')){e.preventDefault();if(!e.repeat)play();return}
     if(e.target.matches('input'))return
     const delta=e.shiftKey?Math.max(1,Math.round(fps/2)):1

@@ -108,6 +108,7 @@ impl bloodshot.Painter for Premiere {
             g.data.reserve(32768)
             g.sample_offset=subpixel(sample,stage.output,stage.sample_shot)
             if r.panel=="solo" {solo(mut g,r,std.num.min(sample.frame,239u64))}
+            else if r.panel=="poster" {lamp_cover(mut g,r,sample.frame)}
             else {spreadsheet(mut g,r,sample.frame.to_f64()/30.0)}
             if g.data.len()>32768 {stage.record_dropped(1)}
             stage.tris=std.mem.take(mut g.data)
@@ -129,7 +130,7 @@ pub fn premiere(mode:str,panel:str)->u8
     defer {for s in move handles {s.close()}}
     let clips:Vec<Stock>=[]
     let readings:Vec<PanelData>=[]
-    if panel=="solo" {
+    if panel=="solo" || panel=="poster" {
         for path in ["directed-video.mp4","directed-bloodshot.mp4"] {clips.push(open_lamp(path,mut handles)?)}
     } else {
         if panel!="stages" && panel!="retake" {fail bloodshot.err(.Verify,"unknown chapter")}
@@ -140,7 +141,7 @@ pub fn premiere(mode:str,panel:str)->u8
             d.original>89 {fail bloodshot.err(.Verify,"unverified measurements")}
         readings.push(move d)
     }
-    let size=if panel=="solo" {240u64} else {150u64}
+    let size=if panel=="solo" {240u64} else if panel=="poster" {2u64} else {150u64}
     let style=Premiere {roman:Type.load("Roman.ttf",17u8)?,body:Type.load("Body600.ttf",16u8)?,
         mono:Type.load("Mono.ttf",18u8)?,clips:move clips,readings:move readings,panel:panel.clone()}
     let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1920u32),height_px:bloodshot.EvenPx(1080u32),

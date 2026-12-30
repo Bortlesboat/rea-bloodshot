@@ -53,6 +53,22 @@ def strips(directory, tmp, count, width, height, aperture=None):
     return ["data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode("ascii") for p in files]
 
 
+def report_fields(pair, film):
+    data = {}
+    runs = json.loads((pair / "runs.json").read_text())
+    data["probe_s"] = runs["auto-video"]["elapsed_s"]
+    clocks = json.loads((pair / "clocks.json").read_text())
+    fields = ("color_primaries", "color_transfer", "color_space", "color_range")
+    data["tags"] = [
+        [clocks[name]["streams"][0].get(k) for k in fields] for name in ("source", *check["sides"])
+    ]
+    data["steps"] = {
+        side: [{r["stage"]: r["elapsed_s"] for r in runs[f"{side}-{i+1}"]["steps"]}
+               for i in range(film["runs"])]
+        for side in check["sides"]}
+    return data
+
+
 def read_pair(pair, parent, clock=None):
     check["verify"](pair, True)
     film = json.loads((pair / "film.json").read_text())
@@ -62,17 +78,7 @@ def read_pair(pair, parent, clock=None):
     with tempfile.TemporaryDirectory(dir=parent) as temp:
         tmp = Path(temp)
         data = {"film": film, "size": size, "strips": strips(pair, tmp, film["frames"], *size)}
-        runs = json.loads((pair / "runs.json").read_text())
-        data["probe_s"] = runs["auto-video"]["elapsed_s"]
-        clocks = json.loads((pair / "clocks.json").read_text())
-        fields = ("color_primaries", "color_transfer", "color_space", "color_range")
-        data["tags"] = [
-            [clocks[name]["streams"][0].get(k) for k in fields] for name in ("source", *check["sides"])
-        ]
-        data["steps"] = {
-            side: [{r["stage"]: r["elapsed_s"] for r in runs[f"{side}-{i+1}"]["steps"]}
-                   for i in range(film["runs"])]
-            for side in check["sides"]}
+        data.update(report_fields(pair, film))
         check["verify"](pair, False)
         return data
 

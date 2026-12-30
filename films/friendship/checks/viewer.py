@@ -5,6 +5,7 @@ The masters are the directed MP4s and the score folders come from score.py.
 No reference audio, private paths or browser/network access enter the page.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 import runpy
 import statistics
 import subprocess
+import sys
 import tempfile
 
 CORE = Path(__file__).resolve().parents[2] / "two-renders" / "checks"
@@ -105,22 +107,65 @@ def main():
     for field in ("pair", "video", "blood", "video_score", "blood_score", "output"):
         p.add_argument(field, type=Path)
     p.add_argument("--poses", type=Path, help="include an offline 3× close-up from the 4K picture")
+    p.add_argument("--parallel", action="store_true", help="check both versions concurrently on a large machine")
+    p.add_argument("--await-release", action="store_true",
+                   help="after inspecting pictures read the final four-run directory from stdin")
     a = p.parse_args()
     a.output.mkdir(mode=0o700, exist_ok=False)
     pair = a.pair.resolve(strict=True)
     with tempfile.TemporaryDirectory(dir=a.output) as tmp:
         work = Path(tmp)
-        early = view["read_pair"](pair, a.output)
-        need(early["film"]["runs"] == 4 and not early["film"]["rehearsal"], "use a checked release")
-        early["label"] = "Automatic"
-        late, series = directed(pair, [a.video, a.blood], [a.video_score, a.blood_score], work)
-        if a.poses:
-            window = lens(a.poses)
-            add_detail(late, work / "plates", work / "late", window)
-            add_detail(early, pair, work / "early", window)
-            for name, path in zip(sides, [a.video, a.blood], strict=True):
-                need(checks["digest"](path) == late["film"][name]["sha256"], "changed directed file")
+        window = lens(a.poses) if a.poses else None
+
+        def build_auto():
+            data = view["read_pair"](pair, a.output)
+            need(a.await_release or (data["film"]["runs"] == 4 and not data["film"]["rehearsal"]),
+                 "use a checked release")
+            data["label"] = "Automatic"
+            if window:
+                add_detail(data, pair, work / "early", window)
+            print("Verified automatic pictures and prepared the inspection views", flush=True)
+            return data
+
+        def build_directed():
+            data, values = directed(pair, [a.video, a.blood], [a.video_score, a.blood_score], work)
+            if window:
+                add_detail(data, work / "plates", work / "late", window)
+            print("Verified hand-keyed pictures and prepared the inspection views", flush=True)
+            return data, values
+
+        # The views have distinct scratch directories. Finishing either path first
+        # cannot affect the ordering of the tabs or any score in the CSV.
         checks["verify"](pair, False)
+        with ThreadPoolExecutor(max_workers=2 if a.parallel else 1) as pool:
+            one, two = pool.submit(build_auto), pool.submit(build_directed)
+            early, (late, series) = one.result(), two.result()
+        for name, path in zip(sides, [a.video, a.blood], strict=True):
+            need(checks["digest"](path) == late["film"][name]["sha256"], "changed directed file")
+        checks["verify"](pair, False)
+        need(load(pair / "film.json") == early["film"]
+             and late["film"]["input_sha256"] == early["film"]["input_sha256"], "source or results changed")
+        if a.await_release:
+            # Validate the visuals while the last trials are still running. Accept new
+            # timings only after matching the video streams, clocks and frame logs.
+            print("Supply the release directory on stdin", flush=True)
+            path = sys.stdin.readline().rstrip("\n")
+            need(path and Path(path).is_absolute(), "supply the full release path")
+            release = Path(path).resolve(strict=True)
+            checks["verify"](release, False)
+            for name in ["source.mp4", "video.mp4", "bloodshot.mp4", "clocks.json",
+                         "video-frames.json", "bloodshot-frames.json"]:
+                need(checks["digest"](pair / name) == checks["digest"](release / name),
+                     "a release picture, frame measurement or clock changed")
+            pair = release
+            results = load(pair / "film.json")
+            need(results["runs"] == 4 and not results["rehearsal"] and not results["assisted"]
+                 and results["input_sha256"] == late["film"]["input_sha256"]
+                 and results["engine"] == late["film"]["engine"]
+                 and all(results[s]["revision"] == late["film"][s]["revision"] for s in sides),
+                 "wrong release or pins")
+            early.update(film=results, **view["report_fields"](pair, results))
+            checks["verify"](pair, False)
         write_csv(work / "frames.csv", pair, series)
         template = (CORE / "review.html").read_text()
         need(template.count("@@REVIEW_DATA@@") == 1, "reviewer template")

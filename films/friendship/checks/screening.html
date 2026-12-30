@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file:; media-src 'self' file:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Two renders · Friendship Day</title>
+<style>
+:root{color-scheme:dark;--paper:#f8f5ef;--gold:#ffbc73;--sky:#6ed4ff;--line:#ffffff28;--dim:#b2c1ce}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:0 clamp(16px,3.5vw,56px) 52px;max-width:1550px;font:16px/1.5 system-ui,sans-serif;color:var(--paper);background:radial-gradient(100% 51% at 65% 0,#10283e,transparent),#090e14}
+header,header a,nav>a,footer,.links{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+header{border-bottom:1px solid var(--line);padding:1.3rem 0}
+header a,small,nav h2,time,footer,.eyebrow{font:500 13px/1.4 ui-monospace,monospace;letter-spacing:.08em}
+header a,nav h2,footer,.eyebrow{text-transform:uppercase}
+a{color:var(--sky);text-underline-offset:.24em}
+a:hover{color:white}
+a:focus-visible,video:focus-visible{outline:3px solid white;outline-offset:4px}
+header a{color:var(--paper);text-decoration:none}
+h1,h2{font:400 42px/1.1 Georgia,serif;letter-spacing:-.045em}
+h1{font-size:clamp(47px,5vw,81px);margin:.36em 0 .38em}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,24%);gap:clamp(20px,3.5vw,54px);align-items:start}
+video{width:100%;aspect-ratio:16/9;display:block;background:#05070c;box-shadow:0 10px 34px #0004}
+p,small,time,.eyebrow,footer{color:var(--dim)}
+nav h2{margin:0;padding:.25rem 0 1rem;letter-spacing:.12em;color:var(--dim)}
+nav>a{gap:14px;padding:clamp(9px,1.05vw,17px) 2px;font-size:clamp(14px,1.12vw,17px);text-decoration:none;color:var(--paper);border-block-start:1px solid var(--line)}
+nav>a[aria-current]{color:var(--sky)}
+nav>a[aria-current] time{color:var(--sky)}
+nav>a:hover{background:#ffffff0c}
+.links{margin:20px 0;gap:12px 24px}
+.links a{font-weight:600;font-size:15px}
+.links .lead{color:#071421;background:var(--paper);padding:10px 16px;border-radius:4px;text-decoration:none}
+.links .lead:hover{background:var(--sky)}
+.section{display:grid;grid-template-columns:minmax(0,1fr) 56%;gap:clamp(24px,4vw,65px);border-top:1px solid var(--line);margin-top:2.5rem;padding:30px 0}
+.section h2{margin:.1em 0 .44em}
+.section p{max-width:50ch}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;font-size:clamp(14px,1.1vw,17px)}
+td,th{padding:11px 0;border-bottom:1px solid var(--line);text-align:right}
+th{font-weight:600}
+tr>:first-child{text-align:left;width:39%}
+td:nth-child(2),th:nth-child(2){color:var(--gold)}
+td:last-child,th:last-child{color:var(--sky)}
+footer{padding-top:18px;border-top:1px solid var(--line);line-height:1.65}
+footer a{color:var(--paper)}
+@media(max-width:860px){
+main,.section{grid-template-columns:1fr;gap:12px}header{padding:16px 0;gap:6px}header a,small,time,nav h2,footer{font-size:11px}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:0 1rem}nav a{gap:.4rem;align-content:center;min-height:51px}
+nav h2{grid-column:span 2}nav>a{line-height:1.25}h2{font-size:34px}
+.section{margin-top:1.5rem;padding:1.5rem 0}.links{gap:18px}.section p{margin:.5rem 0}
+}
+@media(max-width:480px){nav>a{display:block}time{display:block;margin-bottom:3px}td,th{font-size:13px}tr>:first-child{width:36%}.links a{font-size:14px}}
+</style>
+<header>
+<a href="#film"><svg viewBox="0 0 68 28" fill="none" width="68" height="28" aria-hidden="true"><ellipse cx="25" cy="14" rx="23" ry="8" transform="rotate(-22 25 14)" stroke="#ffbc73" stroke-width="2"/><ellipse cx="43" cy="14" rx="23" ry="8" transform="rotate(22 43 14)" stroke="#6ed4ff" stroke-width="2"/></svg>Bloop Labs &nbsp; / &nbsp; Friendship Day</a>
+<small>OFFLINE EDITION &nbsp; · &nbsp; 01:25.53</small>
+</header>
+<h1>Two renders</h1>
+<main>
+<div>
+<video id="film" controls playsinline preload="metadata" poster="Cover.png" src="Premiere.mp4" aria-label="Two renders. A comparison with sound effects only."></video>
+<div class="links"><a class="lead" href="Friendship-Day-Frame-Review.html">Inspect all 766 frames ↗</a><a href="Premiere.mp4">Open MP4</a><a href="Friendship-Day-Frames.csv" download>Download CSV</a></div>
+<p id="hint">The full side-by-side starts at 0:53. The inspection page opens on the jump. Drag the divider, switch between the automatic and hand-keyed versions, or follow the lamp at 3×.</p>
+</div>
+<nav aria-label="Chapters"><h2>Chapters</h2>@@CHAPTERS@@</nav>
+</main>
+<section class="section"><div><p class="eyebrow">01 &nbsp; / &nbsp; Automatic</p><h2>Time to first export</h2>
+<p>Four timed runs per workflow on the same four CPUs. Each run includes import, drawing and encoding. The stages have independent medians. The Bloodshot workflow also checks all its frames before its timer ends.</p>
+<p>Only the automatic workflows were timed. Both could use imagery from the supplied clip. Neither received key poses. These results describe one scene on one machine.</p>
+</div>
+<div>@@AUTOMATIC@@</div></section>
+<section class="section"><div><p class="eyebrow">02 &nbsp; / &nbsp; Directed</p><h2>Look at the jump</h2>
+<p>At frame 231, the source lamp is in midair. Both automatic drafts miss it. The final performances use 365 shared key poses and two separate drawing implementations. Both match the timing of the visible motion across the jump.</p>
+<p>We checked 89 transitions in the same crop. The reference changes 71 times. Crop Y MAE measures brightness error over those 90 pictures. Directed MAE and SSIM cover whole frames for the full shot. Lower error and higher similarity are better.</p>
+</div><div>@@DIRECTED@@</div></section>
+<footer><span>1080p film &nbsp; / &nbsp; 4K measurements &nbsp; / &nbsp; Original stereo effects</span><a href="Method.txt">Read the method</a><a href="SHA256SUMS.txt">Verify files</a></footer>
+<script>
+const player=document.getElementById('film'),items=[...document.querySelectorAll('nav>a')]
+if(window.VTTCue && player.addTextTrack){
+ const fx=player.addTextTrack('captions','English · sound effects','en')
+ for(const [start,end,text] of @@CUES@@)fx.addCue(new VTTCue(start,end,text))
+ fx.mode='disabled'
+}
+function mark(){
+ const now=Math.floor(player.currentTime*30+0.001)
+ const active=items.reduce((prev,a)=>Number(a.dataset.frame)<=now?a:prev,items[0])
+ for(const a of items) if(a===active) a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')
+}
+function unsupported(){document.getElementById('hint').textContent='Open Premiere.mp4 in a video player or another browser with H.264 support. You can still use the frame inspector here.'}
+for(const item of items)item.addEventListener('click',ev=>{
+ if(player.error)return
+ ev.preventDefault()
+ player.currentTime=Number(item.dataset.frame)/30
+ mark()
+ player.play().catch(()=>{if(player.error)unsupported()})
+ if(matchMedia('(max-width:860px)').matches)player.scrollIntoView({block:'start'})
+})
+player.addEventListener('error',unsupported)
+player.addEventListener('timeupdate',mark)
+player.addEventListener('seeked',mark)
+if(player.error)unsupported()
+mark()
+</script></html>

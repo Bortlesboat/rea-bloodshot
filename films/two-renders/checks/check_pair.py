@@ -58,15 +58,18 @@ def check_pixels(files, series, w, h, count):
                     for k, path in files.items()}
         size = w * h * 4
 
+        buffers = {key: np.empty((w*h, 4), dtype=np.uint8) for key in files}
+        diff = np.empty((w*h, 4), dtype=np.int16)
+
         def read(key):
-            data = children[key].stdout.read(size)
-            need(len(data) == size, key + " truncated")
-            return np.frombuffer(data, dtype="u1").reshape((-1, 4))
+            data = buffers[key]
+            need(children[key].stdout.readinto(data) == size, key + " truncated")
+            return data
 
         for i in range(count):
             original = read("source")
             for side in sides:
-                diff = np.subtract(original, read(side), dtype=np.int16)
+                np.subtract(original, read(side), dtype=np.int16, out=diff)
                 np.abs(diff, out=diff)
                 row = series[side][i]
                 # One BGRA pixel now occupies four contiguous int16 lanes.
