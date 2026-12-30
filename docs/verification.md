@@ -1,6 +1,30 @@
 # Verification
 
-## Clean installation and current renderer
+## Opening and renderer checks, 30 December 2026
+
+The [opening](../films/two-renders/README.md#render-the-opening) is a separate 14-second film about the test method. It has no source video, benchmark results or imported sound. The [first opening](https://github.com/blooplabs-ai/rea-bloodshot/tree/d1c8cc9c0be5b788c0492eabd537c5f9eed7464e/films/two-renders) uses Bloodshot `f537a73`.
+
+We checked [Bloodshot `96c4383`](https://github.com/anomalyco/bloodshot/commit/96c4383426c12df3f2dc7ea21c915391206dfa78) in a separate Linux x86-64 checkout on the same AMD EPYC host with software Vulkan. We reused the installed native dependencies, Baku host and [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) compiler. The upstream installer fetched its own SDK and compiler. The [video reader change](https://github.com/anomalyco/bloodshot/commit/3450ead3737c6634fc58fa854c0282d75497def9) made it important to check both repeated playback and backward seeks.
+
+| Check | Result |
+| --- | --- |
+| [First opening](../films/two-renders/source/titles.blood) | All 840 frames of the 960 × 540 preview and its AAC track matched the original MP4 byte for byte. Ten PNGs at each of 1920 × 1080 and 3840 × 2160 matched when rendered in reverse order. The 24-bit WAV matched on both channels, 672,000 samples each. |
+| [Screening edit](../films/two-renders/source/edit.blood) | We replayed the existing Transit pair at 480 × 270. Comparing decoded frames across the earlier edit, the title refactor and the new reader gave 2,280 exact matches. The complete stereo WAV also matched. |
+| [Upstream suite](../tests/engine) | All 3,330 tests and eight movie integration checks passed. |
+| [Rea](../tests/e2e) | Both build profiles passed 201 tests. Native Baku, private builds, [timed patch](../tests/timed-patch), [quick start](../tests/quickstart), [input checks](../tests/seed) and compiled film integration tests passed. The quick start produced a byte-identical Transit MP4. Independent decodes checked 455 frames across 29 test movies. |
+
+### Final opening
+
+The initial 4K encode had two low-motion warnings on frames 428–479 and 684–719. Increasing the encoding quality from CRF 13 to 6 left both warnings in place. In the [revised opening](https://github.com/blooplabs-ai/rea-bloodshot/tree/8a1c3cef8b4ad26488468164e7c87c9801590ab4/films/two-renders/source) a soft reflection moves across the glass while the counters settle. The two affected ranges passed at 4K with the original settings and the stereo WAV stayed identical. We retained the same strict audit for both deliveries.
+
+| Delivery | Decoded frames | Film length | SHA-256 |
+| --- | ---: | ---: | --- |
+| 1920 × 1080 | 840 | 14 s | `07bd54a4f789f29cbd26d1180bf261537e20cc061a076ff8da3ba3b2ef4e1bfc` |
+| 3840 × 2160 | 840 | 14 s | `9767e29ce93ac611e1be710f9a12f34db478b3789e06d257691527b5b0331484` |
+
+Both exports use 60 fps, H.264 with BT.709 color and stereo AAC at 48 kHz. The checker confirmed every presentation timestamp, the end of each stream, four audio sections, ten reverse seeks per file and the exact same AAC stream in both sizes. The delivery hashes identify the checked files. The benchmark uses separate recordings.
+
+## Clean installation of Bloodshot f537a73
 
 We tested [Bloodshot `f537a73`](https://github.com/anomalyco/bloodshot/commit/f537a731ac1806e0c0f5402ea04cbc076f132366) in a fresh checkout with an empty home directory and cache. The separate [Rea Video checkout](https://github.com/JuneYaooo/rea-video/commit/fc2879f92e7392311aa312bbba2fe5c1a7c30362) used Python 3.12, the [locked packages](../films/two-renders/checks/reference-requirements.txt) and two verified models. Rustup warned about the temporary home path. Installation still completed without a previous toolchain. The build and first checks took 22 minutes on a shared CPU host.
 
