@@ -10,13 +10,14 @@ src="$root/skills/rea-bloodshot"
 install="$root/scripts/install-skill"
 mkdir -p "$dest" unrelated
 ln -s "$root/skills/rea" "$dest/rea"
-for i in 1 2; do
+for _ in 1 2; do
     [[ $("$install" "$dest") == "$dest/rea-bloodshot/SKILL.md" ]]
     [[ ! -L "$dest/rea" && "$dest/rea-bloodshot" -ef "$src" ]]
 done
 grep -Fxq 'name: rea-bloodshot' "$dest/rea-bloodshot/SKILL.md"
 grep -Fq 'Use $rea-bloodshot ' "$dest/rea-bloodshot/agents/openai.yaml"
-"$dest/rea-bloodshot/scripts/rea" help cels > help.txt
+# This runs before setup. Only the top-level help is guaranteed offline.
+BLOOD_BIN="$tmp/uninstalled" "$dest/rea-bloodshot/scripts/rea" --help > help.txt
 grep -Fq 'rea cels VIDEO' help.txt
 ln -s "$tmp/unrelated" "$dest/rea"
 "$install" "$dest" >/dev/null

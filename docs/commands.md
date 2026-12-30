@@ -208,7 +208,7 @@ For delivery audio, `audit --sound` analyzes up to 256 MiB of decoded stereo at 
 
 Use the last mode on a finished MP4 or MOV with a timed soundtrack. For a silent export, omit `--sound`. The [independent meter](../src/finish_meter.blood) decodes the encoded track again with FFmpeg’s EBU R128 filter. The measured true peak must be at or below −1 dBTP, and integrated loudness must differ from Bloodshot’s reading by **less than 0.5 LU**. A source WAV can pass and its AAC encode can still exceed the ceiling. Check each final file.
 
-The first audio stream needs a declared start and duration. Its start and end must each be within half a video frame of the first and last **presentation boundaries**. This uses the container clock so padded samples at the end of decoded AAC do not count as extra running time. Endpoint checks cannot detect a slip in the middle of a track. Check impacts and speech against the picture at several points.
+The first audio stream needs a declared start and duration. Its start and end must each be within half a video frame of the first and last **presentation boundaries**. Rea converts the start timestamp and duration from integer ticks in each stream’s time base. It falls back to the declared decimal seconds when audio ticks are unavailable. The container clock excludes the padding at the end of decoded AAC. Endpoint checks cannot detect a slip in the middle of a track. Check impacts and speech against the picture at several points.
 
 ```sh
 ./rea audit delivery.mp4 --delivery --sound --reference original.mp4 > comparison.json

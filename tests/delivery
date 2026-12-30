@@ -40,6 +40,20 @@ jq -e '.passed and .reference.picture.frames==48 and .audio.passed and .audio.fr
     .loudness_delta_lu<0.5 and .start_delta_ms==0 and .end_delta_ms==0)' good.json >/dev/null
 "$rea" audit "1.75 seconds.mp4" --strict --sound >ordinary.json
 jq -e '.passed and (has("delivery")|not)' ordinary.json >/dev/null
+# At 30 fps, 40 frames last exactly 64,000 ticks at 48 kHz. Decimal
+# stream times cannot distinguish an exact endpoint from a rounded one.
+for samples in 64000 64001; do
+    ff -f lavfi -i "nullsrc=s=128x96:r=30:d=1.32,geq=lum='110+18*sin((X+N*4)/21)':cb=128:cr=128" \
+        -f lavfi -i "sine=f=933:r=48000:d=2" \
+        -af "atrim=end_sample=$samples,volume=1.85,afade=t=in:st=0.08:d=0.08,afade=t=out:st=1.14:d=0.1" \
+        -map 0:v:0 -map 1:a:0 -c:v libx264 -threads:v 1 -crf 12 -pix_fmt yuv420p -ac 2 \
+        -c:a aac -b:a 192k -movie_timescale 48000 -video_track_timescale 48000 "$samples.mp4"
+    "$rea" audit "$samples.mp4" --delivery --sound > "$samples.json"
+    jq -e --argjson n "$samples" '.passed and .picture.frames==40 and
+        ((.delivery.meter.end_delta_ms - ($n-64000)/48) | fabs < 0.0000001)' "$samples.json" >/dev/null
+done
+echo 'PASS  Fractional seconds, exact track end and one extra sample'
+
 bad 1 "1.75 seconds.mp4" --delivery --sound
 jq -e '(.passed|not) and .audio.passed and .delivery.picture_clean and
     (.delivery.meter|(.timing_ok|not) and .end_delta_ms== -250)' failure.json >/dev/null
@@ -51,7 +65,8 @@ echo 'PASS  Decoded levels, silent film, loop, AAC padding, late start and short
 
 # The independent meter fails closed on corrupt, missing or duplicate fields.
 mkdir bin
-export REAL_FF="$(command -v ffmpeg)"
+REAL_FF="$(command -v ffmpeg)"
+export REAL_FF
 cat >bin/ffmpeg <<'SH'
 #!/usr/bin/env bash
 for arg in "$@"; do

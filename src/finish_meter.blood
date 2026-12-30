@@ -4,7 +4,13 @@ namespace rea
 // monitor. AAC decoder padding can extend the WAV past the presentation.
 // Use the container's first audio stream for the two timeline endpoints.
 @derive(std.Json)
-priv struct SoundSpan { start_time:str = "", duration:str = "" }
+priv struct SoundSpan {
+    time_base:str = "",
+    start_pts:Option<i64>,
+    duration_ts:Option<i64>,
+    start_time:str = "",
+    duration:str = ""
+}
 
 @derive(std.Json)
 priv struct SoundSpans { streams:Vec<SoundSpan> }
@@ -66,15 +72,27 @@ priv fn assess_meter(level:f64,peak:f64,native:f64,start_ms:f64,end_ms:f64,perio
         levels_agree:agree,headroom_ok:room,timing_ok:timing,passed:agree && room && timing}
 }
 
+// Decimal stream times are rounded to microseconds. Read the actual
+// presentation ticks when available, including a negative first timestamp.
+priv fn sound_seconds(ticks:Option<i64>,base:str,fallback:str) -> f64 fails {bloodshot.Error} {
+    if ticks is .Some(n) && base.len()>0 {
+        let (num,den)=clock_ratio(base,false) catch {e=>fail bloodshot.err(.Audio,e.detail)}
+        let t=n.to_f64()*num.to_f64()/den.to_f64()
+        if t.abs()>1000000000.0 {fail bloodshot.err(.Audio,"audio timestamp out of range")}
+        return t
+    }
+    finite_reading(fallback)?
+}
+
 pub fn finish_meter(path:str,c:Clock,native:f64) -> FinishMeter
     needs {std.sys.Process} fails {bloodshot.Error} {
     let buf=tool("ffprobe",["-v","error","-protocol_whitelist","file","-select_streams","a:0",
-        "-show_entries","stream=start_time,duration","-of","json","-i",path.clone()],1048576)?
+        "-show_entries","stream=time_base,start_pts,duration_ts,start_time,duration","-of","json","-i",path.clone()],1048576)?
     let input=std.json.decode_bytes<SoundSpans>(buf) catch {e=>fail bloodshot.err(.Audio,"cannot inspect audio times")}
     if input.streams.len()!=1 {fail bloodshot.err(.Audio,"delivery needs an audio stream for --sound")}
     let a=input.streams[0]
-    let start=finite_reading(a.start_time)?
-    let duration=finite_reading(a.duration)?
+    let start=sound_seconds(a.start_pts,a.time_base,a.start_time)?
+    let duration=sound_seconds(a.duration_ts,a.time_base,a.duration)?
     if duration<=0.0 {fail bloodshot.err(.Audio,"missing audio duration")}
     let cmd=std.sys.command("ffmpeg")
     cmd.args=["-nostdin","-hide_banner","-nostats","-v","info","-xerror","-protocol_whitelist","file",
@@ -87,12 +105,18 @@ pub fn finish_meter(path:str,c:Clock,native:f64) -> FinishMeter
     let log=std.text.from_utf8(result.stderr) catch {e=>fail bloodshot.err(.Audio,"unreadable EBU summary")}
     let (lufs,peak)=ebu_summary(log)?
     let origin=c.pts[0].to_f64()*c.num.to_f64()/c.den.to_f64()
-    let picture_ms=c.ns(c.pts.len()).to_f64()*0.000001
+    let picture_ms=c.duration.to_f64()*c.num.to_f64()/c.den.to_f64()*1000.0
     let begin_ms=(start-origin)*1000.0
     assess_meter(lufs,peak,native,begin_ms,begin_ms+duration*1000.0-picture_ms,picture_ms/c.pts.len().to_f64())
 }
 
 test "delivery checks both audio endpoints, meter agreement and true peak" {
+    let end=sound_seconds(.Some(1225600),"1/48000","25.533333") ?? 0.0
+    assert end==766.0/30.0
+    let decimal=sound_seconds(.None,"1/48000","-0.125") ?? 0.0
+    assert decimal== -0.125
+    let invalid=sound_seconds(.Some(1),"1/0","0.001") ?? 99.0
+    assert invalid==99.0
     assert assess_meter(-16.6,-1.0,-16.7,0.0,-8.0,16.6).passed
     assert !assess_meter(-16.6,-0.9,-16.7,0.0,0.0,16.6).passed
     assert !assess_meter(-16.6,-1.1,-17.1,0.0,0.0,16.6).passed
