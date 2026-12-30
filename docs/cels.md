@@ -10,6 +10,8 @@ For a locked camera, a flat background and a moving subject, start here. Rea rea
 
 Watch `proof/drawing.mp4`. Open `first.svg` in a vector editor to select individual fills from frame zero. Editing the SVG affects that illustration only. For a movie edit, change `take/sheet.json` and draw to a fresh directory.
 
+For a worked example, see [The Jump Test](../films/head-to-head/). A locked-off shot is a good fit when most of the background can hold while small parts of the picture change. The [uncorrected comparison](../films/head-to-head/evidence/first/comparison.json) also shows the file size and memory costs.
+
 ## Editing
 
 `exposures` holds one integer per input frame. Set a value to zero to skip that frame or two to show it twice. The skipped geometry still updates later pictures. The default sheet gives every picture one exposure. `cel-svg` always uses the zero-based input index.

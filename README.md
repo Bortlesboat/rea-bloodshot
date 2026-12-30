@@ -1,8 +1,10 @@
-# Rea for Bloodshot
+# Rea Bloodshot
 
-Turn a local video into an editable [Bloodshot](https://github.com/anomalyco/bloodshot) project. See which frames the first drawing got right, inspect the differences and verify the recovered master against the source. You can also [author an original film](#make-an-original-film) with [Blood](https://github.com/anomalyco/blood) and [native Bloodshot geometry](docs/engine.md).
+Rebuild a local video, edit its timing and verify the result frame by frame. [Bloodshot](https://github.com/anomalyco/bloodshot) is the only rendering engine. Rea uses [Blood](https://github.com/anomalyco/blood) for drawing, 3D geometry, animation and sound design. FFmpeg handles codecs and independent measurements.
 
-[First render](#first-render) · [Fast animation](docs/cels.md) · [Friendship Day](films/friendship/) · [Lamp benchmark](films/friendship/results.md) · [Comparison film](films/two-renders/) · [Measured results](films/two-renders/results.md) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Results](#what-the-tests-show) · [Setup and limits](#installation-and-limits) · [Checks](#reproduce-the-checks)
+For flat animation with a fixed camera, [Cels](docs/cels.md) produces an editable two-file drawing. For pixel recovery, [remake](#first-render) preserves details that the first drawing missed. For a 3D performance, [author a scene](#make-an-original-film) with native Bloodshot meshes.
+
+[First render](#first-render) · [The Jump Test](films/head-to-head/) · [Commands](docs/commands.md) · [Editing](docs/production.md) · [Benchmarks](#what-the-tests-show) · [Setup](#installation-and-limits) · [Checks](#reproduce-the-checks)
 
 [![Four shots from Transit. An orbit, a moving set of bars, a disc behind a grille and a red closing frame.](docs/transit.png)](examples/transit.blood)
 
@@ -73,11 +75,13 @@ Use `./rea help COMMAND` for command options. The [command guide](docs/commands.
 
 ## What the tests show
 
+[The Jump Test](films/head-to-head/) uses a short 4K animation to compare automatic first renders. Read the two workflows, the four measurements on each side and the motion test before applying these results to your own project.
+
 **[Two renders](films/two-renders/)** compares [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) and this repository on the same silent input. [Try both on Transit](films/two-renders/checks/#try-both-on-transit), [rehearse without private assets](films/two-renders/#try-the-whole-workflow-without-private-artwork) or [run the benchmark](films/two-renders/checks/). Keep the automatic routing decision, four timed trials per side and both uncorrected movies. [Screen your own clip](films/two-renders/#screen-your-own-clip) with the same camera move, Rex sessions and side-by-side playback. [Open the verified release](films/two-renders/#watch-a-verified-copy) or [scrub all three pictures together](films/two-renders/#compare-every-frame) to see where the drawings diverge.
 
 | Test | Result and scope |
 | --- | --- |
-| [Friendship Day](films/friendship/results.md) | On one 766-frame 4K shot, Rea Video took 153.88 s and Rea for Bloodshot took 971.25 s at the median. Both automatic drafts missed the jump. [Two hand-keyed versions](films/friendship/#second-directed-render-and-sound) restored the timing. |
+| [Earlier Friendship Day test](films/friendship/results.md) | Before Cels, on the same 766-frame 4K shot, Rea Video took 153.88 s and Rea for Bloodshot took 971.25 s at the median. Both automatic drafts missed the jump. [Two hand-keyed versions](films/friendship/#second-directed-render-and-sound) restored the timing. |
 | [First exports](films/two-renders/results.md) | On the four-second 4K shot, Rea Video finished in 32.49 s. Rea for Bloodshot took 132.46 s with 83.7% lower mean BGRA error. On the smaller Transit animation, Rea for Bloodshot finished first. [See both tools’ largest misses](films/two-renders/results.md#inspect-both-misses). |
 | [Cut detection](docs/verification.md#nine-production-films) | On nine films, Rea found 94 of 97 labeled cuts on the exact frame, with nine extra detections. Rea Video found 83 with 15 extras. Five films informed tuning. |
 | [Gradual edits](docs/verification.md#gradual-edits-and-shot-boundaries-29-december-2026) | Rea located 22 of 22 gradual edits within one frame of their midpoint on a 66-clip development set. |
@@ -134,6 +138,6 @@ Install `jq` before `./tests/quickstart` and `uv` before the full local suite. R
 
 ## Production handoff
 
-Follow the [production guide](docs/production.md) or the [comparison film plan](films/two-renders/production.md). Record the checkout, stack, inputs, decisions and [delivery checks](docs/commands.md#inspect-the-delivered-movie). Verify the final export and record its SHA-256 before transfer. Publication requires separate approval.
+Follow the [production guide](docs/production.md), [the 4K comparison recipe](films/head-to-head/#reproduce) or the [earlier film plan](films/two-renders/production.md). Record the checkout, stack, inputs, decisions and [delivery checks](docs/commands.md#inspect-the-delivered-movie). Verify the final export and record its SHA-256 before transfer. Publication requires separate approval.
 
 Keep the last verified revision and matching project assets until a fresh build passes. See [repository instructions](AGENTS.md) before contributing. This private project has no top-level redistribution license. Check dependency and artwork terms before sharing.

@@ -24,6 +24,8 @@ Decide whether the output is an exact copy of supplied picture data, an editable
 
 For an approximate first pass on clean graphic animation, run `./rea cels input.mp4 -o art`, then `./rea draw-cels art -o proof`. Use `./rea cel-svg art 0 -o first.svg` to inspect the fills. The [exposure sheet](../../docs/cels.md) supports holds, skipped frames and ink replacement. Check the jump or other critical motion locally as well as across the full frame. Report the chosen route with timings. Reserve exact claims for decoded-frame verification. A new 3D rig is separate authored work.
 
+For an automatic animation benchmark, use `./tests/paired-run INPUT TRIALS all --cels` with a clean checkout, the [pinned reference tool](../../films/two-renders/checks/) and the same CPU allocation. Use [The Jump Test](../../films/head-to-head/) for the lamp film and its verified comparison. Keep the two original MP4s, the motion measurement and all four pairs. Report speed, memory, error, settings and any misses together. Exclude warm-ups, manual work and the final edit from the timed stages.
+
 ## Read the pictures
 
 1. For each local reference run `./rea survey VIDEO -o UNIQUE_DIR`. Record frame rate, dimensions, reference priority and source hash. Keep a separate directory per source. A cut is a candidate. The default also finds local changes on fixed backgrounds. Use `--threshold` alone for a global threshold. Watch the opening, the end and both sides of transitions. For precise edits, run `./rea survey VIDEO --scrub -o TRIM`, open `TRIM/cuts.html` and download `review.json`. Confirm the labels, notes and key pictures. Reimport with `--review review.json`. Keep the previews private.
